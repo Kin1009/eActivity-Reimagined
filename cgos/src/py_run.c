@@ -1,0 +1,348 @@
+/* CG100+ (V110PYTHON): the Python app's scripts (python.h): the interpreter (cgos/mpy) runs on a stack of its own, so
+   that input() can wait for its line in the Shell, HOME can leave it waiting there and a script never meets the end of
+   CG100+'s stack; and the drawing screen of casioplot, 384 x 192 under the status bar.
+   Measured on OS 02.20 (tests/v101python_ref): the busy circle while a script runs; AC stops it; the drawing stays on
+   the screen when the script ends, until BACK or AC; an error, or input(), brings the Shell back. */
+#include "python.h"
+#include "osfont.h"
+#include <stdlib.h>
+#include <string.h>
+#include "../mpy129/mpy129.h"
+#include "coldstr.h"
+#include "explorer.h"
+#include "batlog.h"                     /* os_rtc_s() */
+#ifdef M2_HOST
+#include <ucontext.h>
+int sim_key_running(void);              /* sim.c: the next key of the script of keys (none left: the picture) */
+#else
+#include <gint/kmalloc.h>
+#endif
+
+#define DRAW_W 384
+#define DRAW_H 192
+
+bool py_waiting, py_drawn;
+static uint16_t *canvas;
+
+//--- the scripts' own stack -----------------------------------------------------------------
+
+#ifdef M2_HOST
+#define STACK (1024 * 1024)
+static ucontext_t c_app, c_py;
+static char *stack;
+static void to_script(void) { swapcontext(&c_app, &c_py); }
+static void to_app(void) { swapcontext(&c_py, &c_app); }
+#else
+#define STACK MPY_STACK
+static char *stack;
+static void *sp_app, *sp_py;
+/* r8-r14 and pr on the stack that is left, its sp in *from, and on with the other's (cgos/mpy/switch.S) */
+void mpy_switch(void **from, void *to);
+static void to_script(void) { mpy_switch(&sp_app, sp_py); }
+static void to_app(void) { mpy_switch(&sp_py, sp_app); }
+#endif
+
+/* what the script asks of the app's side: a file (the OS's calls stay on CG100+'s own stack) or a line */
+static enum { W_DONE, W_FILE, W_INPUT, W_CALL } want;
+static int (*w_call)(void);
+static char const *w_line, *w_name;
+static char *w_file;
+static int w_n;
+static char const *w_answer;
+
+/* PY129: the + has MicroPython 1.29; without it the app is Casio's, 1.9.4. Fixed while an interpreter lives */
+static bool plus;
+static bool up;                 /* one lives */
+/* all of 1.29, its code too, is a pack (coldstr.h): nothing of it is called, or gone back to, before this has said so */
+#if defined CG_COLD || defined CG_LATE_TEST
+extern late_t const late_pyplus;
+#endif
+#define INTERPRETER() LATE_TAKE(plus ? LATE_PACK(pyplus) : NULL)
+static bool live(void) { return up; }
+static bool start(void) { INTERPRETER(); return up = plus ? mpy129_api.start() : mpy_start(); }
+static void stop(void) { if(!up) return; INTERPRETER(); if(plus) mpy129_api.stop(); else mpy_stop(); up = false; }
+
+static void script(void)
+{
+    while(1) {
+        if(plus) mpy129_api.line(w_line);
+        else mpy_line(w_line);
+        want = W_DONE;
+        to_app();
+    }
+}
+
+static bool stack_make(void)
+{
+    if(stack) return true;
+#ifdef M2_HOST
+    stack = malloc(STACK);
+    if(!stack) return false;
+    getcontext(&c_py);
+    c_py.uc_stack.ss_sp = stack;
+    c_py.uc_stack.ss_size = STACK;
+    c_py.uc_link = NULL;
+    makecontext(&c_py, script, 0);
+#else
+    /* (the OS's stack memory: always mapped, as an interrupt needs) */
+    stack = kmalloc(STACK, kmalloc_get_arena("_ostk") ? "_ostk" : NULL);
+    if(!stack) return false;
+    uint32_t *sp = (uint32_t *)((uint32_t)(stack + STACK) & ~7u);
+    *--sp = (uint32_t)script;                       /* pr */
+    for(int i = 0; i < 7; i++) *--sp = 0;           /* r14 .. r8 */
+    sp_py = sp;
+#endif
+    return true;
+}
+
+bool py_live(void) { return live(); }
+
+bool py_start(void)
+{
+    py_stop();
+    mpy_pystack = os_extras ? 8192 : 4096;      /* (CG100+: a recursion twice as deep) */
+    plus = os_extras;
+    if(!stack_make() || !start()) { py_stop(); return false; }
+    return true;
+}
+
+void py_stop(void)
+{
+    stop();
+    /* (a script left waiting is dropped with its stack) */
+#ifdef M2_HOST
+    free(stack);
+#else
+    if(stack) kfree(stack);
+#endif
+    stack = NULL;
+    free(canvas);
+    canvas = NULL;
+    py_waiting = py_drawn = false;
+}
+
+static uint32_t busy_at;
+static int turn;
+static bool stopped;
+#ifdef M2_HOST
+static int held = -1, polls;            /* a key pressed while the script runs, for getkey() */
+#endif
+
+static int go(void)
+{
+    INTERPRETER();
+    busy_at = cg_ms();
+    stopped = false;
+    while(1) {
+        to_script();
+        if(want == W_CALL) w_n = w_call();
+        else if(want == W_FILE) {
+            char p[FX_PATH + 1];
+            w_file = !plus ? py_file_text(w_name, &w_n) : py_fs_path(w_name, p) ? py_file_text(p, &w_n) : NULL;
+        }
+        else break;
+    }
+#ifdef M2_HOST
+    held = -1;
+    polls = 0;
+#endif
+    py_waiting = want == W_INPUT;
+    if(py_waiting || !mpy_ok) py_drawn = false;
+#ifndef M2_HOST
+    keys_update();                      /* what was pressed meanwhile was the script's */
+#endif
+    return py_waiting ? PY_INPUT : PY_DONE;
+}
+
+int py_run_line(char const *line)
+{
+    w_line = line;
+    return go();
+}
+int py_answer(char const *s)
+{
+    w_answer = s;
+    return go();
+}
+
+bool py_syntax_ok(char const *s, int n)
+{
+    bool was = live();
+    if(!was) plus = os_extras;
+    if(!was && !start()) return true;
+    INTERPRETER();
+    bool ok = plus ? mpy129_api.syntax_ok(s, n) : mpy_syntax_ok(s, n);
+    if(!was) stop();
+    return ok;
+}
+
+//--- what the interpreter asks for (mpy.h) ---------------------------------------------------
+
+void mpy_app_out(char const *s, unsigned n, bool error) { py_shell_out(s, (int)n, error); }
+
+int mpy_app_input(char *out, int max)
+{
+    want = W_INPUT;
+    to_app();
+    if(!w_answer) return -1;
+    int n = (int)strlen(w_answer);
+    if(n > max) n = max;
+    memcpy(out, w_answer, n);
+    return n;
+}
+
+char *mpy_app_file(char const *name, int *n)
+{
+    char const *rom = py_rom_file(name, n);
+    if(rom) {
+        char *t = malloc(*n + 1);
+        if(t) memcpy(t, rom, *n + 1);
+        return t;
+    }
+    w_name = name;
+    want = W_FILE;
+    to_app();
+    *n = w_n;
+    return w_file;
+}
+int py_app_call(int (*f)(void))
+{
+    w_call = f;
+    want = W_CALL;
+    to_app();
+    return w_n;
+}
+bool mpy_app_dir(char const *name)
+{
+    int n;
+    return !strcmp(name, "matplotlib") && py_rom_file("matplotlib\\pyplot.py", &n);
+}
+
+/* Casio's picture of its busy circle (Prob Sim's), a turn on */
+extern uint32_t const psa_busy[4][22];
+void py_busy(void)
+{
+    int x0 = FR_X + at_right(354), y0 = FR_Y + 1;
+    drect(x0, y0, x0 + 29, y0 + 21, OS_BLACK);
+    for(int r = 0; r < 22; r++)
+        for(int i = 0; i < 30; i++) if(psa_busy[turn & 3][r] >> (31 - i) & 1) dpixel(x0 + i, y0 + r, OS_WHITE);
+    turn++;
+}
+
+/* PY129: time. (The simulator's clock stands still while a script runs: a pause and every look at the keys move it) */
+#ifdef M2_HOST
+static uint32_t slept;
+uint32_t mpy_app_ms(void) { return cg_ms() + slept; }
+void mpy_app_sleep(int ms) { slept += ms; }
+#else
+uint32_t mpy_app_ms(void) { return cg_ms(); }
+void mpy_app_sleep(int ms) { cg_sleep_ms(ms); }
+#endif
+uint32_t mpy_app_clock(void) { return os_rtc_s(); }
+
+/* AC, looked for every few milliseconds */
+bool mpy_app_ac(void)
+{
+    uint32_t now = cg_ms();
+#ifdef M2_HOST
+    /* (the simulator's keys are a list: the next one comes a while into a script that goes on, as after a wait) */
+    if(plus) slept++;
+    if(++polls > 3000) {
+        polls = 0;
+        py_busy();
+        held = sim_key_running();
+    }
+    if(held == K_AC) { held = -1; stopped = true; }
+#else
+    static uint32_t last;
+    if(now - last >= 10) {
+        last = now;
+        keys_update();
+        if(key_down(K_AC) || os_off_asked()) stopped = true;
+    }
+#endif
+    if((int)(now - busy_at) >= 200) {
+        busy_at = now;
+        py_busy();
+        cg_update_rect(FR_X + at_right(354), FR_Y, FR_X + at_right(383), FR_Y + 22);
+    }
+    if(!stopped) return false;
+    stopped = false;
+    return true;
+}
+
+//--- the drawing screen ---------------------------------------------------------------------
+
+static bool canvas_get(void)
+{
+    if(canvas) return true;
+    canvas = malloc(DRAW_W * DRAW_H * 2);
+    if(canvas) mpy_draw_clear();
+    return canvas != NULL;
+}
+void mpy_draw_clear(void)
+{
+    if(canvas) memset(canvas, 0xff, DRAW_W * DRAW_H * 2);
+}
+void mpy_draw_pixel(int x, int y, uint16_t c)
+{
+    if((unsigned)x < DRAW_W && (unsigned)y < DRAW_H && canvas_get()) canvas[DRAW_W * y + x] = c;
+}
+int mpy_draw_get(int x, int y)
+{
+    if((unsigned)x >= DRAW_W || (unsigned)y >= DRAW_H) return -1;
+    return canvas ? canvas[DRAW_W * y + x] : 0xffff;
+}
+
+/* The text is drawn by the screen's own function, on the canvas in the screen's place */
+void mpy_draw_text(int x, int y, char const *s, uint16_t c, int size)
+{
+    if(x < 0 || y < 0 || x >= DRAW_W || y >= DRAW_H || !canvas_get()) return;       /* (measured: nothing) */
+    osfont_t f = size == 0 ? OSF_SMALL : size == 1 ? OSF_MENU : OSF_MATH;
+    int h = os_text_height(f), y1 = y + h > DRAW_H ? DRAW_H : y + h;
+    size_t n = (size_t)DWIDTH * h * 2;
+    uint16_t *keep = malloc(n), *at = gint_vram;
+    if(!keep) return;
+    memcpy(keep, at, n);
+    for(int r = y; r < y1; r++) memcpy(at + DWIDTH * (r - y), canvas + DRAW_W * r, DRAW_W * 2);
+    char one[2] = { 0, 0 };
+    for(; *s && x < DRAW_W; s++) {
+        one[0] = *s >= ' ' && *s <= '~' ? *s : ' ';     /* (measured: a space for any other) */
+        x = os_text_raw(x, 0, f, c, one);
+    }
+    for(int r = y; r < y1; r++) memcpy(canvas + DRAW_W * r, at + DWIDTH * (r - y), DRAW_W * 2);
+    memcpy(at, keep, n);
+    free(keep);
+}
+
+void py_draw_screen(void)
+{
+    os_clear();
+    py_status(false);
+    if(!canvas) return;
+    for(int r = 0; r < DRAW_H; r++) memcpy(gint_vram + DWIDTH * (FR_Y + PY_TOP + r) + FR_X, canvas + DRAW_W * r, DRAW_W * 2);
+}
+void mpy_draw_show(void)
+{
+    canvas_get();
+    py_drawn = true;
+    py_draw_screen();
+    if(turn) { turn--; py_busy(); }
+    dupdate();
+}
+
+/* getkey(): the key held now, row and column as on the keyboard (measured key by key: HOME 12 ... EXE 95), 0: none */
+int mpy_draw_key(void)
+{
+#ifdef M2_HOST
+    int k = held;
+    if(k == K_AC) return 0;
+    held = -1;
+    return k < 0 ? 0 : 10 * (10 - (k >> 4)) + (k & 15);
+#else
+    keys_update();
+    for(int r = 9; r >= 1; r--)
+        for(int c = 1; c <= 6; c++) if(key_down(r << 4 | c)) return 10 * (10 - r) + c;
+    return 0;
+#endif
+}

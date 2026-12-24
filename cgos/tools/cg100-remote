@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+r"""Drive an add-in running on the fx-CG100 over USB (add-ins built on
+~/dev/cg100-addins/lib, which open the link in cg_init()).
+
+    cg100-remote shot                  screenshot -> prints the PNG path (what the screen
+                                       shows, in the theme's colours)
+    cg100-remote shot=menu.png         screenshot to a named file
+    cg100-remote DOWN DOWN OK shot     press keys in turn, then a screenshot
+    cg100-remote osshot=mpm.png        the MPM menu as it was at launch
+    cg100-remote hold=RIGHT:800        hold a key for 800 ms
+    cg100-remote wait=500              pause
+    cg100-remote put=build.g3a[:NAME.g3a]  save a file on the calculator (any add-in built
+                                       on the base receives it; default name = file name)
+    cg100-remote ls                    list the calculator's files; ls=Capt for a folder
+    cg100-remote get=CG100P.VAR[:to]   copy a file from the calculator (here, or to a path)
+    cg100-remote rm=OLD.TXT            remove a file from the calculator
+    cg100-remote log                   print CG100+'s error log, how long switching off,
+                                       on and saving took, and its battery log
+    cg100-remote restart               restart the running add-in from storage (MPM 1.1-cg
+                                       relaunches it), e.g. after put of its own .g3a
+    cg100-remote bl=5                  backlight 0 (off) .. 34 (OS max); bl=os = the OS setting
+    cg100-remote keys                  list the key names
+
+Steps run left to right. The add-in must be running and the calculator
+plugged in (no USB popup appears while an add-in owns the link). A folder's
+file is get=Capt/Capt01.bmp. CG100+ keeps a link nobody uses closed for up to
+5 minutes after it saves: this waits for it; plugging the cable in again
+opens it at once.
+"""
+import array
+import datetime
+import os
+import re
+import struct
+import sys
+import time
+
+KEYS = {
+    "ON": 0x91, "HOME": 0x92, "PREVTAB": 0x93, "UP": 0x94, "NEXTTAB": 0x95, "PGUP": 0x96,
+    "SETTINGS": 0x81, "BACK": 0x82, "LEFT": 0x83, "OK": 0x84, "RIGHT": 0x85, "PGDOWN": 0x86,
+    "SHIFT": 0x71, "ALPHA": 0x72, "VARIABLE": 0x73, "DOWN": 0x74, "CATALOG": 0x75, "TOOLS": 0x76,
+    "XTT": 0x61, "FRAC": 0x62, "SQRT": 0x63, "POW": 0x64, "SQUARE": 0x65, "EXP": 0x66,
+    "COMMA": 0x51, "SIN": 0x52, "COS": 0x53, "TAN": 0x54, "LPAR": 0x55, "RPAR": 0x56,
+    "7": 0x41, "8": 0x42, "9": 0x43, "DEL": 0x44,
+    "4": 0x31, "5": 0x32, "6": 0x33, "MUL": 0x34, "DIV": 0x35,
+    "1": 0x21, "2": 0x22, "3": 0x23, "PLUS": 0x24, "MINUS": 0x25,
+    "0": 0x11, "DOT": 0x12, "EXP10": 0x13, "FORMAT": 0x14, "EXE": 0x15,
+    "AC": 0x07,
+}
+TAP_MS = 90       # long enough to span several keyboard readings
+GAP_MS = 120
+EP_OUT, EP_IN = 0x02, 0x81
+
+
+def dated(text):
+    """The calculator sends days since 1 January 2000: as a date"""
+    day = lambda m: str(datetime.date(2000, 1, 1) + datetime.timedelta(days=int(m[1])))
+    return re.sub(r"^(\d{1,6}) days(?= \d\d:)", day, text, flags=re.M)
+
+
+def fail(msg):
+    print("FAIL: " + msg)
+    sys.exit(1)
+
+
+def find_device():
+    import usb.core
+    for dev in usb.core.find(find_all=True, idVendor=0x07CF):
+        try:
+            for cfg in dev:
+                for intf in cfg:
+                    if intf.bInterfaceClass == 0xFF and intf.bInterfaceSubClass == 0x77:
+                        return dev, intf.bInterfaceNumber
+        except Exception:
+            continue
+    return None, None
+
+
+def message(app, mtype, payload=b""):
+    return struct.pack("<III16s16s", 0x100, len(payload), 0, app.encode(), mtype.encode()) + payload
+
+
+class Link:
+    def __init__(self, wait_s=0):
+        import usb.core
+        import usb.util
+        self.dev, self.intf = find_device()
+        end = time.time() + wait_s
+        if self.dev is None and wait_s:
+            print("waiting for the calculator's link (up to %d min)..." % (wait_s // 60), file=sys.stderr, flush=True)
+        while self.dev is None and time.time() < end:
+            time.sleep(0.5)
+            self.dev, self.intf = find_device()
+        if self.dev is None:
+            if os.environ.get("CG_QUIET_RETRY"):
+                raise SystemExit(1)
+            fail("no add-in link found. Is the calculator plugged in with an add-in running?")
+        try:
+            if self.dev.is_kernel_driver_active(self.intf):
+                self.dev.detach_kernel_driver(self.intf)
+        except Exception:
+            pass
+        # The kernel has already configured the device. Setting the
+        # configuration again resets the link and loses data, so only do it
+        # if there is none.
+        try:
+            self.dev.get_active_configuration()
+        except usb.core.USBError:
+            self.dev.set_configuration()
+            time.sleep(0.5)
+        usb.util.claim_interface(self.dev, self.intf)
+
+    def send(self, mtype, payload=b""):
+        self.dev.write(EP_OUT, message("cg", mtype, payload), timeout=2000)
+
+    def keys(self, codes):
+        self.send("keys", bytes(codes[:8]))
+
+    def read_message(self, timeout_ms=4000):
+        import usb.core
+        buf = bytearray()
+        deadline = time.time() + timeout_ms / 1000
+        need = 44
+        while len(buf) < need:
+            if time.time() > deadline:
+                fail("the add-in did not answer (is it stuck, or not built on the base?)")
+            try:
+                buf += self.dev.read(EP_IN, 65536, timeout=500)
+            except usb.core.USBTimeoutError:
+                continue
+            if len(buf) >= 44 and need == 44:
+                version, size, _ = struct.unpack_from("<III", buf, 0)
+                if version != 0x100:
+                    fail("unexpected data on the link")
+                need = 44 + size
+        app = bytes(buf[12:28]).rstrip(b"\0").decode(errors="replace")
+        mtype = bytes(buf[28:44]).rstrip(b"\0").decode(errors="replace")
+        return app, mtype, bytes(buf[44:need])
+
+    def text_reply(self, timeout_ms=60000):
+        while True:
+            app, mtype, data = self.read_message(timeout_ms)
+            if app == "fxlink" and mtype == "text":
+                return data.decode(errors="replace")
+
+    def put(self, path, name):
+        """Upload in acknowledged 1 KiB chunks; the calculator closes and reopens
+        its USB link to save, so the link is found again before the reply."""
+        raw = open(path, "rb").read()
+        # packed (LZ, 32 KB blocks): the calculator holds far less in memory
+        # and unpacks while saving. CG_PUT_RAW=1 sends it as it is.
+        if os.environ.get("CG_PUT_RAW"):
+            data = raw
+            self.send("putb", name.encode()[:12].ljust(12, b"\0") + struct.pack(">I", len(data)))
+        else:
+            sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+            import lzpack
+            data = lzpack.pack(raw)
+            print("  packed %d -> %d bytes" % (len(raw), len(data)), flush=True)
+            self.send("putb", name.encode()[:12].ljust(12, b"\0") + struct.pack(">II", len(data), len(raw)))
+        r = self.text_reply(5000)
+        if r != "ok 0":
+            fail("upload refused: " + r)
+        t0 = time.time()
+        for pos in range(0, len(data), 1024):
+            self.send("putc", data[pos:pos + 1024])
+            r = self.text_reply(5000)
+            if r != "ok %d" % min(pos + 1024, len(data)):
+                fail("upload broke at %d: %s" % (pos, r))
+            if pos % (64 * 1024) == 0:
+                print("  %3d%%" % (100 * pos // len(data)), flush=True)
+        print("  sent %d bytes in %.1f s; saving..." % (len(data), time.time() - t0), flush=True)
+        self.send("pute")
+        # The calculator saves with its link closed, then restarts the add-in
+        # (MPM relaunches it) and opens a fresh link: wait for it, ask the result.
+        import usb.util
+        old_addr = (self.dev.bus, self.dev.address)
+        usb.util.dispose_resources(self.dev)
+        deadline = time.time() + 300
+        # wait for the old link to go away first (the calculator may take a
+        # moment to close it), else we would talk to a link about to vanish
+        gone_by = time.time() + 60
+        while time.time() < gone_by:
+            d, _ = find_device()
+            if d is None or (d.bus, d.address) != old_addr:
+                break
+            time.sleep(0.5)
+        while True:
+            time.sleep(1.0)
+            try:
+                os.environ["CG_QUIET_RETRY"] = "1"
+                fresh = Link()
+            except SystemExit:
+                if time.time() > deadline:
+                    fail("the calculator did not come back within 5 minutes of saving")
+                continue
+            self.dev, self.intf = fresh.dev, fresh.intf
+            break
+        print("  back after %.0f s" % (time.time() - t0), flush=True)
+        reply = self.putstat()
+        print(reply)
+        parts = reply.split()
+        if len(parts) != 4 or parts[0] != "put" or parts[3] != "0" or int(parts[2]) != len(raw):
+            fail("the calculator did not save %s (%s)" % (name, reply))
+
+    def reopen(self, old, timeout_s=30):
+        """The calculator closes its link for a file call and opens it again: find the new one."""
+        end = time.time() + timeout_s
+        while time.time() < end:
+            dev, _ = find_device()
+            if dev is not None and (dev.bus, dev.address) != old:
+                break
+            time.sleep(0.2)
+        os.environ["CG_QUIET_RETRY"] = "1"
+        while True:
+            try:
+                fresh = Link()
+                self.dev, self.intf = fresh.dev, fresh.intf
+                return
+            except (SystemExit, OSError):
+                if time.time() > end:
+                    fail("the calculator's link did not come back")
+                time.sleep(0.5)
+
+    def fs(self, req):
+        """One file request: (its two numbers, its bytes), or an int: the calculator's error"""
+        old = self.where()
+        self.send("fs", req.encode("latin1"))
+        r = self.text_reply(5000)
+        if r != "fs":
+            fail("this CG100+ can't do that over the cable (it needs 1.1.0)" if r != "fs ?" else "bad name: " + req)
+        self.reopen(old)
+        self.send("fsr")
+        while True:
+            app, mtype, data = self.read_message(20000)
+            if app == "cg" and mtype == "fsr":
+                break
+        head, _, body = data.partition(b"\n")
+        p = head.split()
+        if p[0] != b"ok":
+            return int(p[1])
+        return (int(p[1]), int(p[2])), body
+
+    def where(self):
+        return self.dev.bus, self.dev.address
+
+    def get(self, name):
+        """A file's bytes, or an int: the calculator's error"""
+        out = b""
+        while True:
+            r = self.fs("get %d %s" % (len(out), name))
+            if isinstance(r, int):
+                return r
+            (n, size), body = r
+            if len(body) != n:
+                fail("%s: %d bytes of %d came" % (name, len(body), n))
+            out += body
+            if len(out) >= size or not n:
+                return out
+
+    def ls(self, folder):
+        r = self.fs("ls " + folder if folder else "ls")
+        return r if isinstance(r, int) else r[1].decode("latin1").splitlines()
+
+    def batlog(self):
+        self.send("batlog")
+        while True:
+            app, mtype, data = self.read_message()
+            if app == "cg" and mtype == "batlog":
+                return data
+            if app == "fxlink" and mtype == "text":
+                return None
+
+    def tlog(self):
+        """How long switching off, on and saving took, as text ("" from a CG100+ without it)"""
+        self.send("tlog")
+        try:
+            r = self.text_reply(3000)
+        except SystemExit:
+            return ""
+        return "" if r == "tlog none" else dated(r.rstrip())
+
+    def log(self):
+        """The error log (CG100P.LOG), the timings and the battery log, as text"""
+        r = self.get("CG100P.LOG")
+        out = ["CG100P.LOG:", "(none: no error was caught)" if isinstance(r, int) else r.decode("latin1").rstrip()]
+        b = self.batlog()
+        t = self.tlog()
+        if t:
+            out += ["", "Timings (the last 50 of each):", t]
+        out += ["", "Battery log:"]
+        if not b:
+            return "\n".join(out + ["(none)"])
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        try:
+            import batlog
+        except ImportError:
+            return "\n".join(out + ["%d bytes (batlog.py is not next to this tool)" % len(b)])
+        es = batlog.decode(b)
+        for e in es:
+            v = {batlog.USB: "USB", batlog.NOREAD: "-"}.get(e["adc"], str(e["adc"]))
+            out.append("%s  %-5s  %4s  %s" % (batlog.clock(e["t"]), batlog.KINDS.get(e["kind"], "?"), v, batlog.bars(e["level"])))
+        return "\n".join(out + [batlog.report(es) or ""]).rstrip()
+
+    def putstat(self):
+        """Result of the last put. CG100+ reopens its link once at start-up,
+        so retry on a fresh link a few times."""
+        import usb.core
+        for attempt in range(6):
+            try:
+                self.send("putstat")
+                return self.text_reply(5000)
+            except (SystemExit, usb.core.USBError):
+                time.sleep(2.0)
+                try:
+                    os.environ["CG_QUIET_RETRY"] = "1"
+                    fresh = Link()
+                    self.dev, self.intf = fresh.dev, fresh.intf
+                except (SystemExit, usb.core.USBError):
+                    pass
+        return "putstat ?"
+
+    def restart(self):
+        self.send("restart")
+        try:
+            print(self.text_reply(5000))
+        except SystemExit:
+            pass
+
+    def shot(self, path, kind="shot"):
+        from PIL import Image
+        self.send(kind)
+        while True:
+            app, mtype, data = self.read_message()
+            if app == "fxlink" and mtype == "image":
+                break
+        width, height, fmt = struct.unpack_from("<III", data, 0)
+        if fmt != 0:
+            fail("unexpected pixel format %d" % fmt)
+        px = array.array("H", data[12:12 + width * height * 2])
+        if sys.byteorder == "little":
+            px.byteswap()          # the calculator sends big-endian RGB565
+        img = Image.frombuffer("RGB", (width, height), px.tobytes(), "raw", "BGR;16", 0, 1)
+        img.save(path)
+        uid = os.environ.get("SUDO_UID")
+        if uid:
+            os.chown(path, int(uid), int(os.environ.get("SUDO_GID", uid)))
+        print(path)
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    if argv[1] == "keys":
+        print(" ".join(KEYS))
+        return 0
+
+    steps = []
+    for a in argv[1:]:
+        up = a.upper()
+        if up == "SHOT" or up.startswith("SHOT="):
+            steps.append(("shot", a[5:] if "=" in a else ""))
+        elif up == "OSSHOT" or up.startswith("OSSHOT="):
+            steps.append(("osshot", a[7:] if "=" in a else ""))
+        elif up.startswith("PUT="):
+            src, _, name = a[4:].partition(":")
+            steps.append(("put", (src, name or os.path.basename(src))))
+        elif up == "RESTART":
+            steps.append(("restart", None))
+        elif up == "LS" or up.startswith("LS="):
+            steps.append(("ls", a[3:].replace("/", "\\").strip("\\")))
+        elif up.startswith("GET="):
+            src, _, to = a[4:].partition(":")
+            src = src.replace("/", "\\")
+            steps.append(("get", (src, to or src.split("\\")[-1])))
+        elif up.startswith("RM="):
+            steps.append(("rm", a[3:].replace("/", "\\")))
+        elif up == "LOG":
+            steps.append(("log", None))
+        elif up.startswith("BL="):
+            v = a[3:].lower()
+            steps.append(("bl", 255 if v in ("os", "restore") else int(v)))
+        elif up == "PUTSTAT":
+            steps.append(("putstat", None))
+        elif up == "MEM":
+            steps.append(("mem", None))
+        elif up.startswith("WAIT="):
+            steps.append(("wait", int(a[5:])))
+        elif up.startswith("HOLD="):
+            name, _, ms = up[5:].partition(":")
+            if name not in KEYS:
+                fail("unknown key " + name)
+            steps.append(("hold", (KEYS[name], int(ms or 500))))
+        elif up in KEYS:
+            steps.append(("hold", (KEYS[up], TAP_MS)))
+        else:
+            fail("unknown step '%s' (cg100-remote keys lists the key names)" % a)
+
+    # USB access: the udev rule from 'rig setup' gives it to the user; without it,
+    # run again through sudo, keeping the user's paths
+    link = None
+    if find_device()[0] is None:
+        link = Link(330)
+    dev0, _ = find_device()
+    if os.geteuid() != 0 and dev0 is not None and not os.access("/dev/bus/usb/%03d/%03d" % (dev0.bus, dev0.address), os.W_OK):
+        os.execvp("sudo", ["sudo", "-n", "env", "TMPDIR=" + os.environ.get("TMPDIR", "/tmp"), "CG_CWD=" + os.getcwd(), sys.executable, os.path.abspath(argv[0])] + argv[1:])
+
+    link = link or Link()
+    shots = 0
+    try:
+        for kind, arg in steps:
+            if kind == "wait":
+                time.sleep(arg / 1000)
+            elif kind == "put":
+                src = arg[0] if os.path.isabs(arg[0]) else os.path.join(os.environ.get("CG_CWD", os.getcwd()), arg[0])
+                link.put(src, arg[1])
+            elif kind == "restart":
+                link.restart()
+                return 0
+            elif kind == "ls":
+                r = link.ls(arg)
+                if isinstance(r, int):
+                    fail("no folder %s (%d)" % (arg, r))
+                for line in r:
+                    size, _, name = line.partition(" ")
+                    print("%9s  %s" % ("folder" if size == "-" else size, name))
+            elif kind == "get":
+                r = link.get(arg[0])
+                if isinstance(r, int):
+                    fail("no file %s (%d)" % (arg[0], r))
+                to = os.path.join(os.environ.get("CG_CWD", os.getcwd()), arg[1])
+                if os.path.isdir(to):
+                    to = os.path.join(to, arg[0].split("\\")[-1])
+                open(to, "wb").write(r)
+                if os.environ.get("SUDO_UID"):
+                    os.chown(to, int(os.environ["SUDO_UID"]), int(os.environ.get("SUDO_GID", os.environ["SUDO_UID"])))
+                print("%s (%d bytes)" % (to, len(r)))
+            elif kind == "rm":
+                r = link.fs("rm " + arg)
+                if isinstance(r, int):
+                    fail("could not remove %s (%d)" % (arg, r))
+                print("removed " + arg)
+            elif kind == "log":
+                print(link.log())
+            elif kind == "bl":
+                link.send("bl", bytes([arg & 0xff]))
+                print(link.text_reply(5000))
+            elif kind == "putstat":
+                print(link.putstat())
+            elif kind == "mem":
+                link.send("mem")
+                print(link.text_reply(20000))
+            elif kind == "hold":
+                code, ms = arg
+                link.keys([code])
+                time.sleep(ms / 1000)
+                link.keys([])
+                time.sleep(GAP_MS / 1000)
+            elif kind in ("shot", "osshot"):
+                path = arg
+                if not path:
+                    folder = os.path.join(os.environ.get("TMPDIR", "/tmp"), "cg100-shots")
+                    os.makedirs(folder, exist_ok=True)
+                    uid = os.environ.get("SUDO_UID")
+                    if uid:
+                        os.chown(folder, int(uid), int(os.environ.get("SUDO_GID", uid)))
+                    shots += 1
+                    path = os.path.join(folder, time.strftime("%H%M%S") + "-%d.png" % shots)
+                time.sleep(0.15)   # let the add-in draw the result of the last key
+                link.shot(path, kind)
+    finally:
+        try:
+            link.keys([])
+        except Exception:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
