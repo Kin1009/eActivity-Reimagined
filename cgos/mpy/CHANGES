@@ -1,0 +1,13 @@
+MicroPython 1.9.4 (LICENSE: MIT), the version of Casio's OS 02.20, for CG100+'s Python app (V110PYTHON).
+py/ is the project's own core, less what the app does not use. What was changed in it, each to answer as OS 02.20 does
+(checked by cgos/tests/v101pythontest.py, "language"):
+  modbuiltins.c      input() asks the app (mpy_readline); print() collects its text first: over 509 characters, MemoryError
+  builtinimport.c    a package's files are under "name\file.py"
+  obj.c              an exception's text has no "Traceback" line
+  modmath.c          the OS's functions only
+  objmodule.c        the OS's modules
+  parsenum.c         a decimal's digits divided by the power of ten once (the last digit as the OS's)
+  mphal.h            the app's output and poll
+port.c, modcasioplot.c, modrandom.c, switch.S, mpconfigport.h, mphalport.h, rename.h, mpy.h: CG100+'s own.
+genhdr/: made by cgos/tools/mkmpy.py (run it after a change to a .c here).
+Casio's turtle.py and matplotlib\pyplot.py are not here: the app reads them from the OS in flash (src/py_text.c).
