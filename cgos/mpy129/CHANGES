@@ -1,0 +1,9 @@
+MicroPython 1.29.0 (LICENSE: MIT; github.com/micropython/micropython, tag v1.29.0, 0fd6c573ea), the interpreter of the
+Python app with the + on. With the + off the app runs Casio's version, 1.9.4 (cgos/mpy), so that it answers as OS 02.20.
+py/, extmod/, shared/timeutils/, lib/re1.5/, gen/: the project's own, less what the app does not use. Changed in them:
+  py/obj.c           an error's text has no "Traceback" line and not the Shell's own line, as the OS's
+  py/modbuiltins.c   input() asks the app (mpy129_readline)
+port.c (the start, a line run, the clock, the Shell as sys.stdout), modfiles.c (open(), os, os.path), modcasioplot.c,
+mpconfigport.h, mphalport.h, modtime_cg.h, mpy129.h: CG100+'s own.
+genhdr/ and rename.h: made by cgos/tools/mkmpy129.py (run it after a change to a .c or a switch here). rename.h gives
+every global a p29_, since 1.9.4 is in the same add-in with the same names.

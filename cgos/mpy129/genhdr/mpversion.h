@@ -1,0 +1,3 @@
+#define MICROPY_GIT_TAG "v1.29.0"
+#define MICROPY_GIT_HASH "0fd6c573ea"
+#define MICROPY_BUILD_DATE "2026-08-24"
