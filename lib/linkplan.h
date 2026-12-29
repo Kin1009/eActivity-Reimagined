@@ -21,7 +21,8 @@
        while (so it is there when the calculator lies next to the computer), and each time that
        happens the wait gets longer (CG_LINK_WAITS), up to 5 minutes. It then stays up, quietly, until
        the next OS call;
-     - a cable going in, or a message, starts the waits again from the shortest. */
+     - a cable going in, or a message, starts the waits again from the shortest: V200CABLE: 2 s, as somebody who has just plugged
+       it in and set something is waiting for it. After a session of Casio's, or with nobody at the other end, 20 s. */
 #ifndef CG_LINKPLAN_H
 #define CG_LINKPLAN_H
 
@@ -32,11 +33,12 @@
 #define CG_LINK_BUSY_MS  3000   /* a message this recently: poll at every tick (sys.c) */
 #define CG_LINK_ENUM_MS  3000   /* just opened: the host is asking who this is */
 #define CG_LINK_HOST_MS  30000  /* a cable but no host by now: a charger, or a computer asleep */
+#define CG_LINK_GAP_MS   100    /* V200CABLE: closed at least this long: the computer sees it go */
 #define CG_LINK_KEYS_MS  10000  /* no key for this long before an unused link opens again */
 
 static inline int cg_link_wait(int closes)
 {
-    static int const waits[] = { 20000, 60000, 180000, 300000 };
+    static int const waits[] = { 2000, 20000, 60000, 180000, 300000 };   /* (V200CABLE: soon back after the first) */
     int n = (int)(sizeof waits / sizeof *waits);
     return waits[closes < 0 ? 0 : closes < n ? closes : n - 1];
 }

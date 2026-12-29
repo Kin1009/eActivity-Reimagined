@@ -230,7 +230,10 @@ static MP_DEFINE_CONST_FUN_OBJ_0(mod_random___init___obj, mod_random___init__);
 #endif
 
 #if !MICROPY_ENABLE_DYNRUNTIME
+#include <math.h>
+#include "../randmore.h"               /* (CG100+) */
 static const mp_rom_map_elem_t mp_module_random_globals_table[] = {
+    RANDMORE_ROWS
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_random) },
     #if SEED_ON_IMPORT
     { MP_ROM_QSTR(MP_QSTR___init__), MP_ROM_PTR(&mod_random___init___obj) },
@@ -255,7 +258,7 @@ const mp_obj_module_t mp_module_random = {
     .globals = (mp_obj_dict_t *)&mp_module_random_globals,
 };
 
-MP_REGISTER_EXTENSIBLE_MODULE(MP_QSTR_random, mp_module_random);
+MP_REGISTER_MODULE(MP_QSTR_random, mp_module_random);        // (CG100+: before a random.py, as Casio's)
 #endif
 
 #endif // MICROPY_PY_RANDOM

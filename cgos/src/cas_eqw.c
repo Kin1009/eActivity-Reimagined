@@ -57,7 +57,7 @@ static int fits(cx eq, cx r)
 }
 static void name_of(int v)
 {
-    if(v >= 0 && v < 26) { NM[0] = (char)('A' + v); NM[1] = 0; }
+    if(v >= 0 && v < 26) { NM[0] = cas_letter(v); NM[1] = 0; }
     else if(v == S_THETA) strcpy(NM, "\xe6\x47");
     else strcpy(NM, "x");
     UL = v == 20 ? 22 : 20;

@@ -1,5 +1,6 @@
-/* CG100+: the science forms (Database > Chemistry, Biology, Physics; + on only). One engine (sci.c) and one
+/* CG100+: the science forms (Biology, Chemistry, Physics on HOME; + on only). One engine (sci.c) and one
    file of data per subject (sci_chem.c, sci_bio.c, sci_phys.c); sci_mr.c reads chemical formulae.
+   GCSE Maths (sci_gcse.c) is a subject too, in one .inc file per area.
 
    HOW TO ADD A FORM
    1. In the subject's file write its fields, one line each: a letter (A-Z, a-z: the letter its equations use),
@@ -35,6 +36,8 @@
    Starting values: SF_DEF with .def (a constant or a usual ratio: SF_EXACT, not counted in the significant figures);
    SF_SOFT with .def and .ph: left empty it counts as .def ("(empty: none)"), used last, never an answer.
 
+   A formula of the question's own (bounds of 2e/f): one SF_EXPR field, then SF_LETTER rows (sci_gcse_num.inc, Bounds).
+
    A form with more to it than equations has a calc: it reads the values (sci_has, sci_v, sci_opt, sci_num), writes the
    working (sci_line) and the answers (sci_ans) in mark-scheme order, or says in words why not (sci_fail), and may call
    sci_solve_eqs() for its equations. A form can have a table on top (grid); its cells: sci_cell, sci_num. See
@@ -44,10 +47,9 @@
 
    HOW TO ADD A SUBJECT
    Fill the subject's own file (sci_bio.c, sci_phys.c have an empty one ready): groups of forms in a sci_subject_t.
-   Its Database row, its lists and its search rows appear as soon as it has a group; no other source file changes.
-   (A subject in a new file: a pack of its own under LATE and SHARE in CMakeLists.txt, and its row in sci.c's subj[].)
-   Then: tools/langlist.py (the new texts, for the translation job), scitest's line in tests/baseline.txt, and the pictures of
-   Database's menu with + on, whose scrollbar is shorter (v1dbtest.py --update my_, v110polishtest.py --update; look at the diff).
+   A subject in a new file: a pack and a part of its own (docs/ARCHITECTURE.md), its row in sci.c's subj[], and its row in the
+   list of subjects (subject.h says how): its icon on HOME, My Subjects and the searches follow from that.
+   Then: tools/langpack.py --check (a new text needs its line in lang/xx.tsv or lang/same.txt) and scitest's line in tests/baseline.txt.
 
    A WRONG ANSWER IS THE WORST OUTCOME: give every field its limits (SF_POS, SF_GE0, SF_PCT); the engine refuses a value or
    a result outside them. If something can't be worked out, sci_fail() in plain words. */
@@ -56,15 +58,18 @@
 /* (a row of a form names only the fields it needs) */
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#include "parts.h"
 #ifndef M_PI
 #define M_PI 3.14159265358979323846     /* the add-in's math.h is strict C: it has none */
 #endif
 
 #define SCI_MAX 512         /* forms of all the subjects together: what was typed is kept for each, HOME's search has a score for each */
 #define SCI_NF 26           /* fields of a form */
-#define SCI_ROWS 15         /* rows and columns of a form's table */
+#define SCI_ROWS 26         /* rows and columns of a form's table (over 15: it says so when it is full) */
 #define SCI_COLS 4
+#define SCI_NALG 8          /* SF_ALG fields of a form */
 #define SCI_TXT 28          /* a typed value, with its 0 */
 
 /* -3, -1 ... as units write them; the text of a fraction and a power in a line */
@@ -95,13 +100,17 @@ enum {  SF_POS = 1,         /* more than 0 */
         SF_IN = 2048,       /* only given, never an answer (the volume that a mass was worked out from) */
         SF_CNT = 4096,      /* a number of things: answered as a whole number (up to 7 figures) */
         SF_3 = 8192,        /* a constant of 3 figures: what comes from it has no more (6.63e-34) */
-        SF_LOG = 32768 };   /* a logarithm (dB): answered with 3 figures or more, 106 not 110 */
+        SF_LOG = 32768,     /* a logarithm (dB): answered with 3 figures or more, 106 not 110 */
+        SF_EXPR = 65536,    /* a calculation or formula as the question prints it (one a form): sci_ex, sci_ex_value */
+        SF_LETTER = 131072,     /* a row for letter number .on of that formula, shown once it has one; "%c" in its name is the letter */
+        SF_ALG = 262144,        /* algebra as printed, with letters, = < > and commas (SCI_NALG a form): sci_alg */
+        SF_CAPS = 524288 };     /* with SF_ALG: a diagram's letters, drawn as capitals */
 
 typedef struct {
     char sym;
     char const *name, *sh;          /* the row's name; as the working writes it */
     sci_unit_t const *units;        /* NULL: none */
-    uint16_t flags;
+    uint32_t flags;
     uint8_t unit;                   /* the unit it starts with */
     double def;
     char const *opts;               /* a choice: "One|Two" */
@@ -112,13 +121,14 @@ typedef struct {
 } sci_field_t;
 
 /* a table's column: 'n' a measured number, 'x' an exact number (a count), 'f' a formula, 's' one of two sides (names
-   "Reactant|Product") that OK changes, 't' any text */
+   "Reactant|Product") that OK changes, 't' any text, 'v' capital letters (a diagram's: OA) */
 typedef struct {
     uint8_t rows, cols;
     char const *head[SCI_COLS];
     char kind[SCI_COLS + 1];
     char const *const *names;       /* fixed rows: their names; NULL: the rows filled and one more */
     char const *sides;
+    char down;                      /* EXE goes to the row below, not to the next column */
     char more;                      /* the last column is there only while this choice is not on its first option */
 } sci_grid_t;
 
@@ -135,21 +145,33 @@ typedef struct sci_form {
     char const *const *page;        /* no form: a table to read ("a\tb"; "#heading"); ends with 0 */
     int8_t arg;                     /* the calc's own */
     void (*sync)(void);             /* before the form is drawn or worked out: names its units after a choice (sci_bio.c) */
+    bool exact;                     /* its answers are not rounded: no row Accuracy */
+    bool lets;                      /* a number with one letter, 3a, may be typed: sci_typed has the letter, the calc reads it */
+    char const *list;               /* a shorter name for its row in the topic's list, where the name is too long for the big letters: 18 at most */
 } sci_form_t;
 /* (fld no_f, an array of one empty field: a form with a table only) */
 #define SCI_FORM(n, k, fld, e, ...) { .name = n, .keys = k, .f = fld, .nf = sizeof fld / sizeof *fld, .eq = e, __VA_ARGS__ }
 
-typedef struct { char const *name; sci_form_t const *forms; uint8_t n; } sci_group_t;
-#define SCI_GROUP(n, a) { n, a, sizeof a / sizeof *a }
+typedef struct { char const *name; sci_form_t const *forms; uint8_t n; char const *list; } sci_group_t;       /* (list: as a form's) */
+#define SCI_GROUP(n, a, ...) { n, a, sizeof a / sizeof *a, __VA_ARGS__ }
 typedef struct {
     char const *name;
     sci_group_t const *groups;
     uint8_t ngroups;                /* 0: not listed yet */
-    uint32_t ink[16], blue[16];     /* its picture in Database's menu, 22 x 16: the black lines, the blue */
     bool whole3;                    /* a whole number typed (64 beats, 4700 cm3) counts as at least 3 figures */
 } sci_subject_t;
-extern sci_subject_t const sci_chem, sci_bio, sci_phys;
-/* forms that more than one subject lists (they are in sci_chem.c) */
+extern sci_subject_t const sci_gcse, sci_chem, sci_bio, sci_phys;
+/* at the end of a subject's file: its forms' names and key words stay in the core (parts.h), and its notes and tables, packed, for the searches
+   (notefind.h) */
+#define SCI_KEEP(s) \
+    PART_KEEP(s) = { &s, 1, sizeof s, .texts = 1, .text = { offsetof(sci_subject_t, name) }, .raw = 1 }; \
+    PART_KEEP(s##_forms) = { &s, 1, sizeof s, .in = { { offsetof(sci_subject_t, groups), offsetof(sci_subject_t, ngroups), sizeof(sci_group_t) }, \
+        { offsetof(sci_group_t, forms), offsetof(sci_group_t, n), sizeof(sci_form_t) } }, \
+        .texts = 2, .text = { offsetof(sci_form_t, name), offsetof(sci_form_t, keys) } }; \
+    PART_KEEP(s##_notes) = { &s, 1, sizeof s, .in = { { offsetof(sci_subject_t, groups), offsetof(sci_subject_t, ngroups), sizeof(sci_group_t) }, \
+        { offsetof(sci_group_t, forms), offsetof(sci_group_t, n), sizeof(sci_form_t) } }, \
+        .texts = 2, .text = { offsetof(sci_form_t, note), offsetof(sci_form_t, page) }, .raw = 2 }
+/* forms that more than one subject lists (they are in sci.c: each subject is a part of its own) */
 extern sci_field_t const sci_rf_f[3], sci_unc_f[11];
 extern char const *const sci_rf_e[], *const sci_unc_e[];
 bool sci_rf(void), sci_uncertain(void);
@@ -157,33 +179,47 @@ bool sci_rf(void), sci_uncertain(void);
 /* --- for a calc --------------------------------------------------------------------- */
 bool sci_has(char sym);                     /* given (typed, or a starting value) */
 double sci_v(char sym);                     /* its value in the equations' unit; NAN: not given (nor worked out) */
+double sci_peek(char sym);                  /* the same, not counted as used */
 void sci_set(char sym, double v);           /* worked out: sci_solve_eqs goes on from it */
 int sci_opt(char sym);                      /* a choice */
 extern int sci_table_sf;                    /* the figures of the next sci_ans(.., 0) come from: 1 the table alone, 2 its sum */
 int sci_sf(char sym);                       /* the significant figures it was typed with (0: empty) */
 char const *sci_typed(char sym);            /* the field's text as typed (a formula) */
+char const *sci_sum(char sym);              /* what was typed, when it is a calculation (1000-700); else NULL */
+char const *sci_ex(void);                   /* the SF_EXPR field, coded as sci_line's text ("" empty) */
+int sci_letters(char *l);                   /* its letters in their order (l: 8 bytes, as drawn) */
+char const *sci_alg(char sym);              /* an SF_ALG field, coded; "" empty */
+bool sci_ascii(char const *coded, char *out, int size);     /* coded text as cas_parse takes it */
+char const *sci_flat(char const *coded);    /* on one line, for an answer: (a+b)/c (the text stays for 2 calls) */
+bool sci_ex_value(char const *coded, double const *v, double *out);     /* its value with the letters at v (NULL: none); false: none */
 char const *sci_unit(char sym);             /* the unit picked on its row */
 char const *sci_cell(int r, int c);         /* the table's cell as typed ("" empty); a side: "0" or "1" */
 double sci_num(int r, int c);               /* its number, NAN empty */
 void sci_line(char const *fmt, ...);        /* a line of working */
 void sci_check(char const *fmt, ...);       /* a line between the answers and the working: what was counted or left out; "!..." (in .say too): above the answers */
 /* an answer: sf 0: the least significant figures given (2 or more), else that many; -2: 2 decimal places */
+#define SCI_PLAIN -99       /* sf: the value as it is, no 0s at its end (unless the row Accuracy says) */
 void sci_ans(char const *name, double v, char const *unit, int sf);
 void sci_ans_in(char sym, char const *name, double v);  /* v (in the equations' unit) in the unit picked on sym's row; name NULL: the row's */
 void sci_doubt(char sym, double lo, double hi);     /* "Check the unit ... Is it in km?" above the answers, when the value is outside */
 double sci_z(double v, double of);          /* v, or 0 when it is only the rounding of terms as large as of */
 void sci_conv(char const *syms);            /* the lines that convert these rows' values ("uvs") */
 void sci_ans_text(char const *name, char const *text);
+extern bool sci_over;                      /* a text did not fit its buffer: the result is refused, never shown cut off */
 bool sci_fail(char const *l1, char const *l2);      /* returns false */
+bool sci_failed(void);                      /* sci_fail was called */
 bool sci_solve_eqs(void);                   /* the form's equations, their lines and answers */
 extern int sci_arg;                         /* the form's .arg */
 /* v to sf significant figures (0: up to 5, no 0s at the end), as working writes it; the text stays for 8 calls */
 char const *sci_n(double v, int sf);
 char const *sci_unit_pow(char const *u, int p);     /* "mol dm-3" to the power p; "" for 0 */
-/* a graph (.graph): the axes with their greatest values and names, then lines and dots in data units */
+/* a graph (.graph): the axes with their greatest values and names, then lines and dots in data units (yn NULL: a scale
+   only, xn NULL: no axes); sci_tick: a mark with its number on the x-axis, the y-axis (NAN: none) */
 void sci_axes(double x0, double x1, double y0, double y1, char const *xn, char const *yn);
+void sci_tick(double x, double y);
 void sci_plot(double x0, double y0, double x1, double y1, uint16_t c);
 void sci_dot(double x, double y, uint16_t c);
+void sci_ring(double x, double y, bool full);   /* a circle on a number line, open or filled */
 void sci_note_at(double x, double y, char const *s);
 
 /* --- chemical formulae (sci_mr.c) ----------------------------------------------------- */
@@ -203,12 +239,12 @@ extern sci_unit_t const SU_MASS[], SU_KG[], SU_VOL[], SU_VOLCM[], SU_M3[], SU_CO
 
 /* --- the screens ----------------------------------------------------------------------- */
 typedef struct { char const *name, *keys; } sci_row_t;      /* a form as HOME's search needs it (sci.c, the index: copies) */
-int sci_subjects(void);                     /* how many have forms */
-sci_subject_t const *sci_subject(int i);    /* the i'th of them: its name and its picture (its groups only inside sci.c) */
-bool sci_run(int i);                        /* its lists; true: HOME was pressed */
-bool science_run(void);                      /* HOME's Science: the subjects (home.c) */
-int sci_count(void);                        /* every form, for HOME's search */
+bool sci_run(sci_subject_t const *s);       /* its lists; true: HOME was pressed */
+bool sci_note_page(char const *title, char const *note);      /* sentences divided by \037 */
+int sci_list_pick(char const *const *names, int n, int *at);      /* HOME's Science cell: the subject's row, at too; -1 BACK, -2 HOME */
+int sci_count(void);                        /* every form, for the searches */
+int sci_first(sci_subject_t const *s);      /* the number of its first form */
 sci_row_t const *sci_form(int i, sci_subject_t const **s);
-bool sci_named(void);                       /* false: no memory for the forms' names, so the search can't find them all */
 bool sci_open(int i);                       /* form i of that list; true: HOME */
+bool sci_open_at(int i, int line);          /* V200SUBJSEARCH: its notes, or the table it is, from that line on */
 #endif

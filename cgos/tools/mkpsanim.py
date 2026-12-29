@@ -12,7 +12,7 @@ with are in tests/v101probsim_ref/anim, as its other references); the sprites in
 are what CG100+ draws, the same way assets/ps_icons.png is cut from the OS.
 Timing: every capture is -raw -key-ms 10 with a shot every 10 ms after NEXTTAB: shot i is 20 + 10 i ms
 after the key, so a frame first seen at shot i started at 15 + 10 i (to 5 ms)."""
-import os, sys, json, glob, subprocess
+import os, re, sys, json, glob, subprocess
 import numpy as np
 from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -501,7 +501,7 @@ def emit(data, out):
           '    return true;', '}', '',
           'void psa_close(void)', '{', '    free(psa_buf);', '    psa_buf = NULL;', '    psa_rle = NULL;', '}']
     c = data['coin']
-    L.append('psa_put_t const psa_coin_fly[%d] = { %s };' % (len(c['fly']), ', '.join('{ %d, %d, %d, %d }' % f for f in c['fly'])))
+    L.append('psa_put_t const psa_coin_fly[%d] = { %s, { -1 } };' % (len(c['fly']) + 1, ', '.join('{ %d, %d, %d, %d }' % f for f in c['fly'])))
     L.append('psa_coin_t const psa_coin = { %d, %d, %d, %d, %d, { %s } };' % (c['face_ms'], c['end_ms'], c['heads'], c['tails'], c['x'],
              ', '.join('{ %s }' % ', '.join(str(v) for v in (c['ys'][n] + [0, 0, 0])[:3]) for n in (1, 2, 3))))
     dd = data['dice']
@@ -527,9 +527,10 @@ def emit(data, out):
     L.append('psa_rand_t const psa_rand = { { %s }, { %s }, { %s }, { %s }, { %s } };' % (
         ', '.join('{ %d, %d, %d }' % p for p in rd['panel']), ', '.join(str(d) for d in rd['digit_ids']),
         ', '.join(str(t) for t in rd['first']), ', '.join(str(t) for t in rd['last']), ', '.join(str(t) for t in rd['end'])))
-    L.append('uint32_t const psa_busy[4][22] = {')
-    for b in data['busy']: L.append('    { %s },' % ', '.join('0x%08x' % v for v in b))
-    L.append('};')
+    # the status bar's busy icon is every app's: its rows are in src/busy.c (ring), this file is Prob Sim's part
+    ring = open(os.path.join(ROOT, 'src', 'busy.c')).read().split('ring[4][22] = {')[1].split('};')[0].split('*/')[1]
+    if [int(v, 16) for v in re.findall(r'0x[0-9a-f]+', ring)] != [v for b in data['busy'] for v in b]:
+        print('src/busy.c: ring is not what was measured:', *('{ %s },' % ', '.join('0x%08x' % v for v in b) for b in data['busy']), sep='\n')
     open(out, 'w').write('\n'.join(L) + '\n')
     print('%d sprites, %d bytes, packed %d' % (len(SP.list), len(blob), len(lz)))
 

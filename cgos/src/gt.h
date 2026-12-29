@@ -40,6 +40,9 @@ void popup_dim(void);
 enum { GT_Y, GT_R, GT_PARAM, GT_X, GT_EQ };       /* GT_EQ (CG100+): "Equation", lhs = rhs in x and Y, typed whole */
 typedef struct { expr_t *e, *e2; bool on; uint8_t rel, style, colour, type; } func_t;
 extern char const *const gt_rel_text[5];
+/* CRITGRAPHFIX (measured): > and < have a Broken edge, >= and <= a Normal one: set when the symbol is picked, and for > and < when
+   the row is typed too. Line Style changes it after that */
+static inline bool gt_strict(int rel) { return rel == 1 || rel == 2; }
 extern func_t gt_fn[NFUNC];
 extern int gt_nfn;                 /* rows in use (defined functions) */
 extern int gt_tab;                 /* 0 Function, 1 Graph, 2 Table */
@@ -133,6 +136,19 @@ double gt_col_x(int col);          /* the x of a column and the y of a row */
 double gt_row_y(int row);
 void gt_status_prompt(char const *text);
 void gt_curve_line(int x0, int y0, int x1, int y1, uint16_t c);
+/* V200SMOOTH: thin smooth lines on the plot (lines.h). False: Casio's are wanted. gt_ln_begin: a path in the plot's box.
+   gt_ln_curve: the row of the curve at each column (upright: the column at each row), fractions of a pixel, false where there
+   is none. gt_ln_param: its place at t, from lo to hi; side: the branch t is on, never joined to another (or NULL).
+   gt_px, gt_py: where x and y are; gt_frac_x, gt_frac_y: the x of a column, the y of a row */
+typedef bool (*ln_fn_t)(double t, double *r);
+typedef bool (*ln_pt_t)(double t, double *x, double *y);
+bool gt_ln_begin(uint16_t c, int style);
+bool gt_ln_curve(ln_fn_t at, bool upright, uint16_t c, int style);
+bool gt_ln_param(ln_pt_t at, int (*side)(double t), double lo, double hi, double pitch, uint16_t c, int style);
+double gt_px(double x);
+double gt_py(double y);
+double gt_frac_x(double col);
+double gt_frac_y(double row);
 double gt_fval(int i, double x, bool *ok);
 double gt_eval(expr_t const *e, int var, double v, bool *ok);
 double gt_fval_any(int i, double x, bool *ok);          /* ... however large the value (a curve stops at 10^9) */
@@ -159,7 +175,8 @@ void gt_trace(void);
 void gt_sketch(int s);
 void gt_zoom(int z);
 void gt_pan(void);
-void gt_range_check(void);          /* "Out of Drawing Range" */
+void gt_range_check(void);
+int gt_empty_check(void);       /* CRITGRAPHFIX: nothing of any row in the window: says so, offers what shows it; 1: draw again, 2: and look again */          /* "Out of Drawing Range" */
 int gt_range_warning(char const *const *labels, int n, void (*under)(void));     /* V110G3D: its popup; the row picked */
 extern void (*gt_form_art)(int i, int y, bool sel);     /* V110G3D: drawn on a value form's rows in place of its button */
 extern char const *(*gt_form_check)(double *v);    /* V110G3D: gt_form_edit's values (gt_graph.c) */
@@ -172,6 +189,15 @@ extern bool gt_gsolve_none;
 extern bool gt_syntax_hit;
 /* V1GRAPH: an Equation row's two sides as text, and lhs - rhs at (x, y) (gt_graph.c) */
 bool gt_eq_sides(expr_t const *e, char *l, char *r, int size);
+int gt_eq_pieces(int i);        /* CRITGRAPHFIX: how many pieces Equation row i's curve has in the window */
+int gt_quad_ys(bool (*f)(double y, double *v), double *ys);
+/* an Equation row in the Table: every y at x, top first (-1: it has none to give); gt_table.c: its columns there (0: none, or not
+   an Equation row) and what column q has at x */
+int gt_eq_ys(int i, double x, double *ys, int max);
+int gt_eq_cols(int i);
+double gt_eq_col(int i, int q, double x, bool *ok);
+uint32_t gt_content_key(void);
+void gt_eq_forget(void);
 double gt_eq_f(char const *l, char const *r, double x, double y, bool *ok);         /* V1GRAPH: a row drawn could not be read (Syntax ERROR, then the Function tab) */        /* V1GRAPH: the last Graph Solve said Not Found (the Function tab comes next) */
 double gt_clean(double v, double span);    /* V1GRAPH: v to 12 digits of span (a column's x as the OS's decimals give it) */
 /* gt_sketch.c: Sketch and Modify */
@@ -182,6 +208,7 @@ bool gt_ask_x(char const *label, double *v, int first, void (*under)(void));
 uint32_t gt_picture_key(void);      /* V110AUDITGRAPH: what the graph is drawn from (not a ∫dx's shading) */
 bool gt_modify_run(void);           /* false: no formula on has a letter */
 typedef struct { bool on, prev, fast; int fi; double old[26]; } gt_modify_t;     /* fi: the one graph, or -1; fast: V110SLIDER (gt_graph.c) */
+bool gt_slides(int i);                 /* CRITGRAPHFIX: a row Modify can move */
 bool gt_moves(int i);                  /* V110SLIDER: a y= graph on with a letter or another graph in it */
 bool gt_memo(bool on);                 /* V110SLIDER: gt_eval keeps the formula's text (as a curve does); the old setting back */
 extern value_t gt_vars_spare[26];   /* V110SLIDER: scratch copy of ev_vars (gt_graph.c), for one call at a time */
@@ -212,10 +239,12 @@ extern void (*gt_tabs_draw)(void);
 extern void (*gt_status_draw)(void);
 extern void (*gt_split_right)(void);   /* V110KEYS: Recursion's table at the right of the half window */
 void gt_t_set(double lo, double hi, double pitch);
+void gt_t_follow(double t[3]);      /* CRITGRAPHFIX: a range that is one turn in another angle unit is one in this */
 void gt_graph_label(int x, int y, char const *t);
 int gt_beside(int cx, int gap, int w);
 int gt_fit_x(int x, int w);
 void gt_guides(double x, double y);
+void gt_point_label(int cx, int cy, char const *t);    /* CRITGRAPHFIX: a pointer's coordinates, clear of the axes' numbers */
 void gt_coord_text(double x, double y, char *out, int size);
 void gt_t_range(double *lo, double *hi, double *pitch);     /* PFIX4: Tmin, Tmax, pitch */
 int gt_step_graph(int fi, bool down);
@@ -246,6 +275,12 @@ void gt_exact_one(int kind, int fi, int fb, double x, double y, char *xs, char *
    go: gt_run waits GT_QUIET_MS for the next repeat); held this long, a pan step is 72, then (past
    GT_PAN_MID2_MS, V110DAILY: no doubling at once) 108, then 144 dots */
 extern bool gt_pan_quick;
+/* V200EQFAST: with the + on a graph that takes over GT_SLOW_MS (gt_slow) is drawn the quick way after each arrow, + or - too: at once
+   what was there, moved, and what came in as a coarse curve; then, when no key comes, the exact one. gt_key_stops (gt_run): any key
+   ends a drawing, and gt_stopped says that one did */
+#define GT_SLOW_MS 90
+#define GT_TAP_MS 10
+extern bool gt_slow, gt_key_stops, gt_stopped;
 #define GT_QUIET_MS 120
 #define GT_PAN_MID_MS 1000
 #define GT_PAN_MID2_MS 1500

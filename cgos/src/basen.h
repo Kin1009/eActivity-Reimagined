@@ -15,5 +15,4 @@ extern int32_t bn_ans;
 void bn_small_text(int x, int y, char const *s, uint16_t c);
 void bn_small_value(int x, int y, char const *s, uint16_t c);    /* ... A-F bold, '-' the negative sign */
 
-/* x_basen.c: Base-N > TOOLS (CG100+ only), behind: the Base-N screen. True: HOME */
-bool bn_tools(void (*behind)(void));
+/* Base-N > TOOLS (CG100+ only): Computer Science's number tools (cs.h, x_basen.c) */

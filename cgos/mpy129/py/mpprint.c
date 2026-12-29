@@ -125,6 +125,7 @@ int mp_print_strn(const mp_print_t *print, const char *str, size_t len, unsigned
                 p = pad_size;
             }
             print->print_strn(print->data, pad_chars, p);
+            mpy129_work(1);     // (CG100+: AC)
             left_pad -= p;
         }
     }
@@ -140,6 +141,7 @@ int mp_print_strn(const mp_print_t *print, const char *str, size_t len, unsigned
                 p = pad_size;
             }
             print->print_strn(print->data, pad_chars, p);
+            mpy129_work(1);
             right_pad -= p;
         }
     }
@@ -378,7 +380,8 @@ int mp_print_float(const mp_print_t *print, mp_float_t f, char fmt, unsigned int
         sign = ' ';
     }
 
-    int len = mp_format_float(f, buf, sizeof(buf) - 3, fmt, prec, sign);
+    /* (CG100+: 1.9.4's own mp_format_float, cgos/mpy: every decimal is printed as the OS prints it, 16 digits) */
+    int len = mp_format_float(f, buf, sizeof(buf) - 3, fmt, prec == MP_FLOAT_REPR_PREC ? 16 : prec, sign);
 
     char *s = buf;
 
@@ -400,6 +403,50 @@ int mp_print_float(const mp_print_t *print, mp_float_t f, char fmt, unsigned int
         chrs += mp_print_strn(print, &buf[0], 1, 0, 0, 1);
         width--;
         len--;
+    }
+
+    /* (CG100+: "{:,}" of a decimal: the figures before its point in threes; zeros put before them count as figures) */
+    char sep = flags >> PF_FLAG_SEP_POS, out[sizeof(buf) + sizeof(buf) / 3];
+    flags &= (1u << PF_FLAG_SEP_POS) - 1;
+    if (sep) {
+        char *o = out;
+        if (*s < '0') {
+            *o++ = *s++;
+            len--;
+        }
+        int n = 0;
+        while (n < len && s[n] >= '0' && s[n] <= '9') {
+            n++;
+        }
+        if (n) {
+            int rest = len - n;
+            if (fill == '0' && (flags & PF_FLAG_PAD_AFTER_SIGN)) {
+                for (int z = n; ; z++) {
+                    if (z + (z - 1) / 3 + rest >= width) {
+                        for (; z > n; z--) {
+                            chrs += mp_print_strn(print, "0", 1, 0, 0, 1);
+                            if (z % 3 == 1) {
+                                chrs += mp_print_strn(print, &sep, 1, 0, 0, 1);
+                            }
+                        }
+                        break;
+                    }
+                }
+                width = 0;
+            }
+            for (; n > 0; n--) {
+                *o++ = *s++;
+                if (n > 1 && n % 3 == 1) {
+                    *o++ = sep;
+                }
+            }
+            memcpy(o, s, rest);
+            s = out;
+            len = o + rest - out;
+        } else if (o > out) {   /* (-inf) */
+            s--;
+            len++;
+        }
     }
 
     chrs += mp_print_strn(print, s, len, flags, fill, width);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""g4e.py: eActivity pages (.g4e, docs/g4e.md) on a computer.
+r"""g4e.py: eActivity pages (.g4e, docs/g4e.md) on a computer.
 
   python3 g4e.py show PAGE.G4E             what is in it, as the text below
   python3 g4e.py make NOTES.TXT PAGE.G4E   a page from a text file (put it in the calculator's EACT folder)
@@ -11,10 +11,12 @@ The text file, a line of it is a line of the page:
   ---                      a Stop line
   ![](graph.png)           a picture, at most 384 x 216 (needs Pillow)
   > remember this          a memo for the line before
+  note: $a=-\omega^2x$      a note line (docs/g4e.md, "Notes"): words with LaTeX, a table, a drawing ...
+      : ...                its next line, for a table or a drawing
 """
 import os, struct, sys, zlib
 
-TITLE, TEXT, CALC, STOP, PICTURE, STRIP, MEMO = range(1, 8)
+TITLE, TEXT, CALC, STOP, PICTURE, STRIP, MEMO, RICH = range(1, 9)
 APPS = ['Calculate', 'Graph&Table', 'Equation', 'Statistics', 'Distribution', 'Recursion', 'Num Ineq', 'Notes']
 CHAR, FRAC, SQRT, POW, MIXED, NROOT, LOGB, POWB, ABS, INTEG, DERIV, SUM, GRID, CELL = range(14)
 PARTS = [0, 2, 1, 1, 3, 2, 2, 2, 1, 3, 2, 4, 1, 1]
@@ -117,6 +119,8 @@ def show(b, indent=''):
                 out += show(data, indent + '    ')
         elif t == MEMO:
             out.append('> ' + d.decode())
+        elif t == RICH:
+            out += [('    : ' if i else 'note: ') + r for i, r in enumerate(d.decode().split('\n'))]
         else:
             out.append('[unknown chunk %d, %d bytes]' % (t, len(d)))
     return [indent + s for s in out]
@@ -210,22 +214,40 @@ def picture(path):
     return bytes([size]) + struct.pack('>HHI', w, h, len(rows)) + table + rows
 
 
+def chunk_bytes(t, d):
+    return struct.pack('>BBHI', t, 0, 0, len(d)) + d + b'\0' * (-len(d) % 4)
+
+
+def page(title, chunk_list):
+    """the file of a page: [(type, data)], its lines from top to bottom"""
+    n = sum(t != MEMO for t, _ in chunk_list)
+    if n > 500:
+        raise Bad('more than 500 lines')
+    body = chunk_bytes(TITLE, title[:32].encode()) + b''.join(chunk_bytes(t, d) for t, d in chunk_list)
+    if len(body) > (1 << 20) - 32:
+        raise Bad('more than 1 MiB')
+    return struct.pack('>4sBBHIIIHH8x', b'G4EA', 1, 1, 32, len(body), zlib.crc32(body), 1, 0, n) + body
+
+
 def make(text, title, folder):
-    body = b''
+    out = []
 
     def chunk(t, d):
-        nonlocal body
-        body += struct.pack('>BBHI', t, 0, 0, len(d)) + d + b'\0' * (-len(d) % 4)
+        out.append((t, d))
     lines = text.replace('\r\n', '\n').rstrip('\n').split('\n')
     if lines[0].lower().startswith('title:'):
         title = lines.pop(0)[6:].strip()
-    chunk(TITLE, title[:32].encode())
     n = 0
     for s in lines:
+        if s.startswith('    : ') and out and out[-1][0] == RICH:
+            out[-1] = (RICH, out[-1][1] + b'\n' + s[6:].encode())
+            continue
         n += 1
         if s.startswith('> ') and n > 1:
             chunk(MEMO, s[2:122].encode())
             n -= 1
+        elif s.startswith('note:'):
+            chunk(RICH, s[6:].encode())
         elif s.startswith('= '):
             e = pack(Line(s[2:]).items())
             chunk(CALC, struct.pack('>H', len(e)) + e + b'\0\0\0\0')
@@ -237,9 +259,7 @@ def make(text, title, folder):
             style = 1 if s.startswith('# ') else 2 if s.startswith('- ') else 0
             t = (s[2:] if style else s)[:600].encode()
             chunk(TEXT, bytes([style, 0]) + (b'\0' + struct.pack('>H', len(t)) + t if t else b''))
-    if n > 500:
-        raise Bad('more than 500 lines')
-    return struct.pack('>4sBBHIIIHH8x', b'G4EA', 1, 1, 32, len(body), zlib.crc32(body), 1, 0, n) + body
+    return page(title, out)
 
 
 def main(a):

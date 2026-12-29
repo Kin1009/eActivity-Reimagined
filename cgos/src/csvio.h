@@ -40,7 +40,7 @@ bool csv_save(char const *name, int rows, int cols, bool (*cell)(int r, int c, d
 /* For the tests: a number as the OS writes it (10 significant digits cut, not
    rounded; E+NN past 1E10 and below 1E-9) and the parser on a buffer */
 void csv_number(double x, bool comma, char *out);
-enum { CSV_OK, CSV_CELL, CSV_SIZE, CSV_TYPE, CSV_MEMORY };
+enum { CSV_OK, CSV_CELL, CSV_SIZE, CSV_TYPE, CSV_MEMORY, CSV_STOP /* V200STOP: AC */ };
 int csv_parse(char const *b, int n, int maxcols, bool subs, csv_data_t *d, int *erow, int *ecol);
 
 #endif

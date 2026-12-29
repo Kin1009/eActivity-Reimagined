@@ -42,6 +42,7 @@ extern boot_owner_t const *boot_owner;
    gives them back. */
 bool off_begin(uint16_t const *still);
 void off_end(void);
+bool boot_still_step(uint16_t *first, int step);     /* V200ANIM: the still, a few rows a step; false: done */
 int off_frame(int ms, uint16_t *out, int rows[2]);
 
 /* Played by offfx.c (off_play), from its table of effects. */

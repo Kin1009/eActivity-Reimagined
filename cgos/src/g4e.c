@@ -3,6 +3,7 @@
 #include "calcpage.h"
 #include "cg.h"
 #include "cudb.h"
+#include "latex.h"
 #ifdef M2_HOST
 #define cg_files_sandbox false
 #endif
@@ -53,6 +54,8 @@ int g4_utf8(uint16_t code, char *out)
     for(unsigned i = 0; i < sizeof runs / sizeof *runs; i++)
         if(code >= runs[i].c && code < runs[i].c + runs[i].n) u = runs[i].u + (code - runs[i].c);
     if(u < 0x80) { out[0] = (char)u; return 1; }
+    /* EACT4: a sign of our own that Unicode has: as that, or a page read back would have a ? for it */
+    if(code >> 8 == 0xE8) { char const *s = latex_utf8(code); if(s) { int const k = (int)strlen(s); memcpy(out, s, (size_t)k); return k; } }
     int n = u < 0x800 ? 2 : u < 0x10000 ? 3 : 4;
     for(int i = n - 1; i > 0; i--) { out[i] = (char)(0x80 | (u & 63)); u >>= 6; }
     out[0] = (char)((0xF00 >> n & 0xFF) | u);
@@ -85,8 +88,8 @@ int g4_put_text(expr_t *e, char const *s, int n)
         int k = utf8((uint8_t const *)s + i, n - i, &u), code = 0;
         if(u >= 0x100001 && u <= 0x10EFFF) code = u - 0x100000;     /* (never one of our tokens, 0xF000 up) */
         else for(unsigned c = 0; c < sizeof runs / sizeof *runs; c++) if(u >= runs[c].u && u < runs[c].u + runs[c].n) code = runs[c].c + (u - runs[c].u);
-        /* (a lone lead byte would swallow the next character when it is drawn) */
-        if(code == 0x7F || (code >= 0xE5 && code <= 0xE7) || (code > 0xFF && code >> 8 != 0x7F && (code >> 8 < 0xE5 || code >> 8 > 0xE7))
+        /* (a lone lead byte would swallow the next character when it is drawn; 0xE8 and 0xE9: our own signs and letters) */
+        if(code == 0x7F || (code >= 0xE5 && code <= 0xE7) || (code > 0xFF && code >> 8 != 0x7F && (code >> 8 < 0xE5 || code >> 8 > 0xE9))
            || (code > 0xFF && !(code & 0xFF))) code = '?';
         if(code) add_code(e, code);
         else {
@@ -137,6 +140,7 @@ void g4_line_free(g4line_t *l)
     if(l->e) m2_free(l->e);
     if(l->res) m2_free(l->res);
     if(l->ans) calc_page_free((calc_ans_t *)l->ans);
+    cudb_piece_close(l->piece);
     free(l->memo);
     free(l->data);
     free(l);
@@ -148,6 +152,7 @@ g4line_t *g4_line_copy(g4line_t const *l)
     if(!c) return NULL;
     *c = *l;
     c->ans = NULL;
+    c->piece = NULL;
     c->e = l->e ? m2_copy(l->e, NULL, 0) : NULL;
     c->res = l->res ? m2_copy(l->res, NULL, 0) : NULL;
     c->memo = l->memo ? strdup(l->memo) : NULL;
@@ -155,6 +160,17 @@ g4line_t *g4_line_copy(g4line_t const *l)
     if(c->data) memcpy(c->data, l->data, l->len);
     if((l->e && !c->e) || (l->len && !c->data)) { g4_line_free(c); return NULL; }
     return c;
+}
+
+g4line_t *g4_rich(char const *s, int n)
+{
+    g4line_t *l = g4_line(G4_RICH);
+    if(!l || !n) return l;
+    l->data = malloc((size_t)n);
+    if(!l->data) { g4_line_free(l); return NULL; }
+    memcpy(l->data, s, (size_t)n);
+    l->len = (uint32_t)n;
+    return l;
 }
 
 bool g4_insert(g4page_t *p, int at, g4line_t *l)

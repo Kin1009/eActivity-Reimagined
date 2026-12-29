@@ -6,6 +6,7 @@
    the same 21 rows on all three tabs; every list opens on its first row
    with a check on the current choice; BACK goes back to the list it came
    from. */
+#include "parts.h"
 #include "gt.h"
 #include "settings.h"
 #include "x_eqx.h"
@@ -194,6 +195,7 @@ static int func_tools(int f, void (*under)(void))
                 tl[n++] = (popitem_t){ "Area", NULL, 0 };
                 tl[n++] = (popitem_t){ "dy/dx", NULL, 0 };
             }
+            if(os_extras && solve_off() && (g->type == GT_Y || g->type == GT_PARAM)) for(int i = 7; i < n; i++) tl[i].flags |= POP_OFF;
             /* V110DYNA (measured): Dyna Graph has Select, Line Color, Built-In Function and Delete, and on a
                row it can't draw (an inequality, X=) no Select or Line Color but Change Symbol */
             int hide = sym ? 0 : 2;
@@ -227,6 +229,7 @@ static int func_tools(int f, void (*under)(void))
             }
             if(c < 0) continue;
             g->rel = c;
+            g->style = gt_strict(c) ? GT_BROKEN : GT_NORMAL;
             if(g->type == GT_EQ) gt_eq_symbol(g->e, c);
             continue;
         case 2: {

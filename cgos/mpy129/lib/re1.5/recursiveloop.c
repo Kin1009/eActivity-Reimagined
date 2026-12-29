@@ -4,6 +4,9 @@
 
 #include "re1.5.h"
 
+// (CG100+: two bytes, high first: compilecode.c)
+#define JUMP_BY(pc) (((signed char)(pc)[0] << 8) | (unsigned char)(pc)[1])
+
 static int
 recursiveloop(char *pc, const char *sp, Subject *input, const char **subp, int nsubp)
 {
@@ -42,17 +45,20 @@ recursiveloop(char *pc, const char *sp, Subject *input, const char **subp, int n
 		case Match:
 			return 1;
 		case Jmp:
-			off = (signed char)*pc++;
+			off = JUMP_BY(pc);
+			pc += 2;
 			pc = pc + off;
 			continue;
 		case Split:
-			off = (signed char)*pc++;
+			off = JUMP_BY(pc);
+			pc += 2;
 			if(recursiveloop(pc, sp, input, subp, nsubp))
 				return 1;
 			pc = pc + off;
 			continue;
 		case RSplit:
-			off = (signed char)*pc++;
+			off = JUMP_BY(pc);
+			pc += 2;
 			if(recursiveloop(pc + off, sp, input, subp, nsubp))
 				return 1;
 			continue;

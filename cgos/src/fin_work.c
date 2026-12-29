@@ -5,6 +5,7 @@
 #include "math2d.h"
 #include "eval.h"
 #include "os.h"
+#include "board.h"
 #include "osfont.h"
 
 #include <math.h>
@@ -81,7 +82,7 @@ static void answer(char const *name, double v, bool money)
     row("%s=%s", name, num(v, t), "", "");
     if(!money || fabs(v) >= 1e9 || fabs(v * 100 - floor(v * 100 + 0.5)) < 1e-6) return;
     char u[40];
-    snprintf(u, sizeof u, "%.2f", fabs(v));
+    snprintf(u, sizeof u, "%.2f", fin_round(fabs(v), 2));
     row("%s=%s%s (2 d.p.)", name, v < 0 ? "\x87" : "", u, "");
 }
 
@@ -95,6 +96,7 @@ static bool compound(int item)
     if(!pmt) {
         if(!(pv * fv < 0)) return false;
         if(per != 1) row("k=%s times a year", num(per, d), "", "", "");
+        if(board_gcse() && per == 12 && V(PY) == 12) row("Interest once a year? Set P/Y and C/Y to 1.", "", "", "", "");     /* 12 is Casio's start value, off the screen */
         if(V(CY) != V(PY)) {
             num_t e, f, g;
             row("n=%s" CH_MUL "[%s|%s]=%s", num(V(n), e), num(V(CY), f), num(V(PY), g), c);

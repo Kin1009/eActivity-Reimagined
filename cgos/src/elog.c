@@ -16,8 +16,14 @@
    written again 4 KiB longer, and at 32 KB without the oldest quarter. Anything else in it: started again. */
 #include "os.h"
 #include "elog.h"
+#include "giac_run.h"
+#include "parts.h"
 #include "batlog.h"                     /* os_rtc_s() */
 #include "osfont.h"
+#include "lang.h"
+#include "memroom.h"
+#include "parts.h"
+#include "stall.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -103,6 +109,10 @@ static int log_tail(char *out, int size, int lines)
 
 static char const *app_now;             /* NULL: HOME */
 static char const *popup_now;
+static char const *doing_now;           /* V200REAL: elog_doing */
+static int doing_at;
+static bool stalled;                    /* a freeze has its record: leaving with AC makes no other */
+static uint8_t last_keys[12], last_n;   /* the last keys taken, the newest at last_n - 1 */
 static uint32_t screen_now;
 static uint32_t seen[RUN_MAX];          /* what has been logged this run */
 static uint8_t seen_n;
@@ -146,6 +156,47 @@ static void put(area_t *a, char const *f, ...)
     }
 }
 
+/* V200REAL: the heap as it is, area by area, counted on this calculator, and what is open in it. "BROKEN": something wrote over it */
+static void memory(area_t *a)
+{
+    mem_area_t m;
+    for(int i = 0; mem_area(i, &m); i++)
+        put(a, "mem %s %08X-%08X free %u, largest %u, %d blocks%s\n", m.name, (unsigned)m.start, (unsigned)m.end, (unsigned)m.free,
+            (unsigned)m.largest, m.blocks, m.whole ? "" : ", BROKEN");
+    char t[120];
+    if(parts_open_names(t, sizeof t)) put(a, "open %s\n", t);
+    if(mem_refused()) put(a, "last refused %u bytes\n", (unsigned)mem_refused());
+}
+
+/* V200REAL: which way the student went, never what was typed: a key that types is "key" */
+static void keys(area_t *a)
+{
+    static struct { uint8_t code; char name[8]; } const named[] = { { K_HOME, "HOME" }, { K_UP, "UP" }, { K_DOWN, "DOWN" }, { K_LEFT, "LEFT" },
+        { K_RIGHT, "RIGHT" }, { K_OK, "OK" }, { K_BACK, "BACK" }, { K_EXE, "EXE" }, { K_AC, "AC" }, { K_TOOLS, "TOOLS" }, { K_SETTINGS, "SETTING" },
+        { K_CATALOG, "CATALOG" }, { K_PREVTAB, "TAB<" }, { K_NEXTTAB, "TAB>" }, { K_PGUP, "PAGEUP" }, { K_PGDOWN, "PAGEDN" }, { K_SHIFT, "SHIFT" },
+        { K_ALPHA, "ALPHA" }, { K_DEL, "DEL" }, { K_VARIABLE, "VAR" }, { K_FORMAT, "FORMAT" } };
+    int n = 0;
+    for(int i = 0; i < (int)sizeof last_keys; i++) {
+        int k = last_keys[(last_n + i) % sizeof last_keys];
+        if(!k) continue;
+        char const *t = "key";
+        for(unsigned j = 0; j < sizeof named / sizeof *named; j++) if(named[j].code == k) t = named[j].name;
+        put(a, "%s%s", n++ ? ", " : "keys ", t);
+    }
+    if(n) put(a, "\n");
+}
+
+void elog_date(uint32_t days, int *year, int *month, int *day)
+{
+    int y = 2000, m = 0;
+    static uint8_t const ml[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    for(;; y++) { uint32_t n = y % 4 ? 365 : 366; if(days < n) break; days -= n; }      /* (2000-2099) */
+    for(; m < 11; m++) { uint32_t n = ml[m] + (m == 1 && !(y % 4)); if(days < n) break; days -= n; }
+    *year = y;
+    *month = m + 1;
+    *day = (int)days + 1;
+}
+
 /* the record's first lines. Room is made for need bytes: the oldest record waiting goes first */
 static area_t *begin(char const *kind, int need)
 {
@@ -157,21 +208,18 @@ static area_t *begin(char const *kind, int need)
         for(uint32_t k = i; k < a->len; k++) a->text[k - i] = a->text[k];
         a->len -= i;
     }
-    uint32_t s = os_rtc_s(), days = s / 86400, t = s % 86400;       /* since 1 Jan 2000 */
-    int y = 2000, m = 0;
-    static uint8_t const ml[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-    for(;; y++) { uint32_t n = y % 4 ? 365 : 366; if(days < n) break; days -= n; }      /* (2000-2099) */
-    for(; m < 11; m++) { uint32_t n = ml[m] + (m == 1 && !(y % 4)); if(days < n) break; days -= n; }
-    put(a, "== %d-%02d-%02d %02d:%02d:%02d %s\n", y, m + 1, (int)days + 1, (int)(t / 3600), (int)(t / 60 % 60),
+    uint32_t s = os_rtc_s(), t = s % 86400;
+    int y, m, d;
+    elog_date(s / 86400, &y, &m, &d);
+    put(a, "== %d-%02d-%02d %02d:%02d:%02d %s\n", y, m, d, (int)(t / 3600), (int)(t / 60 % 60),
         (int)(t % 60), kind);
-#if defined(CG_GIAC) && CG_GIAC
-    put(a, "build %s giac, OS %s\n", cg_build_id + 8, cg_os_version());
-#else
-    put(a, "build %s normal, OS %s\n", cg_build_id + 8, cg_os_version());
-#endif
+    put(a, "build %s %s, OS %s\n", cg_build_id + 8, giac_used() ? "giac" : "normal", cg_os_version());     /* (V200GIAC: giac has run since the start) */
     put(a, "in %s, screen %08X", app_now ? app_now : "HOME", (unsigned)screen_now);
     if(popup_now) put(a, ", popup %s", popup_now);
+    if(doing_now) put(a, ", doing %s %d", doing_now, doing_at);
     put(a, "\n");
+    keys(a);
+    memory(a);
     return a;
 }
 
@@ -199,7 +247,7 @@ static void record(char const *what)
     for(int i = 0; i < seen_n; i++) if(seen[i] == h) return;
     if(seen_n >= RUN_MAX) return;
     seen[seen_n++] = h;
-    area_t *a = begin("error", 900);
+    area_t *a = begin("error", 1200);
     if(!a) return;
     put(a, "%s\n", what);
     finish(a);
@@ -207,6 +255,19 @@ static void record(char const *what)
 }
 
 void elog_error(char const *what) { record(what); }
+/* (V210PARTERR: also when the reading of its file was noted at this key: this says which part, and that is what counts) */
+void elog_part(char const *file, char const *block, int why, int got, int of, uint32_t sum, uint32_t want)
+{
+    char t[128];
+    int n = snprintf(t, sizeof t, "part %s, block %s: ", file, block);
+    if(why == PART_MEMORY) snprintf(t + n, sizeof t - n, "no memory, %d bytes", of);
+    else if(why == PART_OTHER) snprintf(t + n, sizeof t - n, "of another version");
+    else if(got != of) snprintf(t + n, sizeof t - n, "damaged: cut short, %d of %d bytes", got, of);
+    else if(sum != want) snprintf(t + n, sizeof t - n, "damaged: sum %08X, not %08X", (unsigned)sum, (unsigned)want);
+    else snprintf(t + n, sizeof t - n, "damaged: does not unpack");
+    this_key = false;
+    record(t);
+}
 
 void elog_message(char const *l1, char const *l2)
 {
@@ -222,11 +283,12 @@ void elog_message(char const *l1, char const *l2)
    when it is only looked for */
 void elog_file(int op, int rc, int size, char const *name)
 {
+    /* (-1: no such file; -3: no such folder, as the computer's My files before anything is copied there: V200REAL) */
     static char const *const ops[] = { "read", "write", "size", "delete", "write part", "read part", "list", "new folder",
         "list", "rename", "create", "write part" };
     /* V200SNAP: a second copy that can't be written (a full storage) is no loss: the file itself is, and says so */
     if(name && (!strcmp(name, "CG100P.VA2") || !strcmp(name, "CG100P.CF2"))) return;
-    if(writing || (rc == -1 && (op == 0 || op == 2 || op == 3 || op == 5))) return;
+    if(writing || ((rc == -1 || rc == -3) && (op == 0 || op == 2 || op == 3 || op == 5))) return;
     char t[96];
     bool own = name && !strncmp(name, "CG100P.", 7) && strlen(name) <= 12;
     if(op < 0 || op > 11) snprintf(t, sizeof t, "no memory for a file transfer: %d bytes", size);
@@ -234,15 +296,27 @@ void elog_file(int op, int rc, int size, char const *name)
     record(t);
 }
 
+void elog_doing(char const *what, int at) { doing_now = what; doing_at = at; }
 void elog_app(char const *name)
 {
     app_now = name;
+    doing_now = NULL;
     popup_now = NULL;
-    LOG_LINE("open %s", name ? name : "HOME");
+    /* (with the memory: free, and in one piece. cg100-remote LOG reads it on a real calculator with nothing gone wrong) */
+    mem_area_t m;
+    unsigned kb = 0;
+    for(int i = 0; mem_area(i, &m); i++) kb += m.free / 1024;
+    if(kb) LOG_LINE("open %s, %u KB free, %u", name ? name : "HOME", kb, (unsigned)mem_largest() / 1024);
+    else LOG_LINE("open %s", name ? name : "HOME");
 }
 void elog_screen(void const *from) { screen_now = (uint32_t)(uintptr_t)from; popup_now = NULL; }
 void elog_popup(char const *title) { popup_now = title && is_fixed(title) ? title : NULL; }
-void elog_key(void) { this_key = false; }
+void elog_key(int code)
+{
+    this_key = stalled = false;
+    last_keys[last_n] = (uint8_t)code;
+    last_n = (last_n + 1) % sizeof last_keys;
+}
 
 //--- The file --------------------------------------------------------------------------
 
@@ -307,44 +381,86 @@ static uint32_t code_end(void)
 #endif
 }
 
+/* the calls that led here, the last first: core, and the parts above it (lib/codemap.h) */
+static void calls(area_t *a, uint32_t const *stack, int words)
+{
+    put(a, "calls");
+    for(int i = 0, n = 0; stack && i < words && n < 16; i++)
+        if(((stack[i] >= 0x00300000u && stack[i] < code_end()) || (stack[i] >= 0x00680000u && stack[i] < 0x00B00000u)) && !(stack[i] & 1)) {
+            put(a, " %08X", (unsigned)stack[i]);
+            n++;
+        }
+    put(a, "\n");
+}
+
 bool elog_crash(elog_crash_t const *c, char const *name, uint32_t const *stack, int words)
 {
-    area_t *a = begin("crash", 1200);
+    area_t *a = begin("crash", 1500);
     if(!a) return false;
     put(a, "%s (%03X)\n", name, (unsigned)c->code);
     put(a, "PC %08X PR %08X TEA %08X SR %08X SP %08X\n", (unsigned)c->pc, (unsigned)c->pr, (unsigned)c->tea,
         (unsigned)c->sr, (unsigned)c->sp);
-    put(a, "calls");
-    for(int i = 0, n = 0; stack && i < words && n < 16; i++)
-        if(stack[i] >= 0x00300000u && stack[i] < code_end() && !(stack[i] & 1)) { put(a, " %08X", (unsigned)stack[i]); n++; }
-    put(a, "\n");
+    calls(a, stack, words);
     finish(a);
     return true;
 }
 
+/* V200LANGTEXT: the crash screen's words: here and not in the language's file, which is on the heap: what crashed may have
+   written over it (the names of the errors stay English: they are for us) */
+static char const *const crash_words[6][5] = {
+    { "CG100+ stopped because of an error", "Saved to CG100P.LOG. Casio Unlocked", "sends it to us next time you plug in.", "AC: leave CG100+",
+      "RESTART (on the back): full restart" },
+    { "CG100+ s'est arr\xe6\x0bt\xe6\n \xe6\x01 cause d'une erreur",
+      "Enregistr\xe6\n dans CG100P.LOG. Casio Unlocked",
+      "nous l'enverra au prochain branchement.",
+      "AC : quitter CG100+",
+      "RESTART (au dos) : red\xe6\nmarrage complet" },
+    { "CG100+ se ha detenido por un error",
+      "Guardado en CG100P.LOG. Casio Unlocked",
+      "nos lo enviar\xe6\x02 cuando la conecte.",
+      "AC: salir de CG100+",
+      "RESTART (detr\xe6\x02s): reinicio completo" },
+    { "O CG100+ parou devido a um erro",
+      "Guardado em CG100P.LOG. O Casio Unlocked",
+      "envia-no-lo quando a ligar ao PC.",
+      "AC: sair do CG100+",
+      "RESTART (atr\xe6\x02s): rein\xe6\x0e" "cio completo" },
+    { "CG100+ si \xe6\x09 fermato per un errore",
+      "Salvato in CG100P.LOG. Casio Unlocked",
+      "ce lo invier\xe6\x01 al prossimo collegamento.",
+      "AC: esci da CG100+",
+      "RESTART (sul retro): riavvio completo" },
+    { "CG100+ is gestopt door een fout",
+      "Opgeslagen in CG100P.LOG. Casio Unlocked",
+      "stuurt het ons zodra u hem aansluit.",
+      "AC: CG100+ afsluiten",
+      "RESTART (achterkant): alles herstarten" },
+};
+
 void elog_crash_screen(elog_crash_t const *c, char const *name, bool saved)
 {
     char t[96];
+    char const *const *w = crash_words[lang_cur >= 0 && lang_cur < 6 ? lang_cur : 0];
     for(int i = 0; i < DWIDTH * DHEIGHT; i++) gint_vram[i] = OS_WHITE;
     drect(0, 0, DWIDTH - 1, 26, OS_BLACK);
-    os_text(10, 5, OSF_MENU, OS_WHITE, "CG100+ stopped because of an error");
+    os_text_raw(10, 5, OSF_MENU, OS_WHITE, w[0]);
     int y = 36;
     if(saved) {
-        os_text(10, y, OSF_MENU, OS_BLACK, "Saved to CG100P.LOG. Casio Unlocked");
-        os_text(10, y + 18, OSF_MENU, OS_BLACK, "sends it to us next time you plug in.");
+        os_text_raw(10, y, OSF_MENU, OS_BLACK, w[1]);
+        os_text_raw(10, y + 18, OSF_MENU, OS_BLACK, w[2]);
         y += 44;
     }
-    os_text(10, y, OSF_MENU, OS_BLACK, "AC: leave CG100+");
-    os_text(10, y + 18, OSF_MENU, OS_BLACK, "RESTART (on the back): full restart");
+    os_text_raw(10, y, OSF_MENU, OS_BLACK, w[3]);
+    os_text_raw(10, y + 18, OSF_MENU, OS_BLACK, w[4]);
     y += 46;
     drect(10, y - 5, DWIDTH - 11, y - 5, 0xC618);
     snprintf(t, sizeof t, "%s (%03X) in %s", name, (unsigned)c->code, app_now ? app_now : "HOME");
-    os_text(10, y, OSF_SMALL, OS_BLACK, t);
+    os_text_raw(10, y, OSF_SMALL, OS_BLACK, t);
     snprintf(t, sizeof t, "PC %08X  PR %08X  TEA %08X", (unsigned)c->pc, (unsigned)c->pr, (unsigned)c->tea);
-    os_text(10, y + 13, OSF_SMALL, OS_BLACK, t);
+    os_text_raw(10, y + 13, OSF_SMALL, OS_BLACK, t);
     snprintf(t, sizeof t, "SR %08X  SP %08X", (unsigned)c->sr, (unsigned)c->sp);
-    os_text(10, y + 26, OSF_SMALL, OS_BLACK, t);
-    os_text(10, y + 39, OSF_SMALL, OS_BLACK, cg_build_id + 8);
+    os_text_raw(10, y + 26, OSF_SMALL, OS_BLACK, t);
+    os_text_raw(10, y + 39, OSF_SMALL, OS_BLACK, cg_build_id + 8);
     y += 52;
     if(!area()) return;
     char *tail = tail_buf(area());
@@ -353,7 +469,7 @@ void elog_crash_screen(elog_crash_t const *c, char const *name, bool saved)
     for(int i = 0; i <= n && y <= DHEIGHT - 14; i++)
         if(tail[i] == '\n' || !tail[i]) {
             tail[i] = 0;
-            if(*l) { os_text(10, y, OSF_SMALL, 0x7BEF, l); y += 13; }
+            if(*l) { os_text_raw(10, y, OSF_SMALL, 0x7BEF, l); y += 13; }
             l = tail + i + 1;
         }
 }
@@ -373,6 +489,18 @@ static int stack_words(uint32_t sp)
     int n = 384;
     while(n > 0 && !ram(sp, n * 4)) n -= 16;
     return n;
+}
+
+void elog_stall(void const *at)
+{
+    if(writing) return;                 /* (in the middle of a record) */
+    area_t *a = begin("freeze", 1500);
+    if(!a) return;
+    uint32_t sp = (uint32_t)(uintptr_t)at & ~3u;
+    put(a, "no key looked at for 20 s\n");
+    calls(a, (uint32_t const *)(uintptr_t)sp, stack_words(sp));
+    finish(a);
+    due = stalled = true;
 }
 
 static char const *exc_name(uint32_t code)
@@ -401,7 +529,7 @@ static char const *exc_name(uint32_t code)
 #define R64CNT (*(volatile uint8_t *)0xa413fec0)
 static bool any_key(void) { for(int i = 0; i < 6; i++) if(KEYSC[i]) return true; return false; }
 /* about 1/64 s on the RTC: no interrupt or timer needed */
-static void tick(void) { uint8_t t = R64CNT; for(uint32_t i = 0; i < 2000000 && R64CNT == t; i++) {} }
+static void tick(void) { STALL_ALIVE(); uint8_t t = R64CNT; for(uint32_t i = 0; i < 2000000 && R64CNT == t; i++) {} }
 
 /* gint-cu's crash handler (src/cu/panic.c) ends in cu_panic_show(), on a stack of its own with the registers in
    cu_panic_regs(); the linker sends that call here (CMakeLists.txt, --wrap). A crash in here: gint-cu's own screen */
@@ -413,7 +541,9 @@ __attribute__((noreturn, used)) void __wrap_cu_panic_show(uint32_t code)
     if(again) __real_cu_panic_show(code);
     again = true;
     cu_panic_regs_t const *r = cu_panic_regs();
-    elog_crash_t c = { code, r->spc, r->pr, *(volatile uint32_t *)0xff00000c, r->ssr, r->r[15] };
+    /* (TEA as the crash left it, from a gint-cu that saves it at once: getting here can miss pages of its own, and then the
+       register says where this code lies) */
+    elog_crash_t c = { code, r->spc, r->pr, r->expevt ? r->tea : *(volatile uint32_t *)0xff00000c, r->ssr, r->r[15] };
     /* without a catcher PR is the code, and the real PR is at @r15 (as panic.c) */
     if(c.pr == code && ram(c.sp, 4)) { c.pr = *(uint32_t *)(uintptr_t)c.sp; c.sp += 4; }
     if(code >= 0x1000) c.pc = c.tea = 0;        /* gint_panic() called: PR says where */
@@ -436,7 +566,7 @@ __attribute__((noreturn, used)) void __wrap_cu_panic_show(uint32_t code)
 __attribute__((noreturn, used)) void __wrap_abort(void)
 {
     static bool again;
-    if(!again) {
+    if(!again && !stalled) {
         again = true;
         uint32_t sp = (uint32_t)(uintptr_t)__builtin_frame_address(0) & ~3u;
         elog_crash_t c = { 0, 0, (uint32_t)(uintptr_t)__builtin_return_address(0), 0, 0, sp };
@@ -463,6 +593,9 @@ void elog_start(void)
         if(m < sizeof what / sizeof *what) elog_error(what[m]);
     }
 #endif
+    mem_area_t m;
+    for(int i = 0; mem_area(i, &m); i++)
+        LOG_LINE("mem %s %08X-%08X %u free, %u", m.name, (unsigned)m.start, (unsigned)m.end, (unsigned)m.free, (unsigned)m.largest);
     due = true;                         /* (nothing waiting: nothing written) */
     this_key = false;
     elog_flush();

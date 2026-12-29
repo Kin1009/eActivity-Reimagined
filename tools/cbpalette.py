@@ -6,7 +6,8 @@ Magenta, Cyan and Yellow are searched within their own hue families (so each sti
 least 3:1 on the page (WCAG, for lines and shapes), the seven as far apart as can be (the smallest CIEDE2000
 between any two) with normal sight and with protanopia, deuteranopia and tritanopia (Machado 2009). Light starts
 from Okabe & Ito's colour-blind-safe set. Prints the C table for theme.c (cb_cols) and each theme's scores.
-    python3 tools/cbpalette.py [pals.json]"""
+    python3 tools/cbpalette.py              every theme (20 s or more each)
+    python3 tools/cbpalette.py --only NAME  this theme's row, the others as cb_cols.h has them (a new theme)"""
 import colorsys
 import json
 import os
@@ -33,7 +34,7 @@ OKABE = {'red': (0xD5, 0x5E, 0x00), 'green': (0x00, 0x9E, 0x73), 'magenta': (0xC
 def palettes():
     src = open(os.path.join(HERE, '..', 'cgos', 'src', 'theme.c')).read()
     out = []
-    for m in re.finditer(r'PALX?\("([^"]+)",\s*((?:0x[0-9A-Fa-f]{6},\s*){19})(\d)\)', src):
+    for m in re.finditer(r'PALX?\("([^"]+)",\s*((?:0x[0-9A-Fa-f]{6},\s*){19})(\d+)\)', src):
         v = [int(x, 16) for x in m.group(2).replace(' ', '').split(',') if x]
         keys = ['bg', 'ink', 'bar', 'bar_ink', 'sel', 'sel_ink', 'accent', 'muted', 'hi', 'dim', 'bezel',
                 'red', 'green', 'magenta', 'cyan', 'yellow', 'ic1', 'ic2', 'ic3']
@@ -127,7 +128,19 @@ def search(p, seed=1):
 def main():
     pals = palettes()
     rows, report = [], []
+    only = sys.argv[sys.argv.index('--only') + 1] if '--only' in sys.argv else None
+    old = {}
+    if only:
+        if only not in [p['name'] for p in pals]:
+            sys.exit('no theme ' + only)
+        for l in open(os.path.join(HERE, '..', 'cgos', 'src', 'cb_cols.h')):
+            m = re.match(r'    /\* (.+?) +\*/ \{', l)
+            if m:
+                old[m.group(1)] = l.rstrip('\n')
     for i, p in enumerate(pals):
+        if only and p['name'] != only:
+            rows.append(old[p['name']])
+            continue
         std = [p['ink'], p['accent']] + [p[s] for s in SLOTS]
         names = ['Black', 'Blue', 'Red', 'Green', 'Magenta', 'Cyan', 'Yellow']
         sw = {v: cvd.worst_pair([q565(c) for c in std], names, v) for v in cvd.VISIONS}

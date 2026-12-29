@@ -14,8 +14,10 @@ enum { TB_TYPE, TB_UNKNOWNS, TB_EDITOR, TB_RESULT, TB_DEGREE, TB_SETUP, TB_SOLVE
 
 void eq_blank(void);                    /* white, with the status bar */
 void eq_tab_bar(int which);
+void eq_tab_name(char const *name);      /* the second tab's name, over the one in the picture */
 void eq_bar(int x0, int y0, int x1, int y1, uint16_t c);
 int eq_put(int x, int y, osfont_t f, uint16_t c, char const *s);
+void eq_title(char const *s);            /* a page's blue title: closer together where it would run off the right edge */
 bool eq_types_something(int k);
 /* An error panel over behind(); any key closes it */
 void eq_error(char const *l1, char const *l2, void (*behind)(void));

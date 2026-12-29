@@ -14,6 +14,8 @@
    sequence (and its sum with Sigma Display), three value columns on show;
    the cell's value in full at the bottom right, as a fraction where a
    fraction went into it. */
+#include "parts.h"
+#include "gcse_on.h"
 #include "recur_graph.h"
 #include "conic.h"
 #include "theme.h"
@@ -157,7 +159,7 @@ static bool bad_syntax(char const *ascii)
 }
 
 /* Fills the table for the selected sequences. 0, or the error's message */
-static char const *build_table(void)
+static char const *build_table_now(void)
 {
     why = NULL;
     uint32_t used = 0;
@@ -257,8 +259,9 @@ static char const *build_table(void)
         }
     }
     int total = dom_start + rows - base;
-    for(int step = 0; step < total && !err; step++) {
+    for(int step = 0; step < total && !err && !work_stop(); step++) {
         int m = base + step, row = m - dom_start;
+        work_done(step, total);
         for(int j = 0; j < no; j++) {
             int i = order[j], K = rc_kind(i);
             value_t v = ev_real(0);
@@ -303,6 +306,18 @@ static char const *build_table(void)
     if(err) return err;
     have_table = true;
     return NULL;
+}
+
+/* V200STOP: a table stopped by AC is no table: the message, over the Sequence tab */
+static char const *build_table(void)
+{
+    work_begin();
+    work_meter(METER_LEFT);
+    char const *err = build_table_now();
+    if(!work_end()) return err;
+    have_table = false;
+    why = NULL;
+    return "Break";
 }
 
 double rc_formula(int seq, double n, double x, bool *ok)
@@ -492,7 +507,7 @@ static void draw_sequences(void)
     m2_clip(48, bot);
     for(int i = 0; i < nr; i++) {
         int L = Ls[i] - scroll, t0 = tops[i] - scroll;
-        if(L > bot || L + downs[i] < 48) continue;
+        if(t0 > bot || L + downs[i] < 48) continue;
         bool s = editing < 0 && i == fsel, ed = i == editing;
         int seq = r[i].seq, part = r[i].part;
         expr_t *e = row_expr(r[i]);
@@ -544,7 +559,7 @@ static void draw_sequences(void)
     bool hs = editing < 0 && fsel == -1;
     os_strip(23, hs ? &img_gt_header_sel : &img_gt_header, OS_SPLIT);
     drect(FR_X, FR_Y + 24, FR_X + 185, FR_Y + 46, hs ? OS_BLACK : OS_WHITE);
-    if(hs) theme_sel_pill(FR_X, FR_Y + 24, FR_X + FR_W - 1, FR_Y + 47);     /* (the whole header is lit) */
+    if(hs) theme_sel_rect(FR_X, FR_Y + 24, FR_X + FR_W - 1, FR_Y + 47);     /* (the whole header is lit) */
     /* "un+1(u1)": the type and, where it has one, its first term */
     char tn[64];
     int tl = snprintf(tn, sizeof tn, "%s", type_labels[rc_type]);
@@ -564,6 +579,12 @@ static void sequence_error(char const *msg)
 
 //--- Setup ------------------------------------------------------------------------
 
+static bool first_by_board;                /* u1 because the board is GCSE (board_first), not chosen */
+static bool no_sequence(void)
+{
+    for(int i = 0; i < RC_NSEQ; i++) if(!m2_empty(rc_seq[i].f) || !m2_empty(rc_seq[i].init[0]) || !m2_empty(rc_seq[i].init[1])) return false;
+    return true;
+}
 static void clear_all(void)
 {
     for(int i = 0; i < RC_NSEQ; i++) {
@@ -670,7 +691,7 @@ static void setup_menu(void)
         case 1: {
             int c = pick_list("Setup > First Term", firsts, 2, rc_first, draw_sequences);
             if(c < 0) continue;
-            if(c != rc_first) { rc_first = c; have_table = false; rg_reset(); }
+            if(c != rc_first) { rc_first = c; first_by_board = false; have_table = false; rg_reset(); }
             /* CG100+ (UX6): the Table starts at the first term (the OS keeps Start 0 and
                the Table says Invalid Setting) */
             if(os_extras && dom_start < rc_first) {
@@ -732,6 +753,7 @@ static void sequence_tools(int seq)
         if(os_extras) {             /* HOMES4: CG100+'s setups (x_eqx.c) */
             it[n++] = (popitem_t){ "Series Sum", NULL, 0 };
             it[n++] = (popitem_t){ "Induction", NULL, 0 };
+            if(solve_off()) it[n - 2].flags = it[n - 1].flags = POP_OFF;
         }
         art_style = rc_seq[seq < 0 ? 0 : seq].style;
         art_colour = rc_seq[seq < 0 ? 0 : seq].colour;
@@ -1055,10 +1077,14 @@ static void table_view(void)
 static char const *build_with_period(void)
 {
     period = 0;
-    int s0 = dom_start, e0 = dom_end;
+    int s0 = dom_start, e0 = dom_end, all = (e0 - s0) & 1023;
+    work_begin();
+    work_meter(METER_LEFT);
+    work_span_t was = work_part(0, 1, 1);
     if(os_extras && dom_start >= 0 && dom_end - dom_start < 60) {
         dom_start = pure_general() ? 1 : rc_first;
         dom_end = dom_start + 25;
+        work_part(0, 26, 27 + all);
         bool ok = !build_table() && rc_ncol;
         for(int p = 1; ok && p <= 12 && !period; p++) {
             period = p;
@@ -1069,8 +1095,15 @@ static char const *build_with_period(void)
         }
         dom_start = s0;
         dom_end = e0;
+        work_whole(was);
+        work_part(26, 27 + all, 27 + all);
     }
-    return build_table();
+    char const *err = build_table();
+    work_whole(was);
+    if(!work_end()) return err;
+    have_table = false;
+    period = 0;
+    return "Break";
 }
 static bool open_table(void)
 {
@@ -1198,6 +1231,21 @@ static void classify(double const *v, int n, bool blew, char *l2, char *l3, int 
     double L = v[n - 1];
     bool conv = !blew && n >= 100;
     for(int i = n - 20; conv && i < n; i++) conv = fabs(v[i] - L) <= 1e-7 * (1 + fabs(L));
+    /* CRITDATAFIX: 500 terms are too few for 0.99u+1 or 0.999u+1. When each step is q times the one before (measured over
+       the last 100 terms, and the same q in both halves of them), the rest of the way is a geometric series */
+    double q = 1;
+    bool steady = false;
+    if(!blew && !conv && n >= 110) {
+        double d0 = v[n - 101] - v[n - 102], d1 = v[n - 51] - v[n - 52], d2 = v[n - 1] - v[n - 2], sg = d2 * (v[n - 2] - v[n - 3]) < 0 ? -1 : 1;
+        steady = d0 && d1 && d2;
+        for(int i = n - 100; steady && i < n; i++) steady = (v[i] - v[i - 1]) * (v[i - 1] - v[i - 2]) * sg > 0;
+        if(steady) {
+            double q1 = pow(fabs(d1 / d0), 1 / 50.), q2 = pow(fabs(d2 / d1), 1 / 50.);
+            steady = fabs(q1 - q2) <= 1e-4 * fabs(1 - q2) + 1e-11;
+            q = sg * q2;
+        }
+        if(steady && fabs(q) < 1 - 1e-8) { L = v[n - 1] + d2 * q / (1 - q); conv = true; }
+    }
     double about = conv ? (fabs(L) < 1e-9 * (1 + big) ? 0 : L) : 0;
     bool alt = true;
     int seen = 0;
@@ -1211,7 +1259,8 @@ static void classify(double const *v, int n, bool blew, char *l2, char *l3, int 
     double first = 0;
     for(int i = 0; i < n && i < 10; i++) if(fabs(v[i]) > first) first = fabs(v[i]);
     bool div = blew || fabs(v[n - 1]) > 1e9 || fabs(v[n - 1]) > 1e3 * (1 + first)
-            || ((inc || dec) && fabs(v[n - 1] - v[n - 2]) >= 0.5 * fabs(v[1] - v[0]));
+            || (steady && fabs(q) > 1 - 1e-11)
+            || ((inc || dec) && fabs(v[n - 1] - v[n - 2]) >= fabs(v[1] - v[0]) * (1 - 1e-9));     /* (steps that shrink may still settle) */
     char a[32];
     if(conv) { fmt_limit(L, big, a, sizeof a); snprintf(l2, size, "Convergent (to %s)", a); }
     else if(div) snprintf(l2, size, "Divergent");
@@ -1226,6 +1275,8 @@ static void behaviour(void)
     bool blew = false;
     dom_start = pure_general() ? (dom_start > 0 ? dom_start : 0) : rc_first;
     dom_end = dom_start + 499;
+    work_begin();
+    work_meter(METER_LEFT);
     char const *err = build_table();
     for(int r = 0; !err && r < rc_rows && n < 500; r++) {
         rc_cell_t c = rc_term(r, seq, false);
@@ -1233,11 +1284,14 @@ static void behaviour(void)
         v[n++] = c.v;
     }
     dom_start = s0; dom_end = e0;
+    int how = work_end();
     build_table();
+    if(how) { work_break(how, draw_table); return; }
     char l1[32], l2[48], l3[48];
     snprintf(l1, sizeof l1, "Behaviour of %c%s:", rc_type == RT_AB1 ? 'v' : 'u' + seq, SUB_N);
     if(err) snprintf(l2, sizeof l2, "Cannot tell"), snprintf(l3, sizeof l3, "%s", err);
     else classify(v, n, blew, l2, l3, sizeof l2);
+    popup_tip = true;           /* V200UX: an answer, not a mistake */
     popup_message3(l1, l2, l3, draw_table);
 }
 
@@ -1338,8 +1392,8 @@ static void table_key(int k)
     uint8_t seq[6];
     bool sum[6];
     int nv = value_cols(seq, sum);
-    if(k == K_DOWN && rc_rows) trow = (trow + 1) % rc_rows;
-    if(k == K_UP && rc_rows) trow = (trow + rc_rows - 1) % rc_rows;
+    if(k == K_DOWN && rc_rows) trow = list_step(k, trow, rc_rows);
+    if(k == K_UP && rc_rows) trow = list_step(k, trow, rc_rows);
     if(k == K_RIGHT && tcol < nv) tcol++;
     if(k == K_LEFT && tcol > 0) tcol--;
     /* PGDOWN: to the last row on show, then a screen at a time */
@@ -1353,6 +1407,7 @@ static void table_key(int k)
         else { trow -= 4; ttop -= 4; }
         if(trow < 0) trow = 0;
     }
+    page_on(k, trow, rc_rows);  /* V200HOLD */
     table_view();
 }
 
@@ -1421,6 +1476,21 @@ static void rc_offer(void)
     m2_free(e);
 }
 
+/* GCSE's first term is u1, the 4th height is u4: Recursion opens so with that board while nothing is typed in it, and as it was
+   (u0) with the others. A first term the student chose, and one with a sequence typed, stay */
+static void board_first(void)
+{
+    static bool was;
+    bool g = gcse_on();
+    if(g == was) return;
+    was = g;
+    if(!no_sequence() || (g ? rc_first : !first_by_board)) return;
+    first_by_board = g;
+    rc_first = dom_start = g;
+    have_table = false;
+    rg_reset();
+}
+
 os_next_t recur_run(void)
 {
     if(!rc_seq[0].f) {
@@ -1437,6 +1507,7 @@ os_next_t recur_run(void)
         tab = fsel = 0;
         recur_unpack();
     }
+    board_first();
     vars_app_hook(recur_pack);
     popup_whole_frame = true;
     key_wait_release();
@@ -1450,7 +1521,7 @@ os_next_t recur_run(void)
         dupdate();
         bool live = tab == 1 && rc_split_on && set_v[SI_TABLEGRAPH];
         if(!tools_next && tab == 1 && !graph && !live) rc_offer();
-        int k = tools_next ? K_TOOLS : key_wait();
+        int k = work_left() ? K_BACK : tools_next ? K_TOOLS : key_wait();        /* V200STOP: a stopped graph is left */
         tools_next = false;
         if(k == K_HOME || (k == K_BACK && os_from_search && tab == 0)) { popup_whole_frame = false; return GO_HOME; }     /* V110SEARCH: opened from HOME's search: BACK here is the results again */
         if(k == K_SETTINGS && !rg_busy()) {
@@ -1492,8 +1563,7 @@ os_next_t recur_run(void)
         }
         if(k == K_SHIFT || k == K_ALPHA) { keypad_type(NULL, k); continue; }              /* V110KEYS (measured): a letter, or Ans, starts the row */
         if(k == K_PGUP || k == K_PGDOWN) { fsel = k == K_PGUP ? -1 : nr; continue; }      /* (V110KEYS, measured) */
-        if(k == K_DOWN) { fsel = fsel >= nr ? -1 : fsel + 1; continue; }
-        if(k == K_UP) { fsel = fsel <= -1 ? nr : fsel - 1; continue; }
+        if(k == K_DOWN || k == K_UP) { fsel = list_step(k, fsel + 1, nr + 2) - 1; continue; }      /* V200HOLD: -1 to nr */
         if(k == K_TOOLS) {
             sequence_tools(fsel >= 0 && fsel < nr && !r[fsel].part && !m2_empty(rc_seq[r[fsel].seq].f) ? r[fsel].seq : -1);
             if(xq_home) { xq_home = false; popup_whole_frame = false; return GO_HOME; }     /* HOMES4 */
@@ -1539,8 +1609,9 @@ static void recur_pack(void)
         vp_u8(&w, s->on); vp_u8(&w, s->style); vp_u8(&w, s->colour);
         vp_d(&w, rg_webstart[i]);
     }
-    vp_u8(&w, rc_type); vp_u8(&w, rc_first);
-    vp_i32(&w, dom_start); vp_i32(&w, dom_end);
+    bool fb = first_by_board && no_sequence();      /* (not kept: the board may be another one after a restart) */
+    vp_u8(&w, rc_type); vp_u8(&w, fb ? 0 : rc_first);
+    vp_i32(&w, fb && dom_start == 1 ? 0 : dom_start); vp_i32(&w, dom_end);
     for(int i = 0; i < 6; i++) vp_d(&w, win[i]);
     vp_u8(&w, tab && have_table); vp_i32(&w, fsel); vp_i32(&w, scroll);
     vp_i32(&w, trow); vp_i32(&w, tcol); vp_i32(&w, ttop); vp_i32(&w, tleft);
@@ -1592,7 +1663,7 @@ static void recur_unpack(void)
 
 //--- EACT3: the table of terms on an eActivity card ---------------------------------------
 #include "eact_live.h"
-bool recur_live(live_t *l, int view)
+bool recur_live(livecard_t *l, int view)
 {
     (void)view;
     if(!rc_seq[0].f) for(int i = 0; i < RC_NSEQ; i++) {

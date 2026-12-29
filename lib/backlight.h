@@ -19,11 +19,14 @@
 /* Number of fine steps: backlight_set() takes 0..BACKLIGHT_MAX.
    0 = off (duty 0), 1 = dimmest visible, BACKLIGHT_MAX = OS level 5 (the OS maximum). */
 #define BACKLIGHT_MAX 34
+/* The level the OS starts with (System > Backlight Level, 1..5) */
+#define OS_LEVEL_DEFAULT 3
 
 /* Returns false (and the other calls then do nothing) unless this is an fx-CG100 on
-   OS 02.20.0000 whose OS RAM holds a sane level (1..5). LCD ID 0x32/0x52 = new display;
-   anything else = old R61524, as the OS decides. Must be called once before the others. It reads the
-   state the OS left (OS level, duty, EN2) so that backlight_restore() can return to it. */
+   OS 02.20.0000 whose OS RAM holds a sane level: 1..5, or 0, which an off while the light was dimmed
+   leaves there and which becomes OS_LEVEL_DEFAULT. LCD ID 0x32/0x52 = new display; anything else = old R61524, as the OS decides. Must be called once before the others. It reads the
+   state the OS left (OS level, duty, EN2) so that backlight_restore() can return to it. A light that
+   is dimmed or off at the call comes back on. */
 bool backlight_init(void);
 
 /* Fine level 0..BACKLIGHT_MAX. The OS levels 1..5 are exact table entries

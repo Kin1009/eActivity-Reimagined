@@ -19,11 +19,14 @@
 #define G4E_NAME      8                /* a file name's letters, without .G4E */
 
 /* the chunks (the type byte); a chunk of another type is kept as it is, and written back */
-enum { G4_TITLE = 1, G4_TEXT, G4_CALC, G4_STOP, G4_PICTURE, G4_STRIP, G4_MEMO };
+enum { G4_TITLE = 1, G4_TEXT, G4_CALC, G4_STOP, G4_PICTURE, G4_STRIP, G4_MEMO, G4_RICH };
+/* G4_RICH (EACT4): a line of a note, a table, a drawing, code or an empty line, as its text (docs/g4e.md, "Notes"): in data. An eActivity
+   from before keeps it as a chunk it doesn't know */
 /* G4_TEXT: how the line looks */
 enum { G4S_NORMAL, G4S_HEADING, G4S_BULLET, G4S_COUNT };
 
 struct calc_ans;
+struct cudb_piece;
 typedef struct {
     uint8_t kind;                       /* G4_..., or the unknown chunk's type */
     uint8_t flags;                      /* the chunk's own flags (0; kept) */
@@ -38,6 +41,7 @@ typedef struct {
     uint32_t len;
     /* the app's */
     struct calc_ans *ans;
+    struct cudb_piece *piece;           /* rich: laid out (NULL: not yet) */
     int16_t h;                          /* its height on the screen, 0: not measured */
 } g4line_t;
 
@@ -56,6 +60,7 @@ enum { G4E_OK, G4E_MISSING, G4E_NOT, G4E_NEWER, G4E_DAMAGED, G4E_MEMORY, G4E_FUL
 g4line_t *g4_line(int kind);                            /* a new one (NULL: no memory) */
 void g4_line_free(g4line_t *l);
 g4line_t *g4_line_copy(g4line_t const *l);
+g4line_t *g4_rich(char const *s, int n);                 /* a G4_RICH of this text */
 bool g4_insert(g4page_t *p, int at, g4line_t *l);       /* takes l; false: full (l is freed) */
 g4line_t *g4_take(g4page_t *p, int at);                 /* out of the page, not freed */
 void g4_page_free(g4page_t *p);

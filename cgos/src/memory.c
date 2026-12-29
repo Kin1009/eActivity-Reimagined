@@ -30,8 +30,9 @@
      Type" for any other).
    Storage is counted in clusters of 4 KB (a file rounds up, a folder takes
    one, measured), from the 13800 KBytes the reset calculator showed.
-   With the + on, Storage Memory is CG100+'s own (explorer.c: files opened, edited, copied,
-   moved) and the app opens on it; what is here is Casio's, for the + off. */
+   V200KINFIX: with the + on, Storage Memory is explorer.c's (files opened, edited, copied, moved);
+   what is here is Casio's, for the + off. */
+#include "parts.h"
 #include "os.h"
 #include "osfont.h"
 #include "apps.h"
@@ -39,9 +40,10 @@
 #include "settings.h"
 #include "theme.h"
 #include "memory.h"
+#include "memview.h"
 #include "explorer.h"
-#include "csvio.h"
 #include "lock.h"
+#include "csvio.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -226,7 +228,7 @@ static void build_main(void)
             if(vars_vct(m)) { snprintf(s, sizeof s, "VCT %c", 'A' + m); madd(s, MK_VCT, m, 0, mat_bytes(vars_vct(m))); }
         return;
     }
-    int ng = geom_files(), gs = 0;           /* V101GEOM3: Geometry's files, and the drawing */
+    int ng = PART_QUIET(apps) ? geom_files() : 0, gs = 0;           /* V101GEOM3: Geometry's files, and the drawing (if the app is installed) */
     for(int i = 0; i < ng; i++) {
         gs += geom_file_size(i);
         if(in_group == MK_GEOM) madd(geom_file_name(i), MK_GFILE, i, 0, geom_file_size(i));
@@ -265,6 +267,23 @@ static int main_free(void)
 
 static bool is_group(int kind) { return kind == MK_LISTS || kind == MK_MATS || kind == MK_GEOM; }
 
+/* OK on an entry that is no group (with the + only): what it holds (memview.c); false: HOME was pressed there */
+static bool view_main(mitem_t const *m)
+{
+    static uint8_t const view[] = { [MK_ALPHA] = MV_ALPHA, [MK_SETUP] = MV_SETUP, [MK_LIST] = MV_LIST,
+        [MK_LFILE] = MV_LFILE, [MK_MAT] = MV_MAT, [MK_VCT] = MV_VCT, [MK_SYSTEM] = MV_SYSTEM, [MK_GFILE] = MV_GFILE };
+    int kind = m->kind == MK_APP ? MV_APP : view[m->kind], a = m->a, b = m->b;
+    if(m->kind == MK_APP) {
+        if(m->a & (MEM_YDATA | MEM_YSTAT)) kind = MV_FUNCS;
+        else a = m->a == MEM_DIST ? VA_APP_DIST : m->a == MEM_RECUR ? VA_APP_RECUR
+               : m->a == MEM_STAT ? VA_APP_STAT : m->a == MEM_NUMINEQ ? VA_APP_NUMINEQ
+               : VA_APPS;           /* (TABLE: CG100+ keeps nothing of its own) */
+    }
+    char s[24];
+    snprintf(s, sizeof s, "%d Bytes", m->size);
+    return memview_run(m->name, s, kind, a, b);
+}
+
 static void draw_main(void)
 {
     os_clear();
@@ -273,8 +292,8 @@ static void draw_main(void)
     status(s);
     os_text(FR_X, FR_Y + 24, OSF_MATH, 0x001f, "Main Memory");
     row_sb = mn > VIS;
-    for(int i = top; i < top + VIS && i < mn; i++)
-        row(48 + 24 * (i - top), is_group(mi[i].kind) ? IC_FOLDER : IC_G4M, mi[i].name, mi[i].size,
+    for(int i = top, y = 48; i < mn && page_row(y, 24, 48, TO_TABS); i++, y += 24, page_row_end())
+        row(y, is_group(mi[i].kind) ? IC_FOLDER : IC_G4M, mi[i].name, mi[i].size,
             is_group(mi[i].kind), i == sel);
     mem_scrollbar(mn, top);
     assets_unpack_img(&img_mem_tabs_main);
@@ -353,7 +372,10 @@ static void main_tools(void)
 {
     static char const *const t[3] = { "Backup", "Save As", "Delete" };
     while(1) {
-        int r = menu("Tools", t, 3, 1, draw_main);
+        /* (with the +: only what can be done here. A backup is the OS's own memory, and only a drawing can be a file) */
+        int from = !os_extras ? 0 : mn && mi[sel].kind == MK_GFILE ? 1 : 2;
+        int r = menu("Tools", t + from, 3 - from, from ? 0 : 1, draw_main);
+        if(r >= 0) r += from;
         if(r == 0) {
             static char const *const b[2] = { "Save Backup Data", "Load Backup Data" };
             if(menu("Tools > Backup", b, 2, 0, draw_main) < 0) continue;
@@ -398,14 +420,16 @@ static int main_tab(void)
             continue;
         }
         if(k == K_PREVTAB || k == K_NEXTTAB) return k;
-        if(k == K_UP && mn) sel = (sel + mn - 1) % mn;
-        if(k == K_DOWN && mn) sel = (sel + 1) % mn;
+        if(k == K_UP && mn) sel = list_step(k, sel, mn);
+        if(k == K_DOWN && mn) sel = list_step(k, sel, mn);
         sel = list_page(k, sel, top, VIS, mn);
         if((k == K_OK || k == K_EXE) && in_group < 0 && mn && is_group(mi[sel].kind)) {
             group_row = sel;
             in_group = mi[sel].kind;
             sel = top = 0;
         }
+        else if((k == K_OK || k == K_EXE) && mn && os_extras && !is_group(mi[sel].kind) && !view_main(&mi[sel]))
+            return GO_HOME;
         if(k == K_TOOLS) main_tools();
     }
 }
@@ -453,7 +477,7 @@ static char const *type_name(char const *name)
 {
     if(ext_is(name, "csv")) return "CSV File";
     if(ext_is(name, "g4m")) return "Memory File";
-    if(ext_is(name, "py")) return "Python File";
+    if(ext_is(name, "py") || (os_extras && ext_is(name, "mpy"))) return "Python File";
     if(ext_is(name, "bmp")) return "Bitmap File";
     if(ext_is(name, "g3p") || ext_is(name, "g4p")) return "Picture File";
     if(ext_is(name, "s4n") || ext_is(name, "s4t")) return "E-CON5 File";
@@ -544,8 +568,8 @@ static void draw_smem(void)
     if(!sn)
         os_text(FR_X + (at_right(384) - os_text_width(OSF_MATH, "No Data")) / 2 - 3, FR_Y + at_mid_y(96), OSF_MATH, 0x8c51, "No Data");
     row_sb = sn > VIS;
-    for(int i = top; i < top + VIS && i < sn; i++)
-        row(48 + 24 * (i - top), kind_of(si[i].name, si[i].folder), si[i].shown, si[i].folder ? -1 : (int)si[i].size,
+    for(int i = top, y = 48; i < sn && page_row(y, 24, 48, TO_TABS); i++, y += 24, page_row_end())
+        row(y, kind_of(si[i].name, si[i].folder), si[i].shown, si[i].folder ? -1 : (int)si[i].size,
             si[i].folder, i == sel);
     mem_scrollbar(sn, top);
     assets_unpack_img(&img_mem_tabs_smem);
@@ -612,6 +636,7 @@ void mem_load_g4m(char const *p, int n, void (*behind)(void))
     if(f && file_read(p, f, n) == n) {
         char q[48], nm[9] = "";
         memcpy(nm, f + 0x3c, 8);
+        if(!PART_READY(apps, draw_smem)) { free(f); return; }
         r = geom_file_load(f, 0);
         if(r == 2) {
             snprintf(q, sizeof q, "%s\nAlready Exists\nOverwrite OK?", nm);
@@ -691,6 +716,7 @@ static void smem_tools(void)
 void mem_count_free(void) { count_free(); }
 uint32_t mem_free(void) { return smem_free; }
 void mem_status(void) { smem_status(); }
+void mem_status_line(char const *text) { status(text); }
 void mem_tabs(void)
 {
     assets_unpack_img(&img_mem_tabs_smem);
@@ -736,8 +762,8 @@ static int smem_tab(void)
             continue;
         }
         if(k == K_PREVTAB || k == K_NEXTTAB) { ret = k; break; }
-        if(k == K_UP && sn) sel = (sel + sn - 1) % sn;
-        if(k == K_DOWN && sn) sel = (sel + 1) % sn;
+        if(k == K_UP && sn) sel = list_step(k, sel, sn);
+        if(k == K_DOWN && sn) sel = list_step(k, sel, sn);
         sel = list_page(k, sel, top, VIS, sn);
         if((k == K_OK || k == K_EXE) && sn && si[sel].folder && depth < DEPTH) {
             char p[48];
@@ -765,7 +791,7 @@ os_next_t memory_run(void)
     key_wait_release();
     go_home = false;
     mi = malloc(MITEMS * sizeof *mi);
-    int tab = os_extras;                /* the files first; Casio opens on Main Memory */
+    int tab = 0;
     while(1) {
         int r = tab ? os_extras ? explorer_tab() : smem_tab() : main_tab();
         if(r == GO_HOME) break;

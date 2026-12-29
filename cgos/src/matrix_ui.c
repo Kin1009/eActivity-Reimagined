@@ -7,6 +7,7 @@
    apart from x 48, headed by their number over a rule at y 45; rows 24
    apart, their text from y 54; thin brackets at 10 outside the columns, from
    y 54; the lit entry's bar from y 51, 21 rows. */
+#include "parts.h"
 #include "os.h"
 #include "theme.h"
 #include "osfont.h"
@@ -23,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "txtadd.h"
 
 extern bopti_image_t img_status_list, img_mod_shift, img_mod_alpha, img_mod_alock;
 extern bopti_image_t img_tabs_vec, img_tabs_mat, img_calc_tabs;
@@ -190,10 +192,12 @@ static void window_behind(void) { window_draw(shown); }
 
 //--- Dialogs ----------------------------------------------------------------------
 
+static unsigned menu_off;               /* the next menu's grey rows (parts.h, solve_off) */
 static int menu(char const *title, char const *const *labels, int n, unsigned subs, void (*behind)(void))
 {
     popitem_t it[5];
-    for(int i = 0; i < n; i++) it[i] = (popitem_t){ labels[i], NULL, (subs >> i & 1) ? POP_CHEVRON : 0 };
+    for(int i = 0; i < n; i++) it[i] = (popitem_t){ labels[i], NULL, (uint16_t)(((subs >> i & 1) ? POP_CHEVRON : 0) | ((menu_off >> i & 1) ? POP_OFF : 0)) };
+    menu_off = 0;
     bool whole = popup_whole_frame;
     popup_whole_frame = true;           /* (it draws the line under the title) */
     int r = popup_list(title, it, n, 0, behind);
@@ -322,14 +326,7 @@ static void form_draw(void)
 static void value_panel(char const *name)
 {
     popup_surface(ERR_X, ERR_Y, ERR_W, ERR_H);
-    for(int r = 0; r < ERR_H; r++)
-        for(int x = 0; x < ERR_W; x++) {
-            int i = r * ERR_W + x;
-            PANEL_WHITE4(err_panel, i, x, ERR_W, ERR_X + x, ERR_Y + r)
-            int p = (err_panel[i >> 2] >> (6 - 2 * (i & 3))) & 3;
-            if(p == 3 || (p == 2 && r > 20 && r < ERR_H - 14 && x > 10 && x < ERR_W - 15)) p = 1;
-            if(p) gint_vram[DWIDTH * (OS_Y + ERR_Y + r) + OS_X + ERR_X + x] = p == 1 ? OS_WHITE : OS_BLACK;
-        }
+    os_panel(err_panel, ERR_W, 0, ERR_H, OS_X + ERR_X, OS_Y + ERR_Y, &panel_blank);
     os_text(OS_X + 48, OS_Y + 86, OSF_MENU, OS_BLACK, name);
 }
 
@@ -428,8 +425,8 @@ static bool form(char const *title, char const *const *labels, int n, value_t *v
             }
         }
         bool from_confirm = pick >= 0 && pick < n;
-        if(k == K_UP) f.sel = (f.sel + n) % (n + 1);
-        else if(k == K_DOWN) f.sel = (f.sel + 1) % (n + 1);
+        if(k == K_UP) f.sel = list_step(k, f.sel, n + 1);
+        else if(k == K_DOWN) f.sel = list_step(k, f.sel, n + 1);
         else if(k == K_BACK || k == K_AC) break;
         else if(k == K_SHIFT) keypad_type(&(cursor_t){ NULL, 0 }, k);
         else if(from_confirm || (f.sel < n && (digit || k == K_EXE || k == K_OK || k == K_RIGHT || k == K_MINUS || k == K_DOT))) {
@@ -516,8 +513,8 @@ bool mat_ui_date(int *v, void (*behind)(void))
         dupdate();
         int k = key_wait(), row = f.sel;
         bool digit = k == K_0 || (k >= K_1 && k <= K_3) || (k >= K_4 && k <= K_6) || (k >= K_7 && k <= K_9);
-        if(k == K_UP) f.sel = (f.sel + 3) % 4;
-        else if(k == K_DOWN) f.sel = (f.sel + 1) % 4;
+        if(k == K_UP) f.sel = list_step(k, f.sel, 4);
+        else if(k == K_DOWN) f.sel = list_step(k, f.sel, 4);
         else if(k == K_BACK || k == K_AC || k == K_HOME) return false;
         else if(row == 3) {
             if(k == K_OK || k == K_EXE || k == K_4) return true;
@@ -555,10 +552,10 @@ static bool set_dimension(int slot, void (*behind)(void))
 //--- V110DAILY: Undo / Redo in the window (undo.c): the variable's entries, exact where known, and the cursor
 
 #include "undo.h"
-typedef struct { int slot, r, c, rows, cols; } mat_snap_t;
+typedef struct { int slot, r, c, rows, cols, pad; } mat_snap_t;       /* (V200CRASH: pad: the value_t after it start at a multiple of 8) */
 static void *mat_snap(int *size)
 {
-    mat_snap_t h = { shown->slot, shown->r, shown->c, 0, 0 };
+    mat_snap_t h = { shown->slot, shown->r, shown->c, 0, 0, 0 };
     if(!mat_var_dim(h.slot, &h.rows, &h.cols)) h.rows = h.cols = 0;
     int n = h.rows * h.cols;
     uint8_t *d = malloc(sizeof h + n * sizeof(value_t));
@@ -719,21 +716,21 @@ static bool tools(win_t *w)
 /* The matrix's own window, its cells typed as letters (k, x, 2a...) and kept as typed;
    TOOLS: Determinant, Inverse (x_eqx.c's Result tab: 2D, FORMAT, Show Working).
    A cell not typed here follows the matrix's number. Kept while CG100+ runs. */
-static expr_t *let_cell[26][16];
-static bool let_typed[26][16];
-static int let_size[26];
+static expr_t *let_cell[27][16];        /* (V200CRASH: A to Z and the Answer; it was 26) */
+static bool let_typed[27][16];
+static int let_size[27];
 
 static void letters_cells(expr_t **cell, int n, char *out, int size, expr_t *grid)
 {
     int len = snprintf(out, size, "(");
     for(int r = 0; r < n; r++) {
-        len += snprintf(out + len, size - len, "%s(", r ? "," : "");
+        len = txt_add(out, size, len, "%s(", r ? "," : "");
         for(int c = 0; c < n; c++) {
             char t[120] = "0";
             if(cell[r * n + c] && !m2_empty(cell[r * n + c])) m2_to_ascii(cell[r * n + c], t, sizeof t);
-            len += snprintf(out + len, size - len, "%s%s", c ? "," : "", t);
+            len = txt_add(out, size, len, "%s%s", c ? "," : "", t);
         }
-        len += snprintf(out + len, size - len, ")");
+        len = txt_add(out, size, len, ")");
     }
     snprintf(out + len, size - len, ")");
     cursor_t gc = { grid, 0 };
@@ -795,8 +792,8 @@ static bool letters_run(int slot)
             continue;
         }
         if(k == K_BACK) break;
-        if(k == K_UP) w.r = (w.r + n - 1) % n;
-        else if(k == K_DOWN) w.r = (w.r + 1) % n;
+        if(k == K_UP) w.r = list_step(k, w.r, n);
+        else if(k == K_DOWN) w.r = list_step(k, w.r, n);
         else if(k == K_LEFT || k == K_RIGHT) {
             at = (at + (k == K_RIGHT ? 1 : n * n - 1)) % (n * n);
             w.r = at / n;
@@ -804,6 +801,7 @@ static bool letters_run(int slot)
         }
         else if(k == K_TOOLS) {
             static char const *const it[3] = { "Determinant", "Inverse", "Edit" };
+            menu_off = os_extras && solve_off() ? 3u : 0;
             int c = menu("Tools", it, 3, 0, window_behind);
             if(c == 2 || c < 0) { if(c == 2) { w.entry = m2_copy(w.sym[at], NULL, 0); w.cur = (cursor_t){ w.entry, w.entry->n }; } continue; }
             if(c == 1 && n > 3) { popup_message("Dimension ERROR", "Inverse: 2x2 or 3x3", window_behind); continue; }
@@ -853,8 +851,8 @@ static bool window_run(int slot, value_t const *ans)
         int rows, cols;
         if(!dims(&w, &rows, &cols)) break;
         if(k == K_BACK || k == K_OK || k == K_EXE) break;
-        if(k == K_UP) w.r = (w.r + rows - 1) % rows;
-        else if(k == K_DOWN) w.r = (w.r + 1) % rows;
+        if(k == K_UP) w.r = list_step(k, w.r, rows);
+        else if(k == K_DOWN) w.r = list_step(k, w.r, rows);
         else if(k == K_LEFT || k == K_RIGHT) {         /* on to the next row */
             int n = rows * cols, at = w.r * cols + w.c;
             at = (at + (k == K_RIGHT ? 1 : n - 1)) % n;
@@ -932,6 +930,7 @@ bool mat_ui_list_key(bool vct, int i, int key, void (*behind)(void))
         static char const *const items[4] = { "Dimension", "CSV", "Delete", "Delete All" };
         static char const *const vitems[4] = { "Dimension", "Delete", "Delete All", "Lines & Planes" };
         static char const *const csv[2] = { "Load", "Save As" };
+        menu_off = vct && os_extras && solve_off() ? 8u : 0;
         int s = vct ? menu("Tools", vitems, os_extras ? 4 : 3, 0, behind) : menu("Tools", items, 4, 2, behind);
         if(vct && s == 3) return xq_vectors(behind);        /* HOMES2 (CG100+ extras only) */
         if(!vct && s > 0) {

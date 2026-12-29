@@ -93,8 +93,9 @@ static int poly_gcd(cx const *a, int da, cx const *b, int db, cx *g)
 static cx poly_primitive(cx *c, int deg)
 {
     int64_t p, q, L = 1, G = 0;
+    if(deg < 0) return 0;                   /* (V200CRASH: nothing left of it) */
     for(int i = 0; i <= deg; i++) {
-        c_rational(c[i], &p, &q);
+        if(!c_rational(c[i], &p, &q)) return 0;         /* (a decimal: V200CRASH) */
         int64_t g = L, b = q;
         while(b) { int64_t t = g % b; g = b; b = t; }
         if(L / g > INT64_MAX / 4 / q) return 0;
@@ -176,6 +177,7 @@ static cx cancel(cx n, cx d)
         if(dg > 0) {
             poly_divmod(a, da, g, dg, q1, &dq1, r);
             poly_divmod(b, db, g, dg, q2, &dq2, r);
+            if(dq1 < 0 || dq2 < 0) { if(!cas_error) cas_error = CAS_MEMORY; return ZERO; }      /* V200STOP: stopped half way */
             memcpy(a, q1, (dq1 + 1) * sizeof *a); da = dq1;
             memcpy(b, q2, (dq2 + 1) * sizeof *b); db = dq2;
         }
@@ -307,7 +309,8 @@ static bool try_quadratic(int64_t *c, int *deg, int64_t qa, int64_t qb, int64_t 
         int64_t f = r[k + 2] / qa, t1, t2;
         quo[k] = f;
         if(__builtin_mul_overflow(f, qb, &t1) || __builtin_mul_overflow(f, qc, &t2)) return false;
-        r[k + 2] = 0; r[k + 1] -= t1; r[k] -= t2;
+        r[k + 2] = 0;
+        if(__builtin_sub_overflow(r[k + 1], t1, &r[k + 1]) || __builtin_sub_overflow(r[k], t2, &r[k])) return false;     /* (V200CRASH) */
     }
     if(r[1] || r[0]) return false;
     memcpy(c, quo, (n - 1) * sizeof *c);
@@ -1109,26 +1112,35 @@ cx cas_snap_root(cx f, int s, double x)
    (close steps near 0, wider further out), each exact where p/q or a square
    root fits exactly, else a decimal (cas_solve_approx() then says so).
    0 when eq has another letter. */
+enum { NSCAN = 4000 };
+static double scan_lo, scan_hi;
+static double scan_x(int i) { return scan_hi > scan_lo ? scan_lo + (scan_hi - scan_lo) * i / NSCAN : i == NSCAN / 2 ? 0 : sinh(-8.0 + 16.0 * i / NSCAN); }
+/* EDXFIX7: its roots from lo to hi; angles in radians */
+cx cas_solve_between(cx eq, int s, double lo, double hi)
+{
+    scan_lo = lo; scan_hi = hi;
+    cx r = cas_solve_numeric(eq, s);
+    scan_hi = scan_lo;
+    return r;
+}
 cx cas_solve_numeric(cx eq, int s)
 {
     cx f = eq;
     if(c_type(eq) == C_REL) f = c_sub(c_arg(eq, 0), c_arg(eq, 1));
     for(int q = 0; q < S_PI; q++) if(q != s && !c_free_of(f, q)) return 0;
     if(c_free_of(f, s)) return 0;
-    cx g = cas_trig_radians(f);
+    cx g = scan_hi > scan_lo ? f : cas_trig_radians(f);
     cx out[MAXSOL];
     int no = 0;
-    enum { N = 4000 };
     double px = 0, pv = NAN, ppx = 0, ppv = NAN;
     approx_used = false;
-    for(int i = 0; i <= N && no < MAXSOL; i++) {
-        double t = -8.0 + 16.0 * i / N, x = sinh(t), v = nval(g, s, x);
-        if(i == N / 2) x = 0, v = nval(g, s, 0);
+    for(int i = 0; i <= NSCAN && no < MAXSOL && (i & 15 || !cas_stopped()); i++) {
+        double x = scan_x(i), v = nval(g, s, x);
         bool hit = false;
         double root = 0;
         if(v == 0) {
             /* UX3: exactly 0 here, but not in a run of zeros (e^x underflows to 0 below about -745) */
-            double nx = i < N ? nval(g, s, sinh(-8.0 + 16.0 * (i + 1) / N)) : 1;
+            double nx = i < NSCAN ? nval(g, s, scan_x(i + 1)) : 1;
             hit = (i == 0 || pv != 0) && nx != 0;
             root = x;
         }
@@ -1144,6 +1156,16 @@ cx cas_solve_numeric(cx eq, int s)
             root = (lo + hi) / 2;
             double fr = nval(g, s, root);
             hit = ok && isfinite(fr) && fabs(fr) < 1e-6 * (1 + fabs(pv) + fabs(v));     /* not a jump */
+        }
+        if(!hit && i && isfinite(pv) != isfinite(v)) {
+            /* V210CAS: the end of where f has a value can be a root itself (sqrt(2x+3)-sqrt(x+1)=1 at -1): only if it is 0 there exactly */
+            double in = isfinite(v) ? x : px, no_ = isfinite(v) ? px : x;
+            for(int it = 0; it < 90; it++) { double mid = (in + no_) / 2; if(isfinite(nval(g, s, mid))) in = mid; else no_ = mid; }
+            if(fabs(nval(g, s, in)) < 1e-6) {
+                cx c = cas_snap_root(f, s, in);
+                double fr = c_type(c) == C_FLT ? NAN : nval(g, s, cas_eval(c, NULL));
+                if(isfinite(fr) && fabs(fr) < 1e-12) { hit = true; root = cas_eval(c, NULL); }
+            }
         }
         if(!hit && i >= 2 && isfinite(ppv) && isfinite(pv) && isfinite(v) && pv != 0 && (ppv < 0) == (pv < 0) && (pv < 0) == (v < 0)
            && fabs(pv) <= fabs(ppv) && fabs(pv) <= fabs(v)) {

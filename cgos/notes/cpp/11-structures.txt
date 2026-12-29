@@ -1,0 +1,236 @@
+# Data structures | Cấu trúc dữ liệu
+== Linked list | Danh sách móc nối
+k: linked list pointer node danh sach moc noi lien ket con tro
+@en
+Each node holds a value and the next node. Inserting or removing is O(1) once you are there; finding is O(n).
+> STL has list; arrays nxt[] do the same job faster.
+@vi
+Mỗi nút giữ giá trị và nút kế tiếp. Chèn, xóa O(1) khi đã đứng tại chỗ; tìm kiếm O(n).
+> STL có list; dùng mảng nxt[] làm việc đó nhanh hơn.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int nxt[10] = {0};  // 0 is head
+  auto add = [&](int at, int x) {
+    nxt[x] = nxt[at];
+    nxt[at] = x;
+  };
+  add(0, 1); add(1, 3); add(1, 2);
+  nxt[0] = nxt[nxt[0]];     // drop 1
+  for (int i = nxt[0]; i; i = nxt[i])
+    cout << i;
+}
+@out
+23
+== Binary tree | Cây nhị phân
+k: binary search tree heap traversal cay nhi phan tim kiem dong
+@en
+Each node has up to two children. In a search tree smaller values go left, so in-order visiting lists them sorted.
+> set and map are balanced search trees; priority_queue is a heap.
+@vi
+Mỗi nút có tối đa hai con. Cây tìm kiếm đặt giá trị nhỏ bên trái, nên duyệt giữa ra dãy đã sắp.
+> set, map là cây tìm kiếm cân bằng; priority_queue là đống.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+struct Node {
+  int v; Node *l = 0, *r = 0;
+};
+void add(Node *&t, int x) {
+  if (!t) t = new Node{x};
+  else
+    add(x < t->v ? t->l : t->r, x);
+}
+void walk(Node *t) {
+  if (!t) return;
+  walk(t->l);
+  cout << t->v;
+  walk(t->r);
+}
+int main() {
+  Node *root = 0;
+  for (int x : {5, 2, 8, 1, 9})
+    add(root, x);
+  walk(root);
+}
+@out
+12589
+== Monotonic stack | Stack đơn điệu
+k: monotonic stack next greater element histogram ngan xep don dieu phan tu lon hon
+@en
+Keep the stack values in order; pop those the new item beats. Each item is pushed and popped once: O(n).
+> Next greater item, largest rectangle in a histogram. HCMC grade 9: 2008.
+@vi
+Giữ ngăn xếp có thứ tự; lấy ra những phần tử bị phần tử mới vượt. Mỗi phần tử vào ra một lần: O(n).
+> Phần tử lớn hơn kế tiếp, hình chữ nhật lớn nhất trên biểu đồ cột.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  vector<int> a = {2, 1, 5, 3, 6};
+  vector<int> ans(5, -1), st;
+  for (int i = 0; i < 5; i++) {
+    while (st.size() &&
+           a[st.back()] < a[i]) {
+      ans[st.back()] = a[i];
+      st.pop_back();
+    }
+    st.push_back(i);
+  }
+  for (int x : ans) cout << x << ' ';
+}
+@out
+5 5 6 6 -1 
+== Window maximum | Max cửa sổ trượt
+k: monotonic queue deque sliding window maximum hang doi don dieu
+@en
+A deque of positions whose values fall: drop old ones at the front, smaller ones at the back. O(n).
+> Maximum of every window of k items, faster DP.
+@vi
+deque lưu vị trí có giá trị giảm dần: bỏ vị trí cũ ở đầu, giá trị nhỏ ở cuối. O(n).
+> Max của mọi đoạn k phần tử, tăng tốc quy hoạch động.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int a[] = {1,3,-1,-3,5,3}, k = 3;
+  deque<int> q;
+  for (int i = 0; i < 6; i++) {
+    while (q.size() &&
+           a[q.back()] <= a[i])
+      q.pop_back();
+    q.push_back(i);
+    if (q.front() <= i - k)
+      q.pop_front();
+    if (i >= k - 1)
+      cout << a[q.front()] << ' ';
+  }
+}
+@out
+3 3 5 5 
+== Fenwick tree | Cây Fenwick BIT
+k: fenwick binary indexed tree bit point update range sum cay chi so nhi phan
+@en
+Sums with updates: change one item and ask a prefix sum, both O(log n). Very short code.
+> Counting inversions, ranks, live totals. HCMC grade 9: 2025.
+@vi
+Tổng có cập nhật: sửa một phần tử và hỏi tổng tiền tố, đều O(log n). Code rất ngắn.
+> Đếm nghịch thế, thứ hạng, tổng thay đổi liên tục. HSG 9 TP.HCM: 2025.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int n = 8, t[9];
+void add(int i, int v) {
+  for (; i <= n; i += i & -i)
+    t[i] += v;
+}
+int sum(int i) {
+  int s = 0;
+  for (; i; i -= i & -i) s += t[i];
+  return s;
+}
+int main() {
+  for (int i = 1; i <= n; i++)
+    add(i, i);
+  add(3, 10);
+  cout << sum(5) - sum(2);
+}
+@out
+22
+== Segment tree | Cây phân đoạn
+k: segment tree range query minimum update cay phan doan
+@en
+A tree over the array: each node holds the answer for its part. Update and query in O(log n).
+> Range min, max or sum with changes. Lazy tags update whole ranges.
+@vi
+Cây trên mảng: mỗi nút giữ đáp án cho một đoạn. Cập nhật và hỏi đều O(log n).
+> Min, max, tổng đoạn có thay đổi. Gắn thẻ lazy để cập nhật cả đoạn.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+const int N = 8;    // power of 2
+int t[2 * N];
+void set_(int i, int v) {
+  for (t[i += N] = v; i > 1; i /= 2)
+    t[i/2] = min(t[i], t[i ^ 1]);
+}
+int ask(int l, int r) {  // [l, r)
+  int m = INT_MAX;
+  for (l += N, r += N; l < r;
+       l /= 2, r /= 2) {
+    if (l & 1) m = min(m, t[l++]);
+    if (r & 1) m = min(m, t[--r]);
+  }
+  return m;
+}
+int main() {
+  int a[] = {5,2,7,9,1,8,3,4};
+  for (int i = 0; i < N; i++)
+    set_(i, a[i]);
+  cout << ask(0, 4);
+  set_(1, 6);
+  cout << ask(0, 4) << ask(2, 6);
+}
+@out
+251
+== Sparse table | Bảng thưa
+k: sparse table rmq range minimum static bang thua
+@en
+t[k][i] is the min of 2^k items from i. Any range is two overlapping blocks. Build O(n log n), ask O(1).
+> Many min, max or gcd queries on an array that never changes.
+@vi
+t[k][i] là min của 2^k phần tử từ i. Mọi đoạn là hai khối chồng nhau. Dựng O(n log n), hỏi O(1).
+> Hỏi min, max, ƯCLN rất nhiều lần trên mảng không đổi.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int a[] = {5,2,7,9,1,8,3,4}, n = 8;
+  int t[4][8];
+  copy(a, a + n, t[0]);
+  for (int k = 1; k < 4; k++)
+    for (int i=0; i+(1<<k) <= n; i++)
+      t[k][i] = min(t[k-1][i],
+              t[k-1]
+               [i + (1<<(k-1))]);
+  auto ask = [&](int l, int r) {
+    int k = __lg(r - l + 1);
+    return min(t[k][l],
+               t[k][r - (1<<k) + 1]);
+  };
+  cout << ask(0, 3) << ask(5, 7);
+}
+@out
+23
+== Trie | Cây tiền tố Trie
+k: trie prefix words dictionary cay tien to tu dien
+@en
+A tree of letters: words with the same start share a path. Insert and find take the word's length.
+> Counting words with a prefix; on bits, the largest XOR of two numbers.
+@vi
+Cây các chữ cái: từ cùng phần đầu chung đường đi. Thêm, tìm tốn bằng độ dài từ.
+> Đếm từ có tiền tố cho trước; dựng trên bit để tìm XOR lớn nhất.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int nx[1000][26], cnt[1000], sz = 1;
+void add(string w) {
+  int u = 0;
+  for (char c : w) {
+    int &v = nx[u][c - 'a'];
+    if (!v) v = sz++;
+    u = v;
+    cnt[u]++;
+  }
+}
+int main() {
+  for (string w :
+       {"tin","toan","tim"})
+    add(w);
+  int t = nx[0]['t' - 'a'];
+  int i = nx[t]['i' - 'a'];
+  cout << cnt[t] << cnt[i];
+}
+@out
+32

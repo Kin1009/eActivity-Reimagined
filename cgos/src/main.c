@@ -13,8 +13,13 @@
 #include "memory.h"
 #include "onboard.h"
 #include "elog.h"
+#include "parts.h"
 #include "usblink.h"
+#include "memroom.h"
+#include "stall.h"
+#include "subject.h"
 #include "lock.h"
+#include "selftest.h"
 
 bool os_full_screen;
 int os_backlight;
@@ -32,25 +37,30 @@ int main(void)
     cg_kill_chord(false);
     if(!cg_init())
         return 1;
+    mem_start();              /* V200REAL: a malloc that would fail closes idle parts (memroom.c) */
     cg_tick_ms(OS_TICK_MS);   /* BAT1: 62.5 wake-ups a second instead of 250 (os.h) */
     int rc = 0;
+    st_boot();                /* V200SELFTEST: a check of the self-test: from here on nothing reaches storage */
     elog_start();             /* V101CRASH: a crash's record, left in RAM, into CG100P.LOG before anything else runs */
+    stall_start();            /* V200REAL: a freeze is recorded, and AC gets out of it (stall.c) */
     calc_load_settings();
-    os_power_on_black();      /* BOOT3: started at power-on: black over the OS's white at once */
+    if(st_on) st_settings();
+    else os_power_on_black();      /* BOOT3: started at power-on: black over the OS's white at once */
     lang_start(settings_fresh);     /* V200LANG: System > Language, before the first text */
     country_start(settings_fresh);  /* V200COUNTRY: System > Country, before HOME */
     busy_quiet = true;        /* V110POLISH: (the start's own files) */
     busy_start();
-    settings_files_check();   /* BOOT1, V1PWR: the loader's start flag and the OS hook's file agree with the settings: looked
+    if(!st_on) settings_files_check();   /* BOOT1, V1PWR: the loader's start flag and the OS hook's file agree with the settings: looked
                                  at in the first quiet second (V200SNAP) */
     settings_power_apply();   /* CLK1: Power Mode (Normal: the OS's clock, never touched) */
     assets_unpack();          /* big images, LZ-packed in packed_assets.c */
-    if(backlight_init() && os_backlight > 0) backlight_set(os_backlight);
-    batt_start();             /* BAT2: the battery level, before the first screen (batt.c) */
-    usb_start();              /* USB1: how often the cable is looked at (usblink.c) */
+    if(!st_on && backlight_init() && os_backlight > 0) backlight_set(os_backlight);
+    if(!st_on) batt_start();             /* BAT2: the battery level, before the first screen (batt.c) */
     home_addins_load();         /* HOME's add-in cells, in the loader's order (home.c) */
     vars_save_if_dirty();       /* shared variables: loaded here at start */
+    link_watch(true);           /* the cable as it is now: one put in later is asked about on HOME, also when an app opens first */
     int resume = os_resume_app();   /* INP1: turned off (SHIFT+AC) in an app: open it again */
+    if(resume >= 0 && resume < APP_COUNT && !apps[resume].run) resume = -1;
     os_resume_keep = resume;
     lock_start_t lock = lock_start();       /* LOCK: the password, before anything can be used (lockui.c) */
     os_resume_keep = -1;
@@ -59,13 +69,20 @@ int main(void)
     lock_link = !safe;
     if(lock_link) cg_remote_start();
     onb_first_start();              /* V1ONB: the welcome tour, the first time this CG100+ starts (onboard.c) */
-    if(resume < 0) theme_splash();  /* FEMBOY: its line on HOME's status bar until a key (theme.c) */
-    busy_quiet = false;
+    if(st_due) assets_unpack_rest(); /* (its message boxes come before HOME) */
+    if(st_due) st_show();           /* V200SELFTEST: how it went */
+    if(resume < 0 && !st_on) theme_splash();  /* FEMBOY: its line on HOME's status bar until a key (theme.c) */
+    busy_quiet = st_on;
     if(resume >= 0) assets_unpack_rest();   /* V110CONIC: the app opens without HOME */
+    if(resume >= APP_COUNT && resume < OS_AT_EACT) {   /* V200SUBJ: off in a subject: it again, over HOME */
+        home_resume_subject(resume - APP_COUNT);
+        resume = -1;
+    }
     while(1) {
         /* PERF2: no save here: HOME is on the screen at once, and what the app left is written by
            the pause save (keywait.c: 1.5 s with no key, on HOME or in the next app), or below
            when CG100+ is left. (Saving here wrote the whole file before HOME was drawn.) */
+        link_full_back();               /* V200CASIOLINK */
         int app = resume >= 0 ? resume : home_run();
         if(resume >= 0) { home_select(resume); resume = -1; }
         /* EACT2: back from eActivity (HOME), or turned off in it (open it again) */
@@ -82,6 +99,7 @@ int main(void)
         home_opened(app);               /* V110DAILY: HOME's Recent */
         elog_app(app_names[app]);       /* V101CRASH: for the error log's records */
         memory_app_opened(app);         /* V1APPS2: Main Memory's groups for the app */
+        parts_look_again();             /* V200CORE */
         os_next_t next = apps[app].run();
         os_cur_app = -1;
         os_home_clear();        /* V110DAILY: HOME has come back to HOME */

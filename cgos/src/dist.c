@@ -23,8 +23,11 @@
    keeps its scales: it stays centred sideways, its x axis keeps its height
    above the bottom edge, and it goes on to the sides, up to row 72 and down
    to the tab bar (or the bottom edge), showing more of the plane. */
+#include "parts.h"
 #include "os.h"
 #include "theme.h"
+#include "lines.h"
+#include "gt.h"
 #include "osfont.h"
 #include "math2d.h"
 #include "catalog.h"
@@ -294,14 +297,13 @@ static void draw_select(void)
     blank();
     status_bar();
     put_text(0, 24, OSF_MATH, BLUE, "Select Distribution");
-    for(int k = 0; k < 3; k++) {
-        int i = ltop + k, y = 48 + 48 * k;
+    for(int i = ltop, y = 48; i < nselect() && page_row(y, 48, 48, TO_TABS); i++, y += 48, page_row_end()) {
         bool s = (i == cur);
         int x1 = list_end(nselect() > 3);          /* V101FIX */
         if(s) { bar(0, y, x1, y + 47, OS_BLACK); theme_sel_rect(FR_X, FR_Y + y, FR_X + x1, FR_Y + y + 47); }
-        menu_number(1, y + 17, i, s ? OS_WHITE : OS_BLACK);
+        menu_number(y, 48, i, s);
         if(i >= D_COUNT) {
-            put_text(MENU_X, y + 15, OSF_MENU, s ? OS_WHITE : OS_BLACK, xq_dist_name(i - D_COUNT));
+            put_text(MENU_X, y + 15, OSF_MENU, solve_off() ? OS_OFF_INK(s) : s ? OS_WHITE : OS_BLACK, xq_dist_name(i - D_COUNT));
             xq_dist_icon(i - D_COUNT, at_right(304), y, s);
             continue;
         }
@@ -390,8 +392,8 @@ static void draw_setup(cursor_t const *edit, expr_t const *e)
     blank();
     status_bar();
     put_text(0, 24, OSF_MATH, BLUE, info[dsel].name);
-    for(int slot = 0; slot < 6 && rtop + slot < n; slot++) {
-        int i = rtop + slot, y = 48 + 24 * slot, k = kind[i];
+    for(int i = rtop, y = 48; i < n && page_row(y, 24, 48, TO_TABS); i++, y += 24, page_row_end()) {
+        int k = kind[i];
         bool sel = (i == row), editing = sel && edit;
         if(k == R_EXEC) {
             part(at_right(288), y, &img_dist_execute, 0, sel ? 24 : 0, 92, 24);
@@ -579,9 +581,9 @@ static int small_popup(char const *title, char const *const *labels, int n, int 
         }
         dupdate();
         int k = key_wait();
-        if(k == K_UP) sel = (sel + n - 1) % n;
+        if(k == K_UP) sel = list_step(k, sel, n);
         if(k == K_PGUP || k == K_PGDOWN) sel = k == K_PGUP ? 0 : n - 1;       /* V110AUDITMATHS (measured) */
-        if(k == K_DOWN) sel = (sel + 1) % n;
+        if(k == K_DOWN) sel = list_step(k, sel, n);
         if(k == K_OK || k == K_EXE) break;             /* V110AUDITMATHS: LEFT and RIGHT do nothing (measured) */
         if(k == K_1) { sel = 0; break; }
         if(k == K_2) { sel = 1; break; }
@@ -686,7 +688,10 @@ static char const *compute_list(void)
         if((why = check_data(a[i], range ? b[i] : 0))) return why;
     double *p = malloc(n * sizeof *p);
     if(!p) return "Memory ERROR";
-    for(int i = 0; i < n; i++) p[i] = prob_of(a[i], range ? b[i] : 0);
+    work_begin();
+    work_meter(METER_LEFT);
+    for(int i = 0; i < n && !work_stop(); i++) work_done(i, n), p[i] = prob_of(a[i], range ? b[i] : 0);
+    if(work_end()) { free(p); return "Break"; }      /* V200STOP */
     free(lres);
     lres = p;
     ln = n;
@@ -939,16 +944,17 @@ static void draw_graph(void)
     int cl = DX0, cr = DX1;
 
     /* the samples of a curve, and the area under it */
-    static int ys[DWIDTH];
+    static int ys[DWIDTH];          /* (V200SMOOTH: in 256ths of a row) */
     if(!disc) {
-        for(int c = cl; c <= cr; c++) {
+        for(int c = cl; c <= cr && !work_stop(); c++) {
+            work_done(c - cl, cr - cl);
             double x = w.cmin + (c - WX0) * (w.cmax - w.cmin) / 378;
             if(fabs(x) < 1e-9 * (w.xmax - w.xmin)) x = 0;
             double v = dm_pdf(&D, x);
             if((dsel == D_CHI2 || dsel == D_F) && x <= 0) v = 0;
             if(!(v >= 0)) v = 0;
             double yr = w.cbase - v * w.cscale;
-            ys[c] = yr < -2000 ? -2000 : (int)floor(yr);
+            ys[c] = yr < -2000 ? -2000 * 256 : (int)floor(yr * 256);
         }
         /* (an open end runs off the graph; Full Screen: off the panel) */
         double a = s->tail == TAIL_RANGE ? vx(s->lo) : s->tail == TAIL_GE ? vx(s->x)
@@ -959,7 +965,7 @@ static void draw_graph(void)
         if(c0 < cl) c0 = cl;
         if(c1 > cr) c1 = cr;
         for(int c = c0; c <= c1 && b >= a; c++)
-            for(int y = ys[c] < 72 ? 72 : ys[c]; y < AXIS; y++)
+            for(int y = ys[c] >> 8 < 72 ? 72 : ys[c] >> 8; y < AXIS; y++)
                 if((c + y) & 1) gpx(&w, c, y, colour);
     }
 
@@ -1037,12 +1043,16 @@ static void draw_graph(void)
             k0 -= floor((k0 - lo) / step) * step;
             k1 = hi > s1 ? s1 : hi;
         }
-        for(double k = k0; k <= k1; k += step)
-            draw_bar(&w, gcol(&w, k), grow(&w, dm_pdf(&D, k)), chosen(k), colour);
+        for(double k = k0; k <= k1 && !work_stop(); k += step)
+            work_done((int)(1000 * (k - k0) / (k1 - k0 + step)), 1000), draw_bar(&w, gcol(&w, k), grow(&w, dm_pdf(&D, k)), chosen(k), colour);
+    }
+    else if(ln_begin(DX0, 72, DX1, w.bottom, colour, GT_NORMAL)) {
+        for(int c = cl; c <= cr; c++) ln_to(c, ys[c] / 256. - (w.cbase - AXIS));      /* (0 is the axis's own row) */
+        ln_end();
     }
     else {
-        pen(&w, cl, ys[cl], colour);
-        for(int c = cl + 1; c <= cr; c++) join(&w, c, ys[c - 1], ys[c], colour);
+        pen(&w, cl, ys[cl] >> 8, colour);
+        for(int c = cl + 1; c <= cr; c++) join(&w, c, ys[c - 1] >> 8, ys[c] >> 8, colour);
     }
 
     if(full && axes_mode == 2) {
@@ -1484,6 +1494,15 @@ static void draw_results(void)
     if(s->list) { draw_list_results(); return; }
     blank();
     draw_graph();
+    if(work_halted()) {     /* (measured: a graph that was stopped is the whole screen's, without readouts or tabs) */
+        bool was = full;
+        full = true;
+        blank();
+        draw_graph();       /* (no curve: every loop ends at once) */
+        full = was;
+        status_bar();
+        return;
+    }
     /* (the mark at the right of the full graph's bar hangs on the right) */
     if(full) { assets_unpack_img(&img_dist_status_full); os_strip(0, &img_dist_status_full, 300); }
     else os_status(&img_dist_status_res);
@@ -1615,14 +1634,14 @@ static void results_tools(void)
     static popitem_t const ltools[2] = { { "Tail", NULL, POP_CHEVRON },
         { "Save Probabilities in List", NULL, 0 } };
     bool list = st[dsel].list;
-    /* CG100+ (STW1): Conditions after Casio's rows (Binomial, Normal, Poisson, Geometric) */
-    popitem_t lt[3] = { ltools[0], ltools[1], { "Conditions", NULL, 0 } };
-    popitem_t vt[4] = { tools[0], tools[1], tools[2], { "Conditions", NULL, 0 } };
-    bool ce = os_extras && dsel <= D_GEOMETRIC;
-    int r = list ? menu("Tools", lt, 2 + ce, 0, draw_results)
-                 : menu("Tools", vt, 3 + ce, 0, behind_value);
-    if(ce && r == (list ? 2 : 3)) {
-        sn_dist_conditions(dsel, st[dsel].p, st[dsel].lo, st[dsel].hi, st[dsel].tail == TAIL_RANGE && !list);
+    /* CG100+ (V200BINOM): Mean and Variance, When to Use It after Casio's rows (Binomial, Normal, Poisson, Geometric) */
+    popitem_t lt[5] = { ltools[0], ltools[1] };
+    popitem_t vt[6] = { tools[0], tools[1], tools[2] };
+    int own = list ? 2 : 3, ns = sn_dist_rows(dsel, st[dsel].p, (list ? lt : vt) + own);
+    int r = list ? menu("Tools", lt, own + ns, 0, draw_results)
+                 : menu("Tools", vt, own + ns, 0, behind_value);
+    if(r >= own) {
+        sn_dist_page(r - own, dsel, st[dsel].p, st[dsel].lo, st[dsel].hi, st[dsel].tail == TAIL_RANGE && !list);
         return;
     }
     if(list && r >= 0) r++;
@@ -1662,10 +1681,11 @@ static void enter_setup(void)
 static void key_select(int k)
 {
     int n = nselect(), cur = xsel >= 0 ? D_COUNT + xsel : dsel;
-    if(k == K_UP) cur = (cur + n - 1) % n;
-    if(k == K_DOWN) cur = (cur + 1) % n;
+    if(k == K_UP) cur = list_step(k, cur, n);
+    if(k == K_DOWN) cur = list_step(k, cur, n);
     if(k == K_PGUP) cur = cur > 3 ? cur - 3 : 0;
     if(k == K_PGDOWN) cur = cur + 3 < n ? cur + 3 : n - 1;
+    page_on(k, cur, n);         /* V200HOLD */
     int at = k >= 0 ? menu_num_key(k, n) : -1;
     if(at >= 0) cur = at;
     if(cur >= D_COUNT) xsel = cur - D_COUNT; else { xsel = -1; dsel = cur; }
@@ -1681,17 +1701,21 @@ static void key_setup(int k)
     int kd = kind[row];
     if(k == K_BACK || k == K_PREVTAB) { screen = 0; return; }
     if(k == K_NEXTTAB) { execute(); return; }
-    if(k == K_UP) row = (row + n - 1) % n;
-    if(k == K_DOWN) row = (row + 1) % n;
+    if(k == K_UP) row = list_step(k, row, n);
+    if(k == K_DOWN) row = list_step(k, row, n);
     if(k == K_PGUP) row = row > 5 ? row - 5 : 0;
     if(k == K_PGDOWN) row = row + 5 < n ? row + 5 : n - 1;
+    page_on(k, row, n);         /* V200HOLD */
     if(k == K_TOOLS) {
         /* CG100+ (Normal): the Formula Solver's two Normal forms, after Casio's item */
         static popitem_t const tools[3] = { { "Input Descriptions", NULL, 0 },
             { "Find x, P, \xe6\x4b or \xe6\x51", NULL, 0 }, { "Find \xe6\x4b and \xe6\x51", NULL, 0 } };
-        popitem_t tl[8] = { tools[0], tools[1], tools[2], { "Conditions", NULL, 0 } };     /* CG100+ (STW1) */
-        int nt = os_extras && dsel == D_NORMAL ? 3 : 1, ic = -1, ih = -1;
-        if(os_extras && dsel <= D_GEOMETRIC) { tl[nt] = tl[3]; ic = nt++; }
+        popitem_t tl[8] = { tools[0], tools[1], tools[2] };
+        int nt = os_extras && dsel == D_NORMAL ? 3 : 1, ic = nt, ih = -1;
+        /* CG100+ (V200BINOM): Mean and Variance, When to Use It; Approximations last, so that no row's number moves */
+        popitem_t own[3];
+        int ns = sn_dist_rows(dsel, st[dsel].p, own), ia = -1;
+        for(int i = 0; i < ns && i < 2; i++) tl[nt++] = own[i];
         /* CG100+ (UX6): the binomial test from these numbers (Statistics' form, filled in) */
         if(os_extras && dsel == D_BINOMIAL && !st[dsel].list) { tl[nt] = (popitem_t){ "Hypothesis Test", NULL, 0 }; ih = nt++; }
         /* CG100+ (HOMES3): least n for P(at least one), the r-th success on trial n (x_eqx.c), after ux6's */
@@ -1699,7 +1723,9 @@ static void key_setup(int k)
         if(os_extras && (dsel == D_BINOMIAL || dsel == D_GEOMETRIC)) {
             tl[nt] = (popitem_t){ "Least n", NULL, 0 }; il = nt++;
             tl[nt++] = (popitem_t){ "r-th Success", NULL, 0 };
+            if(solve_off()) tl[il].flags = tl[il + 1].flags = POP_OFF;
         }
+        if(ns > 2) { tl[nt] = own[2]; ia = nt++; }
         int r = menu("Tools", tl, nt, 0, behind_setup);
         if(il >= 0 && (r == il || r == il + 1)) {
             if(xq_dist_tool(r - il, st[dsel].p[dsel == D_BINOMIAL ? 1 : 0], behind_setup)) go_home = true;
@@ -1711,8 +1737,8 @@ static void key_setup(int k)
             if(stat_binom_from(s->tail == TAIL_RANGE ? s->lo : s->x, s->p[0], s->p[1], 0)) go_home = true;
             return;
         }
-        if(r >= 0 && r == ic) {
-            sn_dist_conditions(dsel, st[dsel].p, st[dsel].lo, st[dsel].hi, st[dsel].tail == TAIL_RANGE && !st[dsel].list);
+        if(r >= 0 && ns && ((r >= ic && r < ic + 2) || r == ia)) {
+            sn_dist_page(r == ia ? 2 : r - ic, dsel, st[dsel].p, st[dsel].lo, st[dsel].hi, st[dsel].tail == TAIL_RANGE && !st[dsel].list);
             return;
         }
         if(r == 0) descriptions();
@@ -1750,13 +1776,14 @@ static void key_setup(int k)
 
 static void key_list_results(int k)
 {
-    if(k == K_UP) lsel = (lsel + ln - 1) % ln;
-    if(k == K_DOWN) lsel = (lsel + 1) % ln;
+    if(k == K_UP) lsel = list_step(k, lsel, ln);
+    if(k == K_DOWN) lsel = list_step(k, lsel, ln);
     if(k == K_PGUP) lsel = lsel > ltop ? ltop : lsel > 4 ? lsel - 4 : 0;
     if(k == K_PGDOWN) {
         int last = ltop + 3 < ln ? ltop + 3 : ln - 1;
         lsel = lsel < last ? last : lsel + 4 < ln ? lsel + 4 : ln - 1;
     }
+    page_on(k, lsel, ln);       /* V200HOLD */
     /* (measured: RIGHT past the last column goes on to the next row) */
     if(k == K_LEFT) {
         if(lcol > 0) lcol--;
@@ -1812,7 +1839,13 @@ os_next_t dist_run(void)
     while(1) {
         if(screen == 0) draw_select();
         else if(screen == 1) draw_setup(NULL, NULL);
-        else draw_results();
+        else {
+            work_begin();
+            work_meter(METER_LEFT);
+            draw_results();
+            work_leave(work_end());
+            if(work_left()) { screen = 1; continue; }       /* V200STOP (measured): Break over the graph, then Setup, Execute lit */
+        }
         dupdate();
         if(screen == 2) dist_offer();
         int k = hs_key();           /* V110SEARCH: the search row's facts first (homesearch.c) */
@@ -1887,7 +1920,7 @@ static void dist_unpack(void)
 
 //--- EACT3: the distribution on an eActivity card -----------------------------------------
 #include "eact_live.h"
-bool dist_live(live_t *l, int view)
+bool dist_live(livecard_t *l, int view)
 {
     bool const was_full = full, fs = os_full_screen, names = axis_names;
     (void)view;

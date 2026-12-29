@@ -13,29 +13,52 @@
 #include "py/mphal.h"
 #include "py/stream.h"
 #include "mpy129.h"
+#include "pylib.h"
+#include "../src/inflate.h"
+#include "../src/coldstr.h"
 
 #define HEAP_MAX (1024 * 1024 * (sizeof(void *) / 4))
 #define HEAP_MIN (64 * 1024)
+#define HEAP_REST (128 * 1024)
 #define PYSTACK (mpy_pystack * (int)(sizeof(void *) / 4))
 #define STACK_MAX ((MPY_STACK - 4096) * (sizeof(void *) / 4))
 
-static char *heap;
-static int heap_n;
-static uint8_t *pystack;
+/* (py_run.c has them: it can give them back while this part is closed) */
+extern char *mpy129_heap;
+extern int mpy129_heap_n;
+extern uint8_t *mpy129_pystack;
+#ifndef __sh__          /* (the PC's test programs have the interpreter without py_run.c) */
+__attribute__((weak)) char *mpy129_heap;
+__attribute__((weak)) int mpy129_heap_n;
+__attribute__((weak)) uint8_t *mpy129_pystack;
+#endif
+#define heap mpy129_heap
+#define heap_n mpy129_heap_n
+#define pystack mpy129_pystack
 static char *stack_top;
 static bool err_out;
-int mpy129_ticks;
 void mpy129_files_settle(char const *path);
 void mpy129_files_end(void);            /* modfiles.c: what was written goes to the storage */
 
+bool mpy129_running(void) { return heap != NULL; }
 
-static bool mpy129_start(void)
+bool mpy129_start(void)
 {
     if(heap) return true;
+    *mpy129_cwd = 0;
+    LATE(pyplus);       /* the interpreter's own constants (coldstr.h) */
     pystack = malloc(PYSTACK);
     if(!pystack) return false;
     for(heap_n = HEAP_MAX; heap_n >= HEAP_MIN; heap_n -= 32 * 1024)
-        if((heap = malloc(heap_n))) break;
+        if((heap = malloc(heap_n))) {
+            /* the app needs some too: the list of the storage's files (31 KB), a file's text. With none left an import said
+               "no module named" of a file that is there */
+            void *rest = malloc(HEAP_REST);
+            free(rest);
+            if(rest) break;
+            free(heap);
+            heap = NULL;
+        }
     if(!heap) { free(pystack); pystack = NULL; return false; }
     char here;
     stack_top = &here;
@@ -43,10 +66,11 @@ static bool mpy129_start(void)
     mp_pystack_init(pystack, pystack + PYSTACK);
     gc_init(heap, heap + heap_n);
     mp_init();
+    MP_STATE_VM(mpy129_files) = NULL;   /* (what the last run left open was written; its memory is gone) */
     return true;
 }
 
-static void mpy129_stop(void)
+void mpy129_stop(void)
 {
     if(!heap) return;
     mp_deinit();
@@ -56,7 +80,7 @@ static void mpy129_stop(void)
     pystack = NULL;
 }
 
-static bool mpy129_syntax_ok(char const *s, int n)
+bool mpy129_syntax_ok(char const *s, int n)
 {
     char here, *was = stack_top;
     stack_top = &here;
@@ -107,7 +131,7 @@ static bool line_run(char const *line)
     return tell(MP_OBJ_FROM_PTR(nlr.ret_val));
 }
 
-static bool mpy129_line(char const *line)
+bool mpy129_line(char const *line)
 {
     char here;
     stack_top = &here;
@@ -132,12 +156,23 @@ static bool mpy129_line(char const *line)
     return mpy_ok = ok;
 }
 
-void mpy129_out(char const *s, unsigned n) { mpy_app_out(s, n, err_out); }
+void mpy129_poll(void);
+void mpy129_out(char const *s, unsigned n)
+{
+    mpy_app_out(s, n, err_out);
+    mpy129_work(1 + n / 8);
+}
 
 void mpy129_poll(void)
 {
     mpy129_ticks = MICROPY_VM_HOOK_COUNT;
     if(mpy_app_ac()) mp_sched_keyboard_interrupt();
+}
+void mpy129_work(int n)
+{
+    if((mpy129_ticks -= n) > 0 || err_out) return;      /* (an error's words are told to the end) */
+    mpy129_poll();
+    mp_handle_pending(true);
 }
 
 int mpy129_readline(vstr_t *line, char const *prompt)
@@ -187,7 +222,7 @@ void mp_hal_delay_ms(mp_uint_t ms)
         mp_handle_pending(true);
         uint32_t gone = mpy_app_ms() - from;
         if(gone >= ms) return;
-        mpy_app_sleep(ms - gone > 10 ? 10 : (int)(ms - gone));
+        mpy_app_sleep(ms - gone > 50 ? 50 : (int)(ms - gone));
     }
 }
 void mp_hal_delay_us(mp_uint_t us) { mp_hal_delay_ms((us + 999) / 1000); }
@@ -225,17 +260,43 @@ std_obj_t const mp_sys_stdin_obj = { { &std_type } }, mp_sys_stdout_obj = { { &s
 
 //--- import ----------------------------------------------------------------------------------------
 
+/* a module of pylib/, "statistics.py"; a file of the user's with the name goes before it */
+static pylib_t const *own_module(char const *path)
+{
+    if(!strcmp(path, "ujson.py")) path++;
+    int k = (int)strlen(path) - 3;
+    if(k > 0 && !strcmp(path + k, ".py")) for(int i = 0; i < mpy129_pylib_n; i++)
+        if((int)strlen(mpy129_pylib[i].name) == k && !memcmp(mpy129_pylib[i].name, path, k)) return mpy129_pylib + i;
+    return NULL;
+}
 mp_import_stat_t mp_import_stat(char const *path)
 {
     int size;
     mpy129_files_settle(path);
     int r = mpy_fs_stat(path, &size);
+    if(r != PYFS_FILE && r != PYFS_FOLDER && own_module(path)) {
+        /* (the user's NAME.mpy goes before it too; NAME.py is looked for first) */
+        char t[24];
+        snprintf(t, sizeof t, "%s", path);
+        strcpy(strrchr(t, '.'), ".mpy");
+        if(mpy_fs_stat(t, &size) != PYFS_FILE) return MP_IMPORT_STAT_FILE;
+    }
     return r == PYFS_FILE ? MP_IMPORT_STAT_FILE : r == PYFS_FOLDER ? MP_IMPORT_STAT_DIR : MP_IMPORT_STAT_NO_EXIST;
 }
 
 mp_lexer_t *mp_lexer_new_from_file(qstr name)
 {
     int n;
+    pylib_t const *own = own_module(qstr_str(name));
+    if(own) {
+        int r = mpy_fs_stat(qstr_str(name), &n);
+        if(r != PYFS_FILE) {
+            char *m = m_new(char, own->len + 1), as[24] = "@";      /* (@: an error's lines in it are not told: py/obj.c) */
+            strcat(as, own->name);
+            if(zinflate_packed((uint8_t *)m, own->len, own->z, own->zlen) != own->len) m_malloc_fail(own->len);
+            return mp_lexer_new_from_str_len(qstr_from_str(as), m, own->len, own->len + 1);
+        }
+    }
     char *t = mpy_app_file(qstr_str(name), &n);
     if(!t) mp_raise_OSError(MP_ENOENT);
     char *m = m_new_maybe(char, n + 1);     /* into the scripts' heap: an error on the way leaves nothing behind */
@@ -247,5 +308,3 @@ mp_lexer_t *mp_lexer_new_from_file(qstr name)
 
 void nlr_jump_fail(void *val) { (void)val; abort(); }
 mp_uint_t mp_hal_ticks_cpu(void) { return mp_hal_ticks_us(); }
-
-mpy129_api_t const mpy129_api = { mpy129_start, mpy129_stop, mpy129_line, mpy129_syntax_ok };

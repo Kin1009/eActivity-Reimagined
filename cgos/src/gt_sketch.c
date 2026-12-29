@@ -5,6 +5,7 @@
 #include "vars.h"
 #include "cas.h"
 #include "conic.h"
+#include "lines.h"
 bool eq_types_something(int k);         /* equation.c: a key that types */
 bool keypad_type(cursor_t *c, int k);
 
@@ -40,8 +41,26 @@ static bool add(int kind, double x, double y, double a, double b)
     return true;
 }
 
+/* V200SMOOTH */
+static bool smooth_seg(double x0, double y0, double x1, double y1, uint16_t c, int style)
+{
+    if(!gt_ln_begin(c, style)) return false;
+    ln_move(x0, y0); ln_to(x1, y1);
+    ln_end();
+    return true;
+}
+static int inv_fi;
+static bool inv_at(double row, double *col)
+{
+    bool ok;
+    *col = gt_px(gt_fval(inv_fi, gt_frac_y(row), &ok));
+    return ok && !isnan(*col);
+}
 static void line_through(double x0, double y0, double m, uint16_t c, int style)
 {
+    double a = gt_frac_x(CX0 - 1), b = gt_frac_x(CX1 + 1);
+    if(!m ? smooth_seg(CX0 - 1, gt_sy(y0), CX1 + 1, gt_sy(y0), c, style)
+        : smooth_seg(CX0 - 1, gt_py(y0 + m * (a - x0)), CX1 + 1, gt_py(y0 + m * (b - x0)), c, style)) return;
     int px = 0, py = 0;
     for(int x = CX0; x <= CX1; x += 3) {
         double v = y0 + m * (gt_col_x(x) - x0);
@@ -56,6 +75,8 @@ static void line_through(double x0, double y0, double m, uint16_t c, int style)
 /* x = f(y): the graph's own samples with the two axes' values changed over */
 static void inverse(int fi, uint16_t c, int style)
 {
+    inv_fi = fi;
+    if(gt_ln_curve(inv_at, true, c, style)) return;
     int px = 0, py = 0;
     bool have = false;
     for(int y = PY1; y >= PY0; y -= 3) {
@@ -70,8 +91,12 @@ static void inverse(int fi, uint16_t c, int style)
 
 /* a circle in the plane (an ellipse on unequal dots) */
 #define CIRCLE_STEPS 60
+static double cir[3];
+static bool cir_at(double t, double *x, double *y) { *x = gt_px(cir[0] + cir[2] * cos(t)); *y = gt_py(cir[1] + cir[2] * sin(t)); return true; }
 static void circle(double cx, double cy, double r, uint16_t c, int style)
 {
+    cir[0] = cx; cir[1] = cy; cir[2] = r;
+    if(gt_ln_param(cir_at, NULL, 0, 2 * M_PI, 2 * M_PI / CIRCLE_STEPS, c, style)) return;
     int px = 0, py = 0;
     for(int i = 0; i <= CIRCLE_STEPS; i++) {
         double a = 2 * M_PI * i / CIRCLE_STEPS;
@@ -85,6 +110,7 @@ static void circle(double cx, double cy, double r, uint16_t c, int style)
    left (measured: the Broken pattern) */
 static void upright(int at, bool vertical, uint16_t c, int style)
 {
+    if(vertical ? smooth_seg(at, PY1 + 1, at, PY0 - 1, c, style) : smooth_seg(PX0 - 1, at, PX1 + 1, at, c, style)) return;
     int from = vertical ? PY1 : PX0, to = vertical ? PY0 : PX1, d = vertical ? -3 : 3;
     for(int a = from, s = 0; d * (to - a) > 0; a += d, s++) {
         int b = d * (to - a - d) > 0 ? a + d : to;
@@ -101,7 +127,9 @@ static void draw_one(sketch_t const *s)
     case SK_LINE: line_through(s->x, s->y, s->a, c, s->style); break;
     case SK_VERT: upright(x, true, c, s->style); break;
     case SK_HORIZ: upright(y, false, c, s->style); break;
-    case SK_SEG: gt_step(1, x, y, gt_sx(s->a), gt_sy(s->b), c, s->style == GT_BROKEN || s->style == GT_DOT ? GT_NORMAL : s->style); break;
+    case SK_SEG:
+        if(smooth_seg(gt_px(s->x), gt_py(s->y), gt_px(s->a), gt_py(s->b), c, s->style)) break;
+        gt_step(1, x, y, gt_sx(s->a), gt_sy(s->b), c, s->style == GT_BROKEN || s->style == GT_DOT ? GT_NORMAL : s->style); break;
     case SK_DOT:       /* a point plotted on anything drawn rubs it out (measured) */
         if(x >= 0 && x < FR_W && y >= 0 && y < FR_H)
             gt_dot3(x, y, gint_vram[DWIDTH * (FR_Y + y) + FR_X + x] == OS_WHITE ? c : OS_WHITE);
@@ -347,27 +375,17 @@ static double snap(double v)
     if(short_frac(v, &p, &q) && fabs(v - (double)p / q) < 1e-9 * (1 + fabs(v))) return (double)p / q;
     return v;
 }
+static double eqx;
+static bool eq_at(double y, double *v) { bool ok; *v = eqF(eqx, y, &ok); return ok; }
 static int eq_points(int fi, double x, double *ys, int max)
 {
     if(!eq_text(fi)) return 0;
-    bool ok[5];
-    double Yv[5] = { 0, 1, -1, 2, 0.5 }, f[5];
-    bool all = true;
-    for(int i = 0; i < 5; i++) { f[i] = eqF(x, Yv[i], &ok[i]); all = all && ok[i]; }
-    if(all) {
-        double a = (f[1] + f[2]) / 2 - f[0], b = (f[1] - f[2]) / 2, c = f[0];
-        double s = 1e-9 * (fabs(a) + fabs(b) + fabs(c) + 1);
-        if(fabs(4 * a + 2 * b + c - f[3]) < s * 8 && fabs(a / 4 + b / 2 + c - f[4]) < s * 8) {
-            int n = 0;
-            if(fabs(a) < s) { if(fabs(b) > s) ys[n++] = snap(-c / b); return n; }
-            double d = b * b - 4 * a * c;
-            if(d < -1e-12 * (b * b + fabs(4 * a * c))) return 0;
-            if(d <= 1e-12 * (b * b + fabs(4 * a * c))) { ys[n++] = snap(-b / (2 * a)); return n; }
-            double r1 = (-b + sqrt(d)) / (2 * a), r2 = (-b - sqrt(d)) / (2 * a);
-            ys[n++] = snap(fmax(r1, r2));
-            if(max > 1) ys[n++] = snap(fmin(r1, r2));
-            return n;
-        }
+    eqx = x;
+    double q[2];
+    int const nq = gt_quad_ys(eq_at, q);
+    if(nq >= 0) {
+        for(int i = 0; i < nq && i < max; i++) ys[i] = snap(q[i]);
+        return nq < max ? nq : max;
     }
     int n = 0;
     bool okp = false;
@@ -437,13 +455,13 @@ static bool int_form(cx g, cx px, cx py, bool sp, char *t, int n)
 static cx put_xy(cx F, cx x0, cx y0) { return cas_simplify(cas_subst(cas_subst(F, S_X, x0), 24, y0)); }
 /* kind 0 y=: at is x; 1 Param: at is T; 2 Eq: at is x, yn the point's y. mn, yn: the numbers (checked
    against). work: the Working rows rendered (TOOLS). Sets ex. */
-static bool exact_at(int kind, int fi, double at, double yn, double mn, bool upn, bool normal, bool work)
+static bool exact_at_now(int kind, int fi, double at, double yn, double mn, bool upn, bool normal, bool work)
 {
     if(!work && ex.fi == fi && ex.kind == kind && ex.at == at && ex.y == yn && ex.normal == normal) return ex.ok;
     ex.fi = fi; ex.kind = kind; ex.at = at; ex.y = yn; ex.normal = normal; ex.ok = false;
     ex_free();
     int64_t p, q;
-    if(!os_extras || fi < 0 || !gt_fn[fi].e || !short_frac(at, &p, &q) || !cas_init(0, 0, 0)) return false;
+    if(!os_extras || fi < 0 || !gt_fn[fi].e || !short_frac(at, &p, &q) || !cas_here()) return false;
     cas_reset();
     cas_work_reset();
     char t[256];
@@ -604,12 +622,19 @@ fail:
     cas_error = 0;
     return false;
 }
+static bool exact_at(int kind, int fi, double at, double yn, double mn, bool upn, bool normal, bool work)
+{
+    work_begin();
+    bool ok = exact_at_now(kind, fi, at, yn, mn, upn, normal, work);
+    if(work_end()) { ex_free(); ex.ok = ok = false; cas_error = 0; }       /* V200STOP: AC: the decimals on the screen stay */
+    return ok;
+}
 static void tangent_screen(void);
 static struct { int fi, col, kind, k; bool normal, xset; double t, xv, y; } tg;
 static double tg_x, tg_y, tg_m;
 static bool tg_up, tg_ok, tg_pt;
 /* V1GRAPH: a row as the Function tab shows it (Lowercase Letters: y, t), into the Working's first line */
-static void shown_letters(expr_t *e)
+void shown_letters(expr_t *e)
 {
     if(!e) return;
     for(int i = 0; i < e->n; i++) {
@@ -643,15 +668,15 @@ static void tangent_tools(void)
         insert_shown(&c, gt_fn[ex.fi].e);
         m2_insert_string(&c, ", y=");
         insert_shown(&c, gt_fn[ex.fi].e2);
-        snprintf(t, sizeof t, ", %s at %c=%s", ex.normal ? "normal" : "tangent", m2_shown_letter('T'), a);
+        snprintf(t, sizeof t, ex.normal ? ", normal at %c=%s" : ", tangent at %c=%s", m2_shown_letter('T'), a);
     }
     else {
         if(ex.kind == 0) m2_insert_string(&c, "y=");
         insert_shown(&c, gt_fn[ex.fi].e);
-        snprintf(t, sizeof t, ", %s at x=%s", ex.normal ? "normal" : "tangent", a);
+        snprintf(t, sizeof t, ex.normal ? ", normal at x=%s" : ", tangent at x=%s", a);
     }
     m2_insert_string(&c, t);
-    snprintf(working_title, sizeof working_title, "Working: %s Line", ex.normal ? "Normal" : "Tangent");
+    strcpy(working_title, ex.normal ? "Working: Normal Line" : "Working: Tangent Line");
     working_view(q, ex_rows, ex_n);
     working_title[0] = 0;
     m2_free(q);
@@ -892,15 +917,16 @@ static void letters(expr_t const *e, uint32_t *set)
     }
 }
 
-/* the letters of every y= graph that is on into mod_var; how many graphs
+/* the letters of every graph that is on (CRITGRAPHFIX: of any type; what the graph runs through is none: Y, a Param's T) into mod_var; how many graphs
    have any, with the first of them in *first */
+static uint32_t slide_letters(int i);
 static int find_letters(int *first)
 {
     uint32_t set = 0;
     int graphs = 0;
     for(int i = 0; i < gt_nfn; i++) {
         uint32_t own = 0;
-        if(gt_yfn(i)) letters(gt_fn[i].e, &own);
+        if(gt_slides(i)) own = slide_letters(i);
         if(own && !graphs++) *first = i;
         set |= own;
     }
@@ -927,12 +953,12 @@ uint32_t gt_letter_set(int i)        /* V110DYNA */
     return own;
 }
 
-bool gt_has_letters(int i)
+static uint32_t slide_letters(int i)
 {
-    uint32_t own = 0;
-    letters(gt_fn[i].e, &own);
-    return own != 0;
+    int t = gt_fn[i].type;
+    return gt_letter_set(i) & ~(t == GT_PARAM ? 1u << 19 : t == GT_X || t == GT_EQ ? 1u << 24 : 0);
 }
+bool gt_has_letters(int i) { return slide_letters(i) != 0; }
 
 /* V110SLIDER (CG100+'s extras on): Modify's sliders.
    Each letter's row gets a thin bar showing where its value lies in its Slider Range (Modify's TOOLS > Slider
@@ -990,6 +1016,7 @@ static double fat(double L, double x, bool *ok)
 }
 static bool sl_near(double a, double b) { return fabs(a - b) <= 1e-7 * (1 + fabs(a) + fabs(b)); }
 #define NP 12
+static uint32_t rl_start;           /* Modify opened so many times: other rows, perhaps */
 static double xs[NP], b0[NP], b1[NP], P[3][NP];
 static bool o0[NP], o1[NP], po[3][NP];
 static double const probe[3] = { 2.5, -1.75, 0.6 };
@@ -1145,7 +1172,10 @@ static void sl_vector(int x, int y, char const *a, char const *b)
     gt_readout(x + 6 + (w - wa) / 2, y, OS_BLACK, a);
     gt_readout(x + 6 + (w - wb) / 2, y + 16, OS_BLACK, b);
 }
-static void sl_say(double L, double const *y, bool const *yo);
+/* CRITGRAPHFIX: the sentence is about the two curves on the screen: from the thin one (the letter's value before, L0) to the graph now.
+   It was measured from the graph at the letter's plain value (0, 1), which isn't there: a from 2 to 3 said (3,0) beside curves 1 apart.
+   Nothing is said while there is one curve only, or when another letter was the last to change */
+static void sl_say(double L0, double const *y0, bool const *yo0, double L, double const *y, bool const *yo);
 static void sl_words(void)
 {
     if(mod_sel >= mod_n) return;
@@ -1159,31 +1189,61 @@ static void sl_words(void)
     for(int u = 0; u < 26; u++) if(u != v) key = (key ^ (uint32_t)(int64_t)(ev_vars[u].d * 4096)) * 16777619u;
     key = ((key ^ (uint32_t)(v * 64 + fi)) * 16777619u) ^ (uint32_t)(int64_t)(gt_xmin * 4096 + gt_xmax * 8192) ^ 1;
     bool memo = gt_memo(true);
-    if(rl.key != key) { rl.kind = classify(); rl.key = key; }
-    double L = ev_vars[v].d, y[NP];
-    bool yo[NP];
-    for(int j = 0; j < NP; j++) y[j] = fat(L, xs[j], &yo[j]);
-    sl_say(L, y, yo);
+    if(rl.key != key) { rl.kind = classify(); rl.key = key; }       /* (as soon as a letter is picked: its first step is quick then) */
+    double L0 = gt_modify.old[v];
+    bool say = gt_modify.prev && L0 != ev_vars[v].d;
+    for(int u = 0; u < 26 && say; u++) if(u != v && uses(fi, u) && gt_modify.old[u] != ev_vars[u].d) say = false;
+    if(!say) { gt_memo(memo); return; }
+    double L = ev_vars[v].d;
+    /* (speed: the graph as it was is the last key's graph as it is) */
+    static struct { uint32_t key; double y[NP]; bool yo[NP]; } at[2];
+    static int cur;
+    uint32_t now[2] = { 2166136261u, 2166136261u };             /* all the letters: before, now */
+    for(int n = 0; n < 2; n++) {
+        for(int u = 0; u < 26; u++) {
+            double val = u == v && !n ? L0 : ev_vars[u].d;
+            for(unsigned k = 0; k < sizeof val; k++) now[n] = (now[n] ^ ((uint8_t const *)&val)[k]) * 16777619u;
+        }
+        now[n] = (now[n] ^ rl_start ^ fi) * 16777619u ^ (uint32_t)(int64_t)(gt_xmin * 4096 + gt_xmax * 8192);
+    }
+    int b = at[cur].key == now[0] ? cur : at[!cur].key == now[0] ? !cur : -1;
+    if(b < 0) {
+        b = cur;
+        at[b].key = now[0];
+        for(int j = 0; j < NP; j++) at[b].y[j] = fat(L0, xs[j], &at[b].yo[j]);
+    }
+    if(at[!b].key != now[1]) {
+        at[!b].key = now[1];
+        for(int j = 0; j < NP; j++) at[!b].y[j] = fat(L, xs[j], &at[!b].yo[j]);
+    }
+    cur = !b;
+    sl_say(L0, at[b].y, at[b].yo, L, at[!b].y, at[!b].yo);
     gt_memo(memo);
 }
-static void sl_say(double L, double const *y, bool const *yo)
+static void sl_say(double L0, double const *y0, bool const *yo0, double L, double const *y, bool const *yo)
 {
-    double d;
+    double d, d0;
     char l1[48] = "", l2[48] = "", a[24], b[24];
     int top = gt_modify.fi >= 0 && gt_set.showeq ? 42 : 24;
     if(rl.kind == R_TY || rl.kind == R_TX) {
-        if(rl.kind == R_TY ? !shifted(R_TY, y, yo, &d) : !moved(R_TX, L, y, yo)) return;
-        sl_num(rl.kind == R_TY ? 0 : -rl.k * L, a, sizeof a);
-        sl_num(rl.kind == R_TY ? d : 0, b, sizeof b);
+        if(rl.kind == R_TY ? !shifted(R_TY, y, yo, &d) || !shifted(R_TY, y0, yo0, &d0) : !moved(R_TX, L, y, yo) || !moved(R_TX, L0, y0, yo0)) return;
+        if(rl.kind == R_TY && sl_near(d, d0)) return;
+        sl_num(rl.kind == R_TY ? 0 : -rl.k * (L - L0), a, sizeof a);
+        sl_num(rl.kind == R_TY ? sl_snap(d - d0) : 0, b, sizeof b);
         char const *t = "Translation by the vector";
         gt_readout(0, top + 8, OS_BLACK, t);
         sl_vector(os_text_width(OSF_MENU, t) + 10, top, a, b);
         return;
     }
-    if(rl.kind == R_SY) { if(!shifted(R_SY, y, yo, &d)) return; }
-    else if(rl.kind == R_SX) { if(L == 0 || !moved(R_SX, L, y, yo)) return; d = rl.inv ? L : 1 / L; }
+    if(rl.kind == R_SY) { if(!shifted(R_SY, y, yo, &d) || !shifted(R_SY, y0, yo0, &d0)) return; }
+    else if(rl.kind == R_SX) {
+        if(L == 0 || L0 == 0 || !moved(R_SX, L, y, yo) || !moved(R_SX, L0, y0, yo0)) return;
+        d = rl.inv ? L : 1 / L; d0 = rl.inv ? L0 : 1 / L0;
+    }
     else return;
-    if(d == 0) return;
+    if(d == 0 || d0 == 0) return;           /* (from or to the flat line at 0: no stretch does that) */
+    d = sl_snap(d / d0);
+    if(sl_near(d, 1)) return;
     /* the line that stays put: the axis, or (a translation in the formula too) the line y=h or x=x0 */
     bool sy = rl.kind == R_SY;
     double at = sy ? rl.h : rl.x0;
@@ -1270,7 +1330,18 @@ static void sl_starts(void)
         int v = mod_var[i], fi = -1;
         if(ev_vars[v].d != 0) continue;
         for(int f = 0; f < gt_nfn && fi < 0; f++) if(gt_yfn(f) && uses(f, v)) fi = f;
-        if(fi < 0) continue;
+        if(fi < 0) {            /* CRITGRAPHFIX: x^2+y^2=a with a=0 is a point, or nothing: from 1 */
+            for(int f = 0; f < gt_nfn && fi < 0; f++) if(gt_fn[f].type == GT_EQ && gt_slides(f) && uses(f, v)) fi = f;
+            if(fi < 0) continue;
+            memcpy(keep, ev_vars, sizeof gt_vars_spare);
+            for(int k = 0; k < mod_n; k++) if(k != i && ev_vars[mod_var[k]].d == 0) gt_set_var(mod_var[k], 1);
+            int n0 = gt_eq_pieces(fi), n1;
+            gt_set_var(v, 1);
+            n1 = n0 > 4 ? 0 : gt_eq_pieces(fi);
+            memcpy(ev_vars, keep, sizeof gt_vars_spare);
+            if(n0 <= 4 && n1 > 4) vars_set_alpha_d(v, 1);
+            continue;
+        }
         memcpy(keep, ev_vars, sizeof gt_vars_spare);
         bool memo = gt_memo(true);
         for(int k = 0; k < mod_n; k++) if(k != i && ev_vars[mod_var[k]].d == 0) gt_set_var(mod_var[k], 1);
@@ -1433,6 +1504,7 @@ bool gt_modify_run(void)
     gt_modify.fi = graphs == 1 ? first : -1;
     gt_modify.prev = false;
     rl.key = 0;
+    rl_start++;
     if(os_extras) { sl_load(); sl_starts(); }
     key_wait_release();
     while(1) {
@@ -1442,8 +1514,7 @@ bool gt_modify_run(void)
         bool enter = k == K_EXE || k == K_OK;       /* V110AUDITGRAPH (measured): the lit value's empty box */
         if(leaves(k) && !enter) break;
         if(k == K_TOOLS) gt_modify_tools(first, mod_var[mod_sel < mod_n ? mod_sel : mod_n - 1], modify_screen);
-        if(k == K_UP) mod_sel = mod_sel ? mod_sel - 1 : mod_n;
-        if(k == K_DOWN) mod_sel = mod_sel < mod_n ? mod_sel + 1 : 0;
+        if(k == K_UP || k == K_DOWN) mod_sel = list_step(k, mod_sel, mod_n + 1);
         if((k == K_LEFT || k == K_RIGHT) && mod_sel < mod_n) {
             int u = mod_var[mod_sel];
             double was = ev_vars[u].d, v = was + (k == K_RIGHT ? mod_step : -mod_step);

@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 
 #define MAXV 3
 
@@ -80,7 +81,7 @@ static void roots_lines(cx roots, int s)
     char t[100];
     int k = 0;
     for(int i = 0; i < n; i++) {
-        k += snprintf(t + k, sizeof t - k, i ? " or %c = " : "%c = ", s == S_X ? 'x' : s < 26 ? 'A' + s : '?');
+        k += snprintf(t + k, sizeof t - k, i ? " or %c = " : "%c = ", s == S_X ? 'x' : s < 26 ? cas_letter(s) : '?');
         t[k++] = 6; t[k++] = (char)('0' + i); t[k] = 0;
     }
     cas_work_text("Solve:", t, re, n);
@@ -177,6 +178,143 @@ static cx simult_first(cx const *eqs, cx const *f, int const *v, int k, int u)
     return ns == 1 ? sols[0] : c_list(sols, ns);
 }
 
+/* CRITCALCFIX: linear equations solved as a student writes it: (1), (2), a multiple of each where one is needed, added or
+   subtracted, the letter that is left, put back. Only whole-number and fraction coefficients. M: the rows, their last
+   column the right side; false: not written (the caller says one line instead) */
+bool cas_simult_steps;
+typedef struct { cx a[MAXV + 1]; int id; } eqn_t;
+static int el_nv, el_next;
+static int const *el_v;
+static cx el_val[MAXV];                 /* the letters found, 0: not yet */
+
+static cx el_show(eqn_t const *e)
+{
+    cx t[MAXV];
+    int n = 0;
+    for(int j = 0; j < el_nv; j++) if(!c_is(e->a[j], 0)) t[n++] = c_mul(e->a[j], c_sym(el_v[j]));
+    return c_rel(R_EQ, n > 1 ? c_raw(C_ADD, t, n) : n ? t[0] : c_int(0), e->a[el_nv]);
+}
+static int el_count(eqn_t const *e, int *u) { int n = 0; for(int j = 0; j < el_nv; j++) if(!c_is(e->a[j], 0)) { n++; *u = j; } return n; }
+/* one letter left in e: its value */
+static void el_one(eqn_t const *e, int u)
+{
+    el_val[u] = cas_simplify(c_div(e->a[el_nv], e->a[u]));
+    if(!c_is(e->a[u], 1)) cas_work("", c_rel(R_EQ, c_sym(el_v[u]), el_val[u]));
+}
+/* the letters found put into e */
+static void el_put(eqn_t *e)
+{
+    char t[120];
+    cx ref[CAS_WORK_REFS];
+    int n = 0, nr = 0, u = 0;
+    cx num = c_int(0);
+    for(int j = 0; j < el_nv; j++) {
+        if(!el_val[j] || c_is(e->a[j], 0)) continue;
+        n += snprintf(t + n, sizeof t - n, n ? ", \x06%d = \x06%d" : "Put \x06%d = \x06%d", nr, nr + 1);
+        ref[nr++] = c_sym(el_v[j]);
+        ref[nr++] = el_val[j];
+        num = c_add(num, c_mul(e->a[j], el_val[j]));
+        e->a[j] = c_int(0);
+    }
+    if(!n) return;
+    num = cas_simplify(num);
+    eqn_t raw = *e;
+    e->a[el_nv] = cas_simplify(c_sub(e->a[el_nv], num));
+    snprintf(t + n, sizeof t - n, " in (%d):", e->id);
+    if(nr < CAS_WORK_REFS - 1 && !c_is(num, 0)) {
+        cx l = el_show(&raw), lt = c_arg(l, 0);
+        cas_work_text("", t, ref, nr);
+        cas_work("", c_rel(R_EQ, c_raw(C_ADD, (cx[]){ num, lt }, 2), c_arg(l, 1)));
+        if(el_count(e, &u) == 1 && c_is(e->a[u], 1)) cas_work("", el_show(e));
+    }
+    else { cas_work_text("", t, ref, nr); cas_work("", el_show(e)); }
+}
+/* the whole numbers p, q (positive, no common factor) that make |x| p = |y| q */
+static bool el_mult(cx x, cx y, int64_t *p, int64_t *q)
+{
+    cx r = c_div(y, x);
+    if(!c_rational(r, p, q)) return false;
+    if(*p < 0) *p = -*p;
+    return *p > 0 && *p <= 100000 && *q <= 100000;
+}
+static bool el_solve(eqn_t *e, int m)
+{
+    int u;
+    for(int i = 0; i < m; i++) if(el_count(&e[i], &u) == 1) {       /* one letter only */
+        el_one(&e[i], u);
+        eqn_t rest[MAXV];
+        int n = 0;
+        for(int k = 0; k < m; k++) if(k != i) { rest[n] = e[k]; el_put(&rest[n++]); }
+        return !n || el_solve(rest, n);
+    }
+    if(m < 2) return false;
+    /* the letter and the equation that need the smallest multiples; a tie: the last letter, so x is found first */
+    int64_t best = 0, p, q;
+    int L = -1, P = 0;
+    for(int j = el_nv - 1; j >= 0; j--)
+        for(int i = 0; i < m; i++) {
+            int64_t cost = 0;
+            if(c_is(e[i].a[j], 0)) continue;
+            for(int k = 0; k < m; k++) {
+                if(k == i || c_is(e[k].a[j], 0)) continue;
+                if(!el_mult(e[i].a[j], e[k].a[j], &p, &q)) return false;
+                cost += p + q;
+            }
+            if(cost && (L < 0 || cost < best)) { best = cost; L = j; P = i; }
+        }
+    if(L < 0) return false;
+    eqn_t rest[MAXV];
+    int n = 0;
+    for(int k = 0; k < m; k++) {
+        if(k == P) continue;
+        if(c_is(e[k].a[L], 0)) { rest[n++] = e[k]; continue; }
+        int i1 = P < k ? P : k, i2 = P < k ? k : P;
+        if(!el_mult(e[i1].a[L], e[i2].a[L], &p, &q)) return false;
+        eqn_t f[2] = { e[i1], e[i2] };
+        char nm[2][16], t[60];
+        int64_t mu[2] = { p, q };
+        for(int g = 0; g < 2; g++) {
+            if(mu[g] == 1) snprintf(nm[g], sizeof nm[g], "(%d)", f[g].id);
+            else snprintf(nm[g], sizeof nm[g], "%lld\xa9(%d)", (long long)mu[g], f[g].id);
+            for(int j = 0; j <= el_nv; j++) f[g].a[j] = c_mul(f[g].a[j], c_int(mu[g]));
+            if(mu[g] != 1) { snprintf(t, sizeof t, "%s:", nm[g]); cas_work(t, el_show(&f[g])); }
+        }
+        bool add = c_is(c_add(f[0].a[L], f[1].a[L]), 0), turn = false;
+        cx d = 0;
+        for(int j = 0; j < el_nv && !add && !d; j++) { cx x = c_sub(f[0].a[j], f[1].a[j]); if(!c_is(x, 0)) d = x; }
+        if(d && cas_eval(d, NULL) < 0) turn = true;
+        for(int j = 0; j <= el_nv; j++) rest[n].a[j] = add ? c_add(f[0].a[j], f[1].a[j]) : turn ? c_sub(f[1].a[j], f[0].a[j]) : c_sub(f[0].a[j], f[1].a[j]);
+        rest[n].id = el_next++;
+        if(m > 2) snprintf(t, sizeof t, "(%d) = %s%s%s:", rest[n].id, nm[turn], add ? "+" : "-", nm[!turn]);
+        else snprintf(t, sizeof t, "%s%s%s:", nm[turn], add ? "+" : "-", nm[!turn]);
+        cas_work(t, el_show(&rest[n]));
+        n++;
+    }
+    if(cas_error || !el_solve(rest, n)) return false;
+    el_put(&e[P]);
+    if(el_count(&e[P], &u) != 1) return false;
+    el_one(&e[P], u);
+    return true;
+}
+static bool el_lines(cx M[MAXV][MAXV + 1], int n, int const *v, cx const *val)
+{
+    eqn_t e[MAXV];
+    int e0 = cas_error, nw = cas_work_n();
+    char t[8];
+    el_nv = n; el_v = v; el_next = n + 1;
+    for(int i = 0; i < n; i++) {
+        int64_t p, q;
+        for(int j = 0; j <= n; j++) { if(!c_rational(M[i][j], &p, &q)) return false; e[i].a[j] = M[i][j]; }
+        e[i].id = i + 1;
+        el_val[i] = 0;
+    }
+    for(int i = 0; i < n; i++) { snprintf(t, sizeof t, "(%d)", i + 1); cas_work(t, el_show(&e[i])); }
+    bool ok = el_solve(e, n);
+    for(int i = 0; i < n && ok; i++) ok = el_val[i] && !c_cmp(el_val[i], val[i]);
+    if(!ok || cas_error) { cas_error = e0; cas_work_trim(nw); return false; }
+    return true;
+}
+
 cx cas_simult(cx const *eqs, int n, int *status)
 {
     cx f[MAXV];
@@ -196,6 +334,8 @@ cx cas_simult(cx const *eqs, int n, int *status)
         if(lin) M[i][nv] = c_neg(r);
     }
     if(lin) {
+        cx M0[MAXV][MAXV + 1];
+        memcpy(M0, M, sizeof M0);
         int row = 0, piv[MAXV];
         for(int c = 0; c < nv && row < n; c++) {
             int p = -1;
@@ -212,6 +352,11 @@ cx cas_simult(cx const *eqs, int n, int *status)
             piv[row++] = c;
         }
         if(cas_error) return 0;
+        if(row == nv && cas_simult_steps) {
+            cx val[MAXV];
+            for(int r = 0; r < row; r++) val[piv[r]] = cas_simplify(M[r][nv]);
+            if(!cas_error && el_lines(M0, nv, v, val)) return assign(v, val, nv);
+        }
         cas_work("Linear: eliminate one unknown at a time", 0);
         for(int r = row; r < n; r++) if(!c_is(cas_simplify(M[r][nv]), 0)) { cas_work("Left with 0 = a non-zero number", 0); *status = 2; return c_list(NULL, 0); }
         if(row < nv) cas_work("An equation cancels to 0 = 0", 0);

@@ -15,7 +15,12 @@
      OFF     never armed again this session: every tick, as before.
 
    While a key is down, the USB link is open (the rig, the laptop) or Fast's
-   clock is up, the sleep is at most a tick (or Fast's drop time). */
+   clock is up, the sleep is at most a tick (or Fast's drop time).
+
+   V200CATBACK: and for CG_KEY_SETTLE_MS after one was. The scanner looks at the
+   keys 33 times a second and tells of a key only if it had found none down:
+   the next key pressed before it has (BACK right after CATALOG is let go) woke
+   nobody, and was seen when the sleep ended, a second later, or never. */
 #ifndef CG_IDLE_H
 #define CG_IDLE_H
 
@@ -25,6 +30,7 @@
 #define CG_KW_WORKS 1
 #define CG_KW_OFF (-1)
 #define CG_IDLE_CAP_MS 1000
+#define CG_KEY_SETTLE_MS 200     /* (6 looks of the scanner) */
 #define CG_KW_EMPTY_MAX 8
 #define CG_KW_MISS_MAX 3
 

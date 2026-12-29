@@ -1,0 +1,219 @@
+# Strings, geometry | Xâu, hình học
+== String hashing | Băm xâu
+k: hash rolling substring compare bam xau
+@en
+h[i] is the number for the first i letters in base B mod M. Any substring's number follows in O(1).
+> Comparing substrings, finding repeats. Use a large M, or two.
+@vi
+h[i] là số ứng với i kí tự đầu trong cơ số B mod M. Mã của xâu con bất kì tính được trong O(1).
+> So sánh xâu con, tìm đoạn lặp. Dùng M lớn, hoặc hai M.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+typedef long long ll;
+const ll M = 1000000007, B = 131;
+int main() {
+  string s = "abcabc";
+  ll h[10] = {0}, p[10] = {1};
+  for (int i = 0; i < 6; i++)
+    h[i+1] = (h[i] * B + s[i]) % M,
+    p[i+1] = p[i] * B % M;
+  auto get = [&](int l, int len) {
+    return (h[l+len]
+            - h[l]*p[len] % M
+            + M) % M;
+  };
+  cout << (get(0, 3) == get(3, 3));
+}
+@out
+1
+== KMP search | Tìm xâu KMP
+k: kmp pattern matching prefix function tim xau con
+@en
+pi[i] is the longest proper start of the pattern that also ends at i. It says where to carry on after a miss. O(n+m).
+> Finding every place a pattern appears.
+@vi
+pi[i] là phần đầu dài nhất của mẫu cũng kết thúc tại i. Nó cho biết so tiếp từ đâu khi lệch. O(n+m).
+> Tìm mọi vị trí xuất hiện của xâu mẫu.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  string p = "aba", t = "ababaaba";
+  string s = p + '#' + t;
+  vector<int> pi(s.size());
+  int found = 0;
+  for (int i=1; i<s.size(); i++) {
+    int k = pi[i - 1];
+    while (k && s[i] != s[k])
+      k = pi[k - 1];
+    pi[i] = k + (s[i] == s[k]);
+    found += pi[i] == p.size();
+  }
+  cout << found;
+}
+@out
+3
+== Z function | Hàm Z
+k: z function prefix match ham z
+@en
+z[i] is how long the text from i matches the start of the text. O(n).
+> Pattern search, periods of a string.
+@vi
+z[i] là độ dài đoạn bắt đầu tại i trùng với phần đầu xâu. O(n).
+> Tìm xâu mẫu, tìm chu kì của xâu.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  string s = "aabaab";
+  int n = s.size(), l = 0, r = 0;
+  vector<int> z(n);
+  for (int i = 1; i < n; i++) {
+    if (i < r)
+      z[i] = min(r - i, z[i - l]);
+    while (i + z[i] < n &&
+           s[z[i]] == s[i + z[i]])
+      z[i]++;
+    if (i + z[i] > r)
+      l = i, r = i + z[i];
+  }
+  for (int x : z) cout << x;
+}
+@out
+010310
+== Rectangles | Hình chữ nhật
+k: rectangle overlap area intersection hinh chu nhat giao nhau dien tich
+@en
+Two boxes overlap on x by min(right) - max(left), and the same on y. Area is the product if both are positive.
+> Area of a union = sum of areas minus overlaps. HCMC grade 9: 2010, 2015.
+@vi
+Hai hình chồng theo x một đoạn min(phải) - max(trái), theo y tương tự. Cả hai dương thì diện tích là tích.
+> Diện tích phủ = tổng diện tích trừ phần chung. HSG 9 TP.HCM: 2010, 2015.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  // x1 y1 x2 y2
+  int a[] = {0, 0, 4, 3};
+  int b[] = {2, 1, 6, 5};
+  int w = min(a[2], b[2])
+        - max(a[0], b[0]);
+  int h = min(a[3], b[3])
+        - max(a[1], b[1]);
+  cout << max(w, 0) * max(h, 0);
+}
+@out
+4
+== Compress coords | Nén tọa độ
+k: coordinate compression nen toa do roi rac hoa
+@en
+Sort the values, remove repeats, replace each value by its place. Order is kept, numbers become small.
+> Values up to 10^9 used as array positions, painting big areas.
+@vi
+Sắp các giá trị, bỏ trùng, thay mỗi giá trị bằng vị trí của nó. Giữ thứ tự, số trở nên nhỏ.
+> Giá trị đến 10^9 cần làm chỉ số mảng, tô vùng lớn.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  vector<int> a = {900, 5, 900, 70};
+  auto v = a;
+  sort(v.begin(), v.end());
+  v.erase(unique(v.begin(), v.end()),
+          v.end());
+  for (int x : a)
+    cout << lower_bound(v.begin(),
+            v.end(), x) - v.begin();
+}
+@out
+2021
+== Sweep line | Đường quét
+k: sweep line events union length duong quet doan thang phu
+@en
+Turn each object into events, sort them by position, and walk along keeping count of what is open.
+> Total covered length, most overlaps at once.
+@vi
+Đổi mỗi đối tượng thành sự kiện, sắp theo vị trí, rồi đi dọc và đếm số đang mở.
+> Tổng độ dài được phủ, số đoạn chồng nhiều nhất.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  vector<pair<int,int>> e;
+  for (auto [l, r] : {pair{1,4},
+       pair{3,6}, pair{8,9}})
+    e.push_back({l, 1}),
+    e.push_back({r, -1});
+  sort(e.begin(), e.end());
+  int open = 0, last = 0, len = 0;
+  for (auto [x, d] : e) {
+    if (open) len += x - last;
+    open += d;
+    last = x;
+  }
+  cout << len;
+}
+@out
+6
+== Convex hull | Bao lồi
+k: convex hull cross product geometry area bao loi tich co huong hinh hoc
+@en
+The cross product of AB and AC is positive for a left turn. Sort points and drop those that turn the wrong way.
+> Smallest fence round all points; half of |sum of crosses| is a polygon's area.
+@vi
+Tích có hướng của AB, AC dương là rẽ trái. Sắp các điểm rồi bỏ điểm rẽ sai chiều.
+> Hàng rào ngắn nhất bao mọi điểm; nửa |tổng tích có hướng| là diện tích đa giác.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+typedef pair<long long,long long> P;
+long long cr(P a, P b, P c) {
+  return (b.first-a.first)*(c.second-
+    a.second) - (b.second-a.second)*
+    (c.first - a.first);
+}
+int main() {
+  vector<P> p = {{0,0},{2,0},{2,2},
+                 {0,2},{1,1}}, h;
+  sort(p.begin(), p.end());
+  for (int pass=0; pass<2; pass++) {
+    int base = h.size();
+    for (P q : p) {
+      while (h.size() >= base + 2 &&
+             cr(h[h.size()-2],
+                h.back(), q) <= 0)
+        h.pop_back();
+      h.push_back(q);
+    }
+    h.pop_back();
+    reverse(p.begin(), p.end());
+  }
+  cout << h.size();
+}
+@out
+4
+== Game theory, Nim | Trò chơi Nim
+k: nim game theory win lose grundy tro choi thang thua
+@en
+A position wins if some move reaches a losing one. In Nim, the first player wins when the XOR of the piles is not 0.
+> Small games: fill a win/lose table and look for the pattern.
+@vi
+Thế thắng nếu có nước đi tới thế thua. Trong Nim, người đi trước thắng khi XOR các đống khác 0.
+> Trò chơi nhỏ: lập bảng thắng/thua rồi tìm quy luật.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  // take 1, 2 or 3 stones; last wins
+  bool win[21] = {0};
+  for (int n = 1; n <= 20; n++)
+    for (int k = 1; k <= 3; k++)
+      if (n >= k && !win[n - k])
+        win[n] = true;
+  int nim = 3 ^ 4 ^ 5;
+  cout << win[20] << win[21 % 20]
+       << (nim != 0);
+}
+@out
+011

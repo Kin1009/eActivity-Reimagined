@@ -10,7 +10,7 @@
      red/green/..., Casio's greys -> muted, its light-blue fill -> hi;
      the status bar's rows and a tab bar's rows -> bar / bar_ink;
      a lit list row (theme_sel_rect) -> sel / sel_ink;
-     the dots that dim the screen under a popup (theme_dim_colour) -> dim;
+     the screen under a popup (theme_popup_dim) -> itself, darkened to dim;
      round the 384 x 216 frame -> bezel;
      every other colour (icons, pictures) is put on the palette's scale from
      ink to bg, its lightness turned over when the palette is dark.
@@ -37,8 +37,15 @@ typedef struct {
     uint16_t red, green, magenta, cyan, yellow;   /* the graph colours (Plot/Line Color) */
     uint16_t ic1, ic2, ic3;    /* THEME2: icon colours: Casio's blues, its reds/oranges, its yellows/greens (theme.c recolour) */
     uint8_t extras;            /* FEMBOY: 1 = the palette's own extras (theme.c: gradient bars, hearts,
-                                  sparkles, the heart cursor, pastel icons, the splash line) */
+                                  sparkles, the heart cursor, pastel icons, the splash line; theme.c fbx: 5, Syrup's, only the bars and a drip) */
 } palette_t;
+#define EX_SYRUP 5
+#define TH_FEMBOY 12            /* the first of the section LGBTQ+ */
+#define TH_PRIDE 40             /* the rainbow (its flag is the section's picture) */
+/* V200PRIDE: palette t is in the Theme picker's section LGBTQ+ (its own extras, and not Syrup's); its flag's colour (RGB565) at k of
+   d along it, -1: it has none */
+bool theme_pride(int t);
+int theme_flag(int t, int k, int d);
 
 extern palette_t const palettes[];
 /* V110MYTHEME: custom themes, numbers TH_CUSTOM up (the saved Theme setting; far past palettes[], so a new built-in
@@ -66,6 +73,8 @@ extern int const theme_count;
 /* the active theme: 0 = Light (Casio's own colours, nothing mapped) */
 extern int theme_cur;
 void theme_set(int t);
+enum { BACK_MEDIUM, BACK_SOFT, BACK_STRONG, BACK_STRENGTHS };
+void theme_back(uint16_t *px, int strength);         /* BACKPIC: the picture behind the page (backpic.c); theme_set takes it away */
 /* V110FILES: Graph Colours (Standard / Colour-blind Safe) as set: after the setting or the theme changes */
 void theme_graph_colours(void);
 bool theme_graph_cb(void);          /* Colour-blind Safe is on */
@@ -77,6 +86,21 @@ bool theme_dark(int t);
 #define TH_ON_SEL 2
 #define TH_ON_TAB 3            /* THEME2: the active tab of a tab bar */
 uint16_t theme_map(uint16_t c, int bar);
+/* V200SMOOTH: a smooth line's edge (lines.c): k 32nds of colour c over what is there (both as in VRAM). VRAM gets the mix
+   of Casio's colours; in a theme that value is noted with its two colours, and is shown as the mix of the theme's own two
+   (a value another pair has already is moved by a step nobody sees), so a finished edge is never recoloured. The notes are
+   on the heap (20 KB in a theme, none in Light). theme_blend_tidy(), at HOME: starts again when there are many, and
+   theme_blend_age moves on: a picture kept from before has to be drawn again */
+uint16_t theme_blend(uint16_t c, uint16_t back, int k);
+void theme_blend_tidy(void);
+extern uint8_t theme_blend_age;
+/* k 32nds of a, the rest b */
+static inline uint16_t theme_mix32(uint16_t a, uint16_t b, int k)
+{
+    unsigned x = (a | (unsigned)a << 16) & 0x07e0f81f, y = (b | (unsigned)b << 16) & 0x07e0f81f;
+    x = ((x * k + y * (32 - k) + 0x02008010) >> 5) & 0x07e0f81f;
+    return (uint16_t)(x | x >> 16);
+}
 /* n pixels of VRAM row y from column x0, mapped into dst (the display's copy) */
 void theme_row(uint16_t *dst, uint16_t const *src, int x0, int n, int y);
 /* Once per frame, before theme_row: tags the lit rows, finds the status bar and a tab bar */
@@ -89,6 +113,7 @@ bool theme_tab_at(int x, int y);
    then only the rows that changed since the last call are mapped (the others are
    fb's already). Returns how many were. The calculator sends fb by one DMA. */
 int theme_present(uint16_t *fb);
+void theme_present_in(uint16_t *fb, int y0, int y1, int x0, int x1);
 bool theme_make_ready(void);        /* V200SNAP: the frame mapped, not sent; and sent, with one transfer (calculator) */
 void theme_show_ready(void);
 uint16_t const *theme_ready_frame(void);    /* that frame (after theme_make_ready() said true) */
@@ -106,7 +131,8 @@ void theme_dirty(int y0, int y1);
    - black that stays the ink inside a lit row (the Black swatch) */
 uint16_t theme_dim_colour(void);
 void theme_sel_rect(int x0, int y0, int x1, int y1);
-#define theme_sel_pill theme_sel_rect   /* ... a button with round ends (its rows go from their first black pixel to their last) */
+void theme_sel_pill(int x0, int y0, int x1, int y1);      /* ... a button with round ends (its rows go from their first black pixel to
+   their last); the glide finds it by itself, as in the frames without the call */
 /* THEME2: a box drawn in its own colours, never mapped (the Theme picker's
    preview cards); forgotten with the lit rows (theme_sel_drop: os_clear) */
 void theme_raw_rect(int x0, int y0, int x1, int y1);
@@ -151,7 +177,7 @@ void theme_sel_drop(void);
 typedef struct {
     int16_t sel[SEL_MAX][4], raw[RAW_MAX][4], pop[POP_MAX][5], tab[2][TAB_ROWS], blk[4];
     int v[8];
-    bool b[5], lit[DHEIGHT];
+    bool b[4], lit[DHEIGHT];
 } theme_marks_t;
 void theme_marks(theme_marks_t *m, bool put);
 uint16_t theme_ink_colour(void);
@@ -161,7 +187,7 @@ uint16_t theme_grid_colour(void);
 /* A tagged pixel's Casio colour (tests: frames in a theme compare with Light's) */
 uint16_t theme_untag(uint16_t c);
 
-/* FEMBOY: the extras of a palette with .extras set (the Femboy ones, each in its own colours: fbx). They are drawn
+/* FEMBOY: the extras of a palette with .extras set (Femboy, Gay and their dark ones). They are drawn
    on the way to the display too, so VRAM, every screen and every key are as in
    any other theme; each one goes only where the frame is empty (the bar's, the
    lit row's or the page's own colour all round it), so nothing is covered and
@@ -193,9 +219,25 @@ bool theme_status_bar(void);        /* V110POLISH: the frame has the status bar 
 #define TH_T_GRID    0x00a0
 #define TH_T_BLK     0x00c0     /* V103THEME: a black page's black (theme_black_page) */
 #define TH_T_BLK_INK 0xfebf     /* ... and its white */
+#define TH_T_DIM2    0x00e0     /* V200DIM: behind two popups */
+#define TH_T_SHADOW  0x00e1     /* V200DIM: a popup's shadow */
+#define TH_T_EDGE    0x00e3     /* ... and its outline where Casio's picture is white (theme.c shadows) */
 /* the surfaces theme_map knows besides the page (0) and a bar (1) */
 #define TH_ON_BLACK  4          /* V103THEME: a black page */
 #define TH_ON_EDGE   5          /* V103THEME: a grey blending a lit box's edge into the page */
 #define TH_ON_TABDIM 6          /* V103THEME: the active tab under a popup's dots (the page's colours, never lit) */
-/* V110POLISH: popup_dim in a theme: the dots, with what is under them kept (theme_row shows it, dimmed whole) */
+/* V200DIM: popup_dim in a theme: the screen as it is shown, darkened, is kept, and VRAM has TH_T_DIM for it (theme.c) */
 void theme_popup_dim(void);
+/* ... and with no theme, the "Darken" styles: VRAM's own pixels darker */
+void theme_dim_plain(void);
+/* System > Display Settings > Behind Menus (SI_BEHIND): Automatic is Darken in a theme and Casio's dots in Light */
+enum { BM_AUTO, BM_CASIO, BM_DARKEN, BM_MORE, BM_STYLES };
+int theme_behind_style(void);           /* the one in use, never BM_AUTO */
+/* a framed box with Casio's shadow (theme_popup_rect says it of a popup's panel) */
+void theme_shadow_rect(int x0, int y0, int x1, int y1);
+bool theme_panel_at(int x, int y, int w, int h);        /* (x, y) of a panel w x h with its shadow: on it, not past its round corners */
+uint16_t theme_untag_at(int i);         /* (the simulator: VRAM's pixel i in Casio's colours, his dots too) *//* V210PARTERR: the kept screen behind popups: its bytes if it can be given back now, and that done (parts.c) */
+int theme_held(void);
+bool theme_give(void);
+
+

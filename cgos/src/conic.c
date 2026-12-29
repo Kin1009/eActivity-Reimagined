@@ -88,9 +88,14 @@ void conic_mask(int m, int dx, int dy, uint16_t c)
 {
     if(!art) return;
     conic_mask_t const *k = &conic_masks[m];
-    for(int r = 0; r < k->h; r++)
-        for(int i = 0; i < k->w; i++)
-            if(bit(k, r, i)) px(k->x + dx + i, k->y + dy + r, c);
+    int const x = k->x + dx, i0 = x < 0 ? -x : 0, i1 = x + k->w > FR_W ? FR_W - x : k->w;
+    for(int r = 0; r < k->h; r++) {
+        int y = k->y + dy + r, b = 1 << (r & 7);
+        if(y < 0 || y >= FR_H) continue;
+        uint8_t const *s = art + k->off + (r >> 3) * k->w;
+        uint16_t *d = gint_vram + DWIDTH * (FR_Y + y) + FR_X + x;
+        for(int i = i0; i < i1; i++) if(s[i] & b) d[i] = c;
+    }
 }
 
 void conic_mask_shadow(int m, int dx, int dy)
@@ -121,14 +126,18 @@ static void cell(int n, int x, int y)
 {
     if(!art || n >= CA_NCELLS) return;
     uint8_t const *p = art + n * CA_CELL_W * CA_CELL_H;
-    for(int r = 0; r < CA_CELL_H; r++)
-        for(int i = 0; i < CA_CELL_W; i++) {
-            uint16_t c = conic_pal[p[r * CA_CELL_W + i]];
+    int const i0 = x < 0 ? -x : 0, i1 = x + CA_CELL_W > FR_W ? FR_W - x : CA_CELL_W;
+    for(int r = 0; r < CA_CELL_H; r++, p += CA_CELL_W) {
+        if(y + r < 0 || y + r >= FR_H) continue;
+        uint16_t *d = gint_vram + DWIDTH * (FR_Y + y + r) + FR_X + x;
+        for(int i = i0; i < i1; i++) {
+            uint16_t c = conic_pal[p[i]];
             /* a lit curve is a dither of three light blues; one of them is Casio's fill blue, which a theme
                maps apart (the curve came out in dots): its neighbour there */
             if(theme_cur && c == 0x967f) c = 0x969f;
-            px(x + i, y + r, c);
+            d[i] = c;
         }
+    }
 }
 
 void conic_tabs(int lit)
@@ -202,19 +211,19 @@ static void draw_list(void)
     os_clear();
     conic_status();
     put(0, 24, OSF_MATH, BLUE, types ? "Conic Graphs" : type_name[ctype]);
-    for(int k = 0; k < 3; k++) {
-        int i = *top + k, y = 48 + 48 * k;
+    for(int i = *top, y = 48; i < n && page_row(y, 48, 48, TO_TABS); i++, y += 48, page_row_end()) {
         bool s = i == at;
         int x1 = list_end(true) - 1;      /* (measured: to 378, the scroll bar's middle at 381) */
         if(s) { bar(0, y, x1, y + 47, OS_BLACK); theme_sel_rect(FR_X, FR_Y + y, FR_X + x1, FR_Y + y + 47); }
         uint16_t fg = s ? OS_WHITE : OS_BLACK;
+        menu_number(y, 48, i, s);
         if(types) {
-            put(18, y + 15, OSF_MENU, fg, type_name[i]);
+            put(MENU_X, y + 15, OSF_MENU, fg, type_name[i]);
             cell(conic_icon_of[30 + i][s], at_right(304), y);
         }
         else {
             int f = conic_type_first(ctype) + i;
-            conic_mask(conic_text_of[f], 0, y, fg);
+            conic_mask(conic_text_of[f], MENU_DX, y, fg);
             cell(conic_icon_of[f][s], at_right(304), y);
         }
     }
@@ -521,10 +530,11 @@ static void list_tab(void)
         draw_list();
         dupdate();
         int k = key_wait();
-        int n = tab == 0 ? 3 : nforms(ctype), *at = tab == 0 ? &ctype : &sel_form[ctype];
+        int n = tab == 0 ? 3 : nforms(ctype), *at = tab == 0 ? &ctype : &sel_form[ctype], num = menu_num_key(k, n);
+        if(num >= 0) { *at = num; k = K_EXE; }
         if(k == K_HOME || (k == K_BACK && os_from_search && tab == 0)) { conic_go_home = true; return; }     /* (V110AUDITUI: opened from HOME's search: BACK is the results again) */
-        if(k == K_UP) *at = (*at + n - 1) % n;
-        else if(k == K_DOWN) *at = (*at + 1) % n;
+        if(k == K_UP) *at = list_step(k, *at, n);
+        else if(k == K_DOWN) *at = list_step(k, *at, n);
         else if(k == K_OK || k == K_EXE || k == K_NEXTTAB) {
             if(tab == 1) {
                 int f = conic_type_first(ctype) + sel_form[ctype];

@@ -14,6 +14,7 @@
 char const fn_why_integer[]  = "This value must be a whole number";
 char const fn_why_relation[] = "r must not be bigger than n (and neither negative)";
 char const fn_why_range[]    = "A value is outside the range this function takes";
+char const fn_why_big[]      = "The answer has more than 10 digits";
 static char const why_type[] = "Ran#'s sequence number must be a whole number";
 char const fn_why_solve[]    = "No solution found from this start value";
 char const fn_why_none[]     = "The equation has no solution here";
@@ -23,6 +24,7 @@ char const *fn_error_name(char const *reason)
 {
     if(reason == fn_why_integer) return "Input value must be integer";
     if(reason == fn_why_range) return "Out of Domain";
+    if(reason == fn_why_big) return "Out of Range";
     if(reason == why_type) return "Invalid Type";
     if(reason == fn_why_relation) return "Wrong argument size\nrelationship.";
     if(reason == fn_why_solve) return "Can't Solve!\nAdjust initial value or bounds.\nThen try again.";

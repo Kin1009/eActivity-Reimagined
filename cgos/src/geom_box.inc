@@ -52,7 +52,7 @@ static void b_hints(void)
         *const h_sel[] = { "VARIABLE", "Measure", "x,0,T", "Move", "DEL", "Delete", NULL },
         *const h_hv[] = { "EXE", "Select", "VARIABLE", "Measure", "TOOLS", "Tools", NULL },
         *const h_none[] = { "TOOLS", "Tools", "1-9", "Jump", "FORMAT", "See it all", NULL },
-        *const h_box[] = { "0-9", "Change", "EXE", "Lock", "<>", "Next", "TOOLS", "", NULL },
+        *const h_box[] = { "0-9", "Change", "EXE", "Lock", "<>", "Next", "TOOLS", "More", NULL },
         *const h_shut[] = { "0-9", "Change", "EXE", "Unlock", "<>", "Next", NULL },
         *const h_look[] = { "<>", "Next", "BACK", "Close", NULL },
         *const h_name[] = { "EXE", "Change", "<>", "Next", "BACK", "Close", NULL },
@@ -64,23 +64,33 @@ static void b_hints(void)
 
 //--- a tool's picture, half as big (22 x 20) --------------------------------------------------------
 
+__attribute__((optimize("O2")))
 static void b_icon(int k, int x, int y, bool half, bool on)
 {
     /* drawn, read back and put as the darkest of each 2 x 2: a thin line stays */
-    int const w = half ? 22 : 44, h = half ? 20 : 40, X = FR_X + x, Y = FR_Y + y;
+    int const w = 22, h = 20, X = FR_X + x, Y = FR_Y + y;
     static uint16_t keep[40][44];
     uint16_t *v = gint_vram + DWIDTH * Y + X;
     for(int j = 0; j < 40; j++) memcpy(keep[j], v + DWIDTH * j, sizeof keep[j]);
     dsubimage(X, Y, &img_geom_icons, 0, k * 40, 44, 40, DIMAGE_NONE);
+    if(!half) {                             /* (V103PERF: in one go, nothing to compare) */
+        for(int j = 0; j < 40; j++, v += DWIDTH) for(int i = 0; i < 44; i++) {
+            uint16_t c = v[i];
+            if(on && (c >> 11) < 12 && (c >> 5 & 63) < 24 && (c & 31) > 15) c = OS_BLACK;
+            v[i] = (c & 0xe71c) == 0xe71c || i + j < 6 || i + 39 - j < 6 ? keep[j][i] : c;
+        }
+        return;
+    }
     static uint16_t out[40][44];
+    int const n = 2;
     for(int j = 0; j < h; j++) for(int i = 0; i < w; i++) {
-        int n = half ? 2 : 1, best = 1 << 20;
         uint16_t c = OS_WHITE;
-        for(int q = 0; q < n * n; q++) {
-            int a = n * i + q % n, b = n * j + q / n;
+        int best = 1 << 20;
+        for(int b = n * j; b < n * j + n; b++) for(int a = n * i; a < n * i + n; a++) {
+            if(a + b < 6 || a + 39 - b < 6) continue;           /* (not the tab's corners, white here) */
             uint16_t d = v[DWIDTH * b + a];
             int l = (d >> 11) * 2 + (d >> 5 & 63) * 2 + (d & 31);
-            if(a + b >= 6 && a + 39 - b >= 6 && l < best) { best = l; c = d; }     /* (not the tab's corners, white here) */
+            if(l < best) { best = l; c = d; }
         }
         if(on && (c >> 11) < 12 && (c >> 5 & 63) < 24 && (c & 31) > 15) c = OS_BLACK;     /* (blue on the lit card: hard to read in some themes) */
         out[j][i] = c;
@@ -158,8 +168,8 @@ static void b_live(void)
     b_num(hypot(X - x, Y - y), a, sizeof a);
     if(tool == T_LINE || tool == T_RAY) { if(X == x) return; b_num((Y - y) / (X - x), a, sizeof a); }
     if(tool >= T_TRI && tool <= T_SQ) { b_num(fabs(X - x), a, sizeof a); b_num(fabs(Y - y), b, sizeof b); snprintf(t, sizeof t, "%s \xA9 %s", a, b); }
-    else snprintf(t, sizeof t, "%s %s", tool == T_LINE || tool == T_RAY ? "Slope" : tool == T_CIRC || tool == T_ARC || tool == T_NGON ? "Radius"
-        : tool == T_SEMI ? "Diameter" : "Length", a);
+    else snprintf(t, sizeof t, "%s %s", TR(tool == T_LINE || tool == T_RAY ? "Slope" : tool == T_CIRC || tool == T_ARC || tool == T_NGON ? "Radius"
+        : tool == T_SEMI ? "Diameter" : "Length"), a);
     b_bubble(mx + 18, my - 6, t);
 }
 
@@ -278,7 +288,10 @@ static void b_measure_type(int m, int ns)
     box_text(mtx + from, t, sizeof t);
     b_fit(t, f, CARD_STRIP_W - 2);
     card_say(x, y + (f == OSF_MENU ? 3 : 0), f, OS_BLACK, 0, t);
-    bar(at, y + 1, at + 1, y + 22, OS_BLACK);
+    char next[4] = "";
+    memcpy(next, mtx + mcur, mtx[mcur] ? tok_len(mtx + mcur) : 0);
+    int wide = *next ? os_text_width(f, box_text(next, t, sizeof t)) : 0;
+    if(!in_popup) card_cursor(at, y + 1, wide ? wide : 18);
 }
 static void b_measure(void)
 {
@@ -386,7 +399,7 @@ static void b_card(int i, bool on)
     card_frame(x, y, x + 69, y + 42, on, 0, FR_H - 1);
     if(c->icon >= 0) b_icon(c->icon, x + 26, y + 5, true, on);
     card_number(x + 4, y + 4, i, OS_BLACK, on ? CARD_FILL : OS_WHITE, 0, FR_H - 1);
-    card_say(x + 35, y + (c->icon >= 0 ? 28 : 23), OSF_SMALL, OS_BLACK, 1, c->name);
+    card_say(x + 35, y + (c->icon >= 0 ? 28 : 23), OSF_SMALL, OS_BLACK, 1, lang_fit(c->name, OSF_SMALL, 62));
 }
 static void b_tools_draw(void)
 {
@@ -396,9 +409,10 @@ static void b_tools_draw(void)
     theme_popup_rect(FR_X + x0, FR_Y + y0, FR_X + x0 + 375, FR_Y + y0 + 164);
     card_box(x0, y0, x0 + 375, y0 + 164, 7, 2, OS_BLACK, OS_WHITE);
     for(int i = 0; i < 5; i++) {
-        int w = os_text_width(OSF_MENU, name[i]) + 20;
+        char const *nm = lang_fit(name[i], OSF_MENU, 40);       /* in a language: the short word, so all five are on the row */
+        int w = os_text_width(OSF_MENU, nm) + (lang_cur ? 14 : 20);
         if(i == b_tab) card_box(x, y0 + 5, x + w, y0 + 23, 4, 1, card_lit(), card_lit());
-        card_say(x + w / 2 + 1, y0 + 5, OSF_MENU, i == b_tab ? card_lit_ink() : OS_BLACK, 1, name[i]);
+        card_say(x + w / 2 + 1, y0 + 5, OSF_MENU, i == b_tab ? card_lit_ink() : OS_BLACK, 1, nm);
         x += w + 6;
     }
     for(int i = 0; i < b_tabs[b_tab].n; i++) b_card(i, i == b_at[b_tab]);

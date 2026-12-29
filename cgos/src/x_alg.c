@@ -160,6 +160,14 @@ static int roots_of(cx e, int s, cx *r, int max)
     for(int i = 0; i < c_n(l) && n < max; i++) if(c_free_of(c_arg(l, i), S_I)) r[n++] = c_arg(l, i);
     return n;
 }
+/* EDXFIX9: q = 0 in the letter has no root: every value when q is 0 itself (u3=2 from u(n+1)=K-u(n), u1=2) */
+static bool no_root(cx q, int n, int f)
+{
+    if(!c_is(q, 0)) return no(n < 0 ? "Can't solve it exactly" : "No real value of the letter", f);
+    T("True whatever the letter is");
+    answer_text("Every value works");
+    return true;
+}
 /* "x = 2 or x = 5" under label */
 static void or_roots(char const *lab, int s, cx const *r, int n)
 {
@@ -187,7 +195,7 @@ static cx neat(cx e, int s)
 
 /* EDXFIX2: e = 0 with one bottom b in s (2x+(4x-4)/(2x^2-4x+5), k-24/(k-12)): "2x(2x^2-4x+5)+(4x-4) = 0", the step a
    "show that" is marked on. Nothing when there is no bottom, or more than one */
-void xa_clear(cx e, int s)
+static void xa_clear(cx e, int s)
 {
     if(!e || c_type(e) != C_ADD) return;
     int e0 = cas_error, m = 0;
@@ -240,18 +248,24 @@ static cx terms_eq(char const (*a)[200], int f, int *slot, int *hi)
     return e;
 }
 
+static bool holds(cx r, int K, double k);
 /* the set of values r (relations in K) as an answer and as its last line, in set notation */
-static void set_answer(cx r, int K, char const *lab)
+static void set_answer(cx r, int K, char const *lab, cx const *ne, int nn)       /* ne: the nn values it leaves out */
 {
-    char t[90] = "";
-    cx ref[6] = { c_sym(K) };
+    char t[120] = "";
+    cx ref[8] = { c_sym(K) };
     int n = c_type(r) == C_LIST ? c_n(r) : 1;
     if(!n) { answer_text("No value does this"); T("No value does this"); return; }
     for(int i = 0; i < n && i < 4; i++) {
         ref[i + 1] = c_type(r) == C_LIST ? c_arg(r, i) : r;
-        snprintf(t + strlen(t), sizeof t - strlen(t), "%s{" R0 " : \x06%c}", i ? " " UNION " " : "", '1' + i);
+        snprintf(t + strlen(t), sizeof t - strlen(t), "%s{" R0 " : \x06%c", i ? " " UNION " " : "", '1' + i);
+        for(int j = 0; j < nn; j++) if(holds(ref[i + 1], K, val(ne[j]))) {       /* EDXFIX9: k is not 0 there too */
+            ref[5 + j] = c_rel(R_NE, c_sym(K), ne[j]);
+            snprintf(t + strlen(t), sizeof t - strlen(t), ", \x06%c", '5' + j);
+        }
+        strcat(t, "}");
     }
-    cas_work_text("In set notation:", t, ref, n + 1);
+    cas_work_text("In set notation:", t, ref, 8);
     for(int i = 0; i < n && i < 4; i++) xa_ans(i ? "or " : lab, ref[i + 1]);
 }
 
@@ -409,6 +423,9 @@ static bool t_func(char const (*a)[200], uint8_t const *ch)
         range_answer(r, "f(x)");
         return true;
     }
+    bool one = (find != FN_INV && find != FN_INVVAL && find != FN_INVRANGE) || !cas_many_to_one(f, v, lo[0], hi[0]);
+    if(find == FN_FGINV && cas_many_to_one(g, v, lo[1], hi[1])) return no("g is not one-to-one:\nfill in its domain", 4);
+    if(!one && find != FN_INV) return no("f is not one-to-one:\nfill in its domain", 2);
     if(find == FN_INVVAL) {
         cx r[8];
         int n = roots_of(c_sub(f, x), v, r, 8), m = 0;
@@ -433,6 +450,15 @@ static bool t_func(char const (*a)[200], uint8_t const *ch)
         xa_head("Let y=f(x), make x the subject, swap");
         int w = cas_work_n();
         cx r = lo[0] || hi[0] ? cas_inverse_on(f, v, lo[0], hi[0], open[0]) : cas_inverse(f, v);
+        if(!one) {                                      /* x^2-4x: x=2+root(y+4) alone is not its inverse */
+            if(lo[0] || hi[0] || !r || c_type(r) != C_LIST || c_type(c_arg(r, c_n(r) - 1)) != C_REL) {     /* (else it is said there) */
+                cas_work_trim(w);
+                T("Two x give the same f(x): f is not one-to-one, so it has no inverse");
+            }
+            cas_draw_fn = 0;
+            answer_text("No inverse");
+            return true;
+        }
         if(!r) { cas_work_trim(w); return no("No inverse found: is f's\ndomain filled in?", 2); }
         bool pair = c_type(r) == C_LIST && c_n(r) == 2 && c_type(c_arg(r, 1)) == C_REL;
         if(c_type(r) == C_LIST && !pair) {
@@ -562,6 +588,7 @@ static bool fit_solve(fit_t *F)
 }
 static void num_text(double v, char *t, int size)           /* 3 significant figures (words) */
 {
+    v *= HALF_UP;
     if(fabs(v) >= 100 && fabs(v) < 1e7) snprintf(t, size, "%.0f", v);
     else snprintf(t, size, "%.3g", v);
 }
@@ -695,7 +722,7 @@ static bool t_fit(char const (*a)[200], uint8_t const *ch)
         else { cas_work("Going up, f'(x)>0:", c_rel(R_LT, c_rel(R_LT, x1, c_sym(S_X)), x0)); }
         T("y=k is a horizontal line. Above the maximum or below the");
         T("minimum it meets the curve only once:");
-        set_answer(c_list((cx[]){ c_rel(R_LT, K, lo), c_rel(R_GT, K, hi) }, 2), 10, "Once: ");
+        set_answer(c_list((cx[]){ c_rel(R_LT, K, lo), c_rel(R_GT, K, hi) }, 2), 10, "Once: ", 0, 0);
     }
     if(a[7][0]) {
         cx x, y;
@@ -806,7 +833,7 @@ static bool two_circles(cx const *h, cx const *k, cx const *r2, int K, int how)
     else if(how == 1) res = c_is(in, 0) ? eq_of(s, out) : c_list((cx[]){ eq_of(s, in), eq_of(s, out) }, 2);
     else res = c_is(in, 0) ? c_rel(R_GT, s, out) : c_list((cx[]){ c_rel(R_LT, c_rel(R_LT, ZERO, s), in), c_rel(R_GT, s, out) }, 2);
     if(how == 0) T("Two points: the radius is between these");
-    set_answer(res, K, "");
+    set_answer(res, K, "", 0, 0);
     return !cas_error;
 }
 /* 9MA0/02 Jun22 Q16c, 9MA0/01 Jun23 Q10b, Jun24 Q6c, Q8d */
@@ -832,7 +859,7 @@ static cx end_at(cx r, int K, double k0, bool in, bool *hit)
 }
 /* c2 x^2+c1 x+c0=0 where the letter makes c2 zero: not a quadratic, so b^2-4ac doesn't say it. *r put right there, and the
    values it must leave out in ne. how: two, one, none, at least one. -1: can't */
-int xa_lead(cx const *c, int v, int K, int how, cx *r, cx *ne)
+static int xa_lead(cx const *c, int v, int K, int how, cx *r, cx *ne)
 {
     cx k0[2];
     int n0 = c_free_of(c[2], K) ? 0 : roots_of(c[2], K, k0, 2), n = 0;
@@ -942,7 +969,7 @@ static bool t_cross(char const (*a)[200], uint8_t const *ch)
         cx ne[2];
         int n = xa_lead(c, v, K, how, &r, ne);
         if(n < 0) return no("Can't solve that for the letter", 0);
-        set_answer(r, K, "");
+        set_answer(r, K, "", ne, n);
         for(int i = 0; i < n; i++) xa_ans("but ", c_rel(R_NE, c_sym(K), ne[i]));
         return !cas_error;
     }
@@ -958,7 +985,7 @@ static bool t_cross(char const (*a)[200], uint8_t const *ch)
     static char w[48];
     snprintf(w, sizeof w, "%s for:", how_word[how]);
     T(w);
-    set_answer(r, K, "");
+    set_answer(r, K, "", 0, 0);
     return !cas_error;
 }
 
@@ -1154,9 +1181,9 @@ static bool t_terms(char const (*a)[200], uint8_t const *ch)
     }
     cx q = neat(E, K);
     cas_work("So", eq_of(q, ZERO));
-    xa_ans("", eq_of(q, ZERO));
+    if(!c_is(q, 0)) xa_ans("", eq_of(q, ZERO));
     ns = roots_of(q, K, sol, 8);
-    if(ns < 1) return no("No real value of the letter", 1);
+    if(ns < 1) return no_root(q, ns, 1);
     or_roots("", K, sol, ns);
     if(given_v) {
         bool match = false;
@@ -1244,9 +1271,9 @@ static bool t_recur(char const (*a)[200], uint8_t const *ch)
     xa_clear(cas_expand(c_sub(E, g)), K);
     cx q = neat(c_sub(E, g), K), r[8];
     cas_work("So", eq_of(q, ZERO));
-    xa_ans("", eq_of(q, ZERO));
+    if(!c_is(q, 0)) xa_ans("", eq_of(q, ZERO));
     int n = roots_of(q, K, r, 8), k = 0;
-    if(n < 1) return no("No real value of the letter", 3);
+    if(n < 1) return no_root(q, n, 3);
     or_roots("", K, r, n);
     int64_t whole;
     for(int i = 0; i < n; i++) if(ch[4] == 0 || (ch[4] == 3 ? c_integer(r[i], &whole) : ch[4] == 1 ? val(r[i]) > 0 : val(r[i]) < 0)) r[k++] = r[i];
@@ -1492,13 +1519,13 @@ static bool t_proof(char const (*a)[200], uint8_t const *ch)
 
 //--- The door ------------------------------------------------------------------------------------------------------------
 
-char const *xa_field_name(int t, int i, uint8_t const *ch)
+static char const *xa_field_name(int t, int i, uint8_t const *ch)
 {
     if(t == XA_PROOF && i >= 1 && i <= 3 && ch[0] == P_INEQ) return i == 1 ? "Given: " : i == 2 ? "Show: " : NULL;
     if(t == XA_PROOF && i >= 1 && i <= 3 && ch[0] == P_MEET) return i == 1 ? "Curve 1 y=" : i == 2 ? "Curve 2 y=" : "x=";
     return NULL;
 }
-bool xa_solve(char const (*a)[200], uint8_t const *ch, int t)
+static bool xa_solve(char const (*a)[200], uint8_t const *ch, int t)
 {
     why = NULL;
     bad = -1;
@@ -1524,3 +1551,4 @@ bool xa_solve(char const (*a)[200], uint8_t const *ch, int t)
     take();
     return true;
 }
+xa_calls_t const xa_calls = { xa_solve, xa_lead, xa_field_name, xa_clear };

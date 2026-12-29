@@ -8,6 +8,10 @@ extern const struct _mp_obj_module_t mp_module_binascii;
 #undef MODULE_DEF_BINASCII
 #define MODULE_DEF_BINASCII { MP_ROM_QSTR(MP_QSTR_binascii), MP_ROM_PTR(&mp_module_binascii) },
 
+extern const struct _mp_obj_module_t mp_module_cmath;
+#undef MODULE_DEF_CMATH
+#define MODULE_DEF_CMATH { MP_ROM_QSTR(MP_QSTR_cmath), MP_ROM_PTR(&mp_module_cmath) },
+
 extern const struct _mp_obj_module_t mp_module_collections;
 #undef MODULE_DEF_COLLECTIONS
 #define MODULE_DEF_COLLECTIONS { MP_ROM_QSTR(MP_QSTR_collections), MP_ROM_PTR(&mp_module_collections) },
@@ -15,6 +19,10 @@ extern const struct _mp_obj_module_t mp_module_collections;
 extern const struct _mp_obj_module_t mp_module_errno;
 #undef MODULE_DEF_ERRNO
 #define MODULE_DEF_ERRNO { MP_ROM_QSTR(MP_QSTR_errno), MP_ROM_PTR(&mp_module_errno) },
+
+extern const struct _mp_obj_module_t mp_module_gc;
+#undef MODULE_DEF_GC
+#define MODULE_DEF_GC { MP_ROM_QSTR(MP_QSTR_gc), MP_ROM_PTR(&mp_module_gc) },
 
 extern const struct _mp_obj_module_t mp_module_heapq;
 #undef MODULE_DEF_HEAPQ
@@ -24,13 +32,9 @@ extern const struct _mp_obj_module_t mp_module_io;
 #undef MODULE_DEF_IO
 #define MODULE_DEF_IO { MP_ROM_QSTR(MP_QSTR_io), MP_ROM_PTR(&mp_module_io) },
 
-extern const struct _mp_obj_module_t mp_module_json;
-#undef MODULE_DEF_JSON
-#define MODULE_DEF_JSON { MP_ROM_QSTR(MP_QSTR_json), MP_ROM_PTR(&mp_module_json) },
-
-extern const struct _mp_obj_module_t mp_module_random;
-#undef MODULE_DEF_RANDOM
-#define MODULE_DEF_RANDOM { MP_ROM_QSTR(MP_QSTR_random), MP_ROM_PTR(&mp_module_random) },
+extern const struct _mp_obj_module_t mpy129_module_os;
+#undef MODULE_DEF_OS
+#define MODULE_DEF_OS { MP_ROM_QSTR(MP_QSTR_os), MP_ROM_PTR(&mpy129_module_os) },
 
 extern const struct _mp_obj_module_t mp_module_re;
 #undef MODULE_DEF_RE
@@ -40,6 +44,10 @@ extern const struct _mp_obj_module_t mp_module_struct;
 #undef MODULE_DEF_STRUCT
 #define MODULE_DEF_STRUCT { MP_ROM_QSTR(MP_QSTR_struct), MP_ROM_PTR(&mp_module_struct) },
 
+extern const struct _mp_obj_module_t mp_module_sys;
+#undef MODULE_DEF_SYS
+#define MODULE_DEF_SYS { MP_ROM_QSTR(MP_QSTR_sys), MP_ROM_PTR(&mp_module_sys) },
+
 extern const struct _mp_obj_module_t mp_module_time;
 #undef MODULE_DEF_TIME
 #define MODULE_DEF_TIME { MP_ROM_QSTR(MP_QSTR_time), MP_ROM_PTR(&mp_module_time) },
@@ -47,6 +55,10 @@ extern const struct _mp_obj_module_t mp_module_time;
 extern const struct _mp_obj_module_t mp_module___main__;
 #undef MODULE_DEF___MAIN__
 #define MODULE_DEF___MAIN__ { MP_ROM_QSTR(MP_QSTR___main__), MP_ROM_PTR(&mp_module___main__) },
+
+extern const struct _mp_obj_module_t mp_module__json;
+#undef MODULE_DEF__JSON
+#define MODULE_DEF__JSON { MP_ROM_QSTR(MP_QSTR__json), MP_ROM_PTR(&mp_module__json) },
 
 extern const struct _mp_obj_module_t mp_module_builtins;
 #undef MODULE_DEF_BUILTINS
@@ -56,51 +68,39 @@ extern const struct _mp_obj_module_t mpy_module_casioplot;
 #undef MODULE_DEF_CASIOPLOT
 #define MODULE_DEF_CASIOPLOT { MP_ROM_QSTR(MP_QSTR_casioplot), MP_ROM_PTR(&mpy_module_casioplot) },
 
-extern const struct _mp_obj_module_t mp_module_cmath;
-#undef MODULE_DEF_CMATH
-#define MODULE_DEF_CMATH { MP_ROM_QSTR(MP_QSTR_cmath), MP_ROM_PTR(&mp_module_cmath) },
-
-extern const struct _mp_obj_module_t mp_module_gc;
-#undef MODULE_DEF_GC
-#define MODULE_DEF_GC { MP_ROM_QSTR(MP_QSTR_gc), MP_ROM_PTR(&mp_module_gc) },
-
 extern const struct _mp_obj_module_t mp_module_math;
 #undef MODULE_DEF_MATH
 #define MODULE_DEF_MATH { MP_ROM_QSTR(MP_QSTR_math), MP_ROM_PTR(&mp_module_math) },
 
-extern const struct _mp_obj_module_t mpy129_module_os;
-#undef MODULE_DEF_OS
-#define MODULE_DEF_OS { MP_ROM_QSTR(MP_QSTR_os), MP_ROM_PTR(&mpy129_module_os) },
-
-extern const struct _mp_obj_module_t mp_module_sys;
-#undef MODULE_DEF_SYS
-#define MODULE_DEF_SYS { MP_ROM_QSTR(MP_QSTR_sys), MP_ROM_PTR(&mp_module_sys) },
+extern const struct _mp_obj_module_t mp_module_random;
+#undef MODULE_DEF_RANDOM
+#define MODULE_DEF_RANDOM { MP_ROM_QSTR(MP_QSTR_random), MP_ROM_PTR(&mp_module_random) },
 
 
 #define MICROPY_REGISTERED_MODULES \
     MODULE_DEF_BUILTINS \
     MODULE_DEF_CASIOPLOT \
-    MODULE_DEF_CMATH \
-    MODULE_DEF_GC \
     MODULE_DEF_MATH \
-    MODULE_DEF_OS \
-    MODULE_DEF_SYS \
+    MODULE_DEF_RANDOM \
+    MODULE_DEF__JSON \
     MODULE_DEF___MAIN__ \
 // MICROPY_REGISTERED_MODULES
 
-#define MICROPY_HAVE_REGISTERED_EXTENSIBLE_MODULES  11
+#define MICROPY_HAVE_REGISTERED_EXTENSIBLE_MODULES  13
 
 #define MICROPY_REGISTERED_EXTENSIBLE_MODULES \
     MODULE_DEF_ARRAY \
     MODULE_DEF_BINASCII \
+    MODULE_DEF_CMATH \
     MODULE_DEF_COLLECTIONS \
     MODULE_DEF_ERRNO \
+    MODULE_DEF_GC \
     MODULE_DEF_HEAPQ \
     MODULE_DEF_IO \
-    MODULE_DEF_JSON \
-    MODULE_DEF_RANDOM \
+    MODULE_DEF_OS \
     MODULE_DEF_RE \
     MODULE_DEF_STRUCT \
+    MODULE_DEF_SYS \
     MODULE_DEF_TIME \
 // MICROPY_REGISTERED_EXTENSIBLE_MODULES
 

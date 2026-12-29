@@ -184,15 +184,26 @@ void mp_obj_exception_print(const mp_print_t *print, mp_obj_t o_in, mp_print_kin
         // try to provide a nice OSError error message
         if (o->base.type == &mp_type_OSError && o->args->len > 0 && o->args->len < 3 && mp_obj_is_small_int(o->args->items[0])) {
             qstr qst = mp_errno_to_str(o->args->items[0]);
-            if (qst != MP_QSTRnull) {
-                mp_printf(print, "[Errno " INT_FMT "] %q", MP_OBJ_SMALL_INT_VALUE(o->args->items[0]), qst);
+            {
+                /* (CG100+: Python's words) */
+                static struct { int8_t e; char const *s; } const words[] = {
+                    { MP_ENOENT, "No such file or directory" }, { MP_EEXIST, "File exists" }, { MP_ENOTDIR, "Not a directory" },
+                    { MP_EISDIR, "Is a directory" }, { MP_EINVAL, "Invalid argument" }, { MP_ENOSPC, "No space left on device" },
+                    { MP_EIO, "Input/output error" }, { 39, "Directory not empty" },
+                };
+                char const *w = NULL;
+                for(size_t i = 0; i < MP_ARRAY_SIZE(words); i++) if(MP_OBJ_SMALL_INT_VALUE(o->args->items[0]) == words[i].e) w = words[i].s;
+                if(!w && qst == MP_QSTRnull) goto plain;
+                if(w) mp_printf(print, "[Errno " INT_FMT "] %s", MP_OBJ_SMALL_INT_VALUE(o->args->items[0]), w);
+                else mp_printf(print, "[Errno " INT_FMT "] %q", MP_OBJ_SMALL_INT_VALUE(o->args->items[0]), qst);
                 if (o->args->len > 1) {
                     mp_print_str(print, ": ");
-                    mp_obj_print_helper(print, o->args->items[1], PRINT_STR);
+                    mp_obj_print_helper(print, o->args->items[1], PRINT_REPR);     /* (CG100+: the name in quotes) */
                 }
                 return;
             }
         }
+        plain:
         #endif
 
         if (o->args->len == 1) {
@@ -494,7 +505,7 @@ mp_obj_t mp_obj_new_exception_msg_vlist(const mp_obj_type_t *exc_type, mp_rom_er
     }
     #endif
 
-    if (o_str == NULL) {
+    if (o_str == NULL || (o_str_buf == NULL && strchr((const char *)fmt, '%') != NULL)) {     // (CG100+: not with its %u)
         // No memory for the string object so create the exception with no args.
         // The exception will only have a type and no message (compression is irrelevant).
         return mp_obj_exception_make_new(exc_type, 0, 0, NULL);

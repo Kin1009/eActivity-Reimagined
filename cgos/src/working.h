@@ -15,6 +15,9 @@ int wv_line_h(wvline_t const *l);                       /* its height, with the 
 int wv_line_w(wvline_t const *l);                       /* its width */
 /* line l with its left edge at x (frame), top at y, text and maths in fg; drawn only between y0 and y1 */
 void wv_draw_at(wvline_t const *l, int x, int y, uint16_t fg, int y0, int y1);
+/* V200FONT: true while a page to read wraps and draws its lines with these: words in the letters of readtext.h (after rt_page), maths as ever */
+extern bool wv_read;
+extern bool working_notes;                              /* set before working_view: the page is one to read, not a Working */
 /* Calculate's blue mark at x, main line L: a row goes on to the left (left) or right */
 void wv_scroll_mark(int x, int L, bool left);
 

@@ -1,9 +1,39 @@
 MicroPython 1.29.0 (LICENSE: MIT; github.com/micropython/micropython, tag v1.29.0, 0fd6c573ea), the interpreter of the
 Python app with the + on. With the + off the app runs Casio's version, 1.9.4 (cgos/mpy), so that it answers as OS 02.20.
-py/, extmod/, shared/timeutils/, lib/re1.5/, gen/: the project's own, less what the app does not use. Changed in them:
-  py/obj.c           an error's text has no "Traceback" line and not the Shell's own line, as the OS's
-  py/modbuiltins.c   input() asks the app (mpy129_readline)
+py/, extmod/, shared/timeutils/, lib/re1.5/, gen/: the project's own, less what the app does not use. Changed in them,
+so that a script written for Casio's Python prints the same here (tests/pycmptest.py) and one from a book runs:
+  py/formatfloat.c   not here: decimals are written by 1.9.4's (cgos/mpy/py/formatfloat.c), 16 figures (py/mpprint.c)
+  py/parsenum.c      decimals are read as 1.9.4 reads them, to the last bit
+  the words of errors as 1.9.4's: py/argcheck.c builtinevex.c builtinimport.c compile.c modbuiltins.c modmath.c obj.c
+                     objcomplex.c objfloat.c objint_mpz.c objobject.c objslice.c objstr.c objstr.h objtype.c parse.c runtime.c
+  py/obj.c           an error's text has no "Traceback" line, not the Shell's own line, as the OS's, and none in pylib/
+  py/objexcept.c     OSError in words (its number too, where MicroPython has no name for it); no unfilled "%u" in an error when the memory is full
+  py/objfun.c        a function prints as <function>
+  py/objobject.c     dir() without __class__
+  py/objmodule.c     a script's own utime.py, json.py, sys.py ... goes before the module; random, as Casio's, does not
+                     (also modcmath.c, modgc.c, modsys.c, extmod/modrandom.c: how they are registered)
+  py/runtime.c       1 < x and sorted([1, x]) ask x's class
+  py/modbuiltins.c   input() asks the app (mpy129_readline); round(1234, -2) is 1200, but in Casio's pyplot 1234 (its axes)
+  py/modcmath.c      sqrt() without the angle: sqrt(-4) is 2j
+  py/modmath.c       + mathmore.h: gcd, lcm, comb, perm, prod, fsum, hypot, dist, cbrt
+  extmod/modrandom.c + randmore.h: shuffle, sample, choices, gauss, normalvariate
+  extmod/modre.c     re.split() and findall()
+  extmod/modjson.c   not here: it read "[1 2]" and wrote {1: 2}; modjson.c and pylib/json.py instead, as CPython's json
+  extmod/modtime.c   localtime() has tm_year... by name too (modtime_cg.h), and sleep() of a negative number is an error
+  py/obj.c           mp_obj_get_array() takes a namedtuple too (mktime(localtime()))
+  py/objlist.c       sort() is a stable merge sort: equal ones keep their order, and a list in order already is quick
+  py/mpprint.c objstr.c  "{:,}" and "{:_}" of a decimal
+  py/modbuiltins.c   round() asks an object's __round__ (Fraction)
+  lib/re1.5/         {n} {n,} {n,m} in a pattern; jumps of two bytes, so a long pattern is no longer "too complex"
+  py/persistentcode.c  not here: it trusts the file. mpyload.c reads .mpy files instead, and checks every function's bytecode
+                     before anything runs. Only bytecode, of .mpy version 6 (mpy-cross 1.19 on)
+  py/modbuiltins.c objtype.c objcell.c obj.h   making a class looks before it writes to __class__'s cell, and super() before it
+                     uses its class (for bytecode that isn't from the compiler)
+  AC stops what runs for long inside one call (mpy129_work() in port.c), and what is too deep for the scripts' stack is an
+  error: py/compile.c objlist.c objstr.c mpprint.c mpz.c obj.c objtuple.c runtime.c, extmod/modre.c
 port.c (the start, a line run, the clock, the Shell as sys.stdout), modfiles.c (open(), os, os.path), modcasioplot.c,
-mpconfigport.h, mphalport.h, modtime_cg.h, mpy129.h: CG100+'s own.
+modjson.c, mpyload.c, mathmore.h, randmore.h, mpconfigport.h, mphalport.h, modtime_cg.h, mpy129.h: CG100+'s own.
+pylib/: CG100+'s own modules written in Python: statistics, datetime, itertools, functools, string, fractions, json. pylib.c is
+made from them by cgos/tools/mkpylib.py (run it after a change).
 genhdr/ and rename.h: made by cgos/tools/mkmpy129.py (run it after a change to a .c or a switch here). rename.h gives
 every global a p29_, since 1.9.4 is in the same add-in with the same names.

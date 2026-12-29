@@ -5,16 +5,13 @@ Every label that Casio's OS already holds is stored as a 16-bit offset into
 one of three 64 KB windows of the OS image (read from flash, like the fonts);
 only CG100+'s own strings go into the add-in. The lists and their order were
 read off the real OS 02.20 (each popup row matched against the OS's own menu
-font). Labels are stored in the add-in by default: OS 02.00 only maps window 0,
-so the other windows' strings are garbage there. python3 tools/mkcatalog.py [os-image]
+font).        python3 tools/mkcatalog.py [os-2.20.bin]
 """
 import os, re, sys, zlib, deflate
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# OS 02.00 maps the window-0 string block to lower flash (osfont.c), but not windows 1 and 2:
-# 286 of the 482 labels came back garbled on a model 875. Keep every label in the add-in instead.
-# Pass an OS image explicitly to regenerate the old, window-offset tables.
-D = open(sys.argv[1], 'rb').read() if len(sys.argv) > 1 else b''
+OS = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser('~/dev/cg100/os-images/os-2.20.bin')
+D = open(OS, 'rb').read()
 BASE = 0x80000000
 WINDOWS = [0x801a2000, 0x804e5600, 0x80405c00]
 OWN = 3
@@ -218,7 +215,7 @@ HELP = {
  'cisbin': ('r-th term:e,counting letter:s,n:v', 'complex cos sin de moivre'),
  'rootpat': ('polynomial:e:a cubic or quartic,roots:x:like A then 1/A then B,*', 'sum product roots cubic roots'),
  'seriesx': ('function:e,?up to:n:highest power (1 to 8),?x value:v:a value to put in', 'maclaurin standard validity'),
- 'binterm': ('bracket:e:like (2x+3/x)' + P6 + ',power:v:the power of x wanted', 'coefficient independent constant term'),
+ 'binterm': ('bracket:e:like (2x+3/x)' + P6 + ',power:v:the power of x wanted,?coefficient:x:the one given to find k', 'coefficient independent constant term'),
  'dsolvec': ("a:v:the number in front of y'',b:v:the number in front of y',c:v:the number in front of y,*", 'second order boundary differential ode'),
  'dsolvesys': ("p:v:dx/dt=px+qy,q:v:dx/dt=px+qy,r:v:dy/dt=rx+sy,s:v:dy/dt=rx+sy,?x(0):v:x when T=0,?y(0):v:y when T=0", 'coupled simultaneous differential ode'),
  'intsub': ('function:e,substitution:q:like U=1+x' + SQ + ' or x=sin U,*', 'integration'),
@@ -539,7 +536,8 @@ for name, key in CONSTS:
     index[B(key)] = add_item(B(CONST_TEXT.get(name, name)), OWN, ACT['PLAIN'])
 
 m_root = add_menu('Catalog', ROOT)
-m_num = next(r & 0x7fff for n, r in menus[m_root][1] if n == name_ref('Numeric Calc'))
+row_of = lambda items, name: next(i for i, it in enumerate(items) if it[0] == name)     # by its place: sim/standin.py numbers every text anew
+m_num = menus[m_root][1][row_of(ROOT, 'Numeric Calc')][1] & 0x7fff
 # V1ALGSUB: the commands by topic, in groups of at most 12 rows
 ALG_GROUPS = [
     ('Equations & Expressions', 'simplify expand factor solve simult partfrac compsq polydiv factorthm rootpat rationalise logcombine'),
@@ -586,7 +584,7 @@ m_basen = add_menu('Catalog', BASEN)
 n_uk = len(menus)
 m_int = add_menu('Catalog', ROOT_INT)
 m_us = add_menu('Catalog', ROOT_US)
-m_num_int = next(r & 0x7fff for n, r in menus[m_int][1] if n == name_ref('Numeric Calc'))
+m_num_int = menus[m_int][1][row_of(ROOT_INT, 'Numeric Calc')][1] & 0x7fff
 
 entries = []
 table = [None] * len(menus)

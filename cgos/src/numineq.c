@@ -316,7 +316,7 @@ static void draw_list(char const *title, char const *question, char const *curre
         int y = 96 + 24 * i;
         bool s = (i == sel);
         if(s) eq_bar(0, y, list_end(false), y + 23, OS_BLACK);       /* V101FIX */
-        menu_number(1, y + 5, i, s ? OS_WHITE : OS_BLACK);
+        menu_number(y, 24, i, s);
         char label[64];
         char *p = form_label(label, n == 4 ? degree : i + 2);
         if(n == 4) { p = put(put(p, rel_text[i]), "0"); *p = 0; }
@@ -668,8 +668,8 @@ static bool forward(int k) { return k == K_OK || k == K_EXE || k == K_NEXTTAB; }
 
 static void key_degree(int k)
 {
-    if(k == K_UP) dsel = (dsel + 2) % 3;
-    if(k == K_DOWN) dsel = (dsel + 1) % 3;
+    if(k == K_UP) dsel = list_step(k, dsel, 3);
+    if(k == K_DOWN) dsel = list_step(k, dsel, 3);
     int at = menu_num_key(k, 3);
     if(at >= 0) dsel = at;
     if(at >= 0 || forward(k)) {
@@ -687,8 +687,8 @@ static void key_degree(int k)
 
 static void key_type(int k)
 {
-    if(k == K_UP) tsel = (tsel + 3) % 4;
-    if(k == K_DOWN) tsel = (tsel + 1) % 4;
+    if(k == K_UP) tsel = list_step(k, tsel, 4);
+    if(k == K_DOWN) tsel = list_step(k, tsel, 4);
     int at = menu_num_key(k, 4);
     if(at >= 0) tsel = at;
     /* leaving the tab either way takes the row lit (measured) */
@@ -707,7 +707,10 @@ static void key_type(int k)
 static void solve(void)
 {
     ni_result_t r;
-    if(ni_solve(coef, degree, rel, &r) == NI_MATH) {
+    work_begin();                       /* V200STOP */
+    int rc = ni_solve(coef, degree, rel, &r), how = work_end();
+    if(how) { work_break(how, draw_editor); return; }
+    if(rc == NI_MATH) {
         error(EV_MATH, coef[0].d == 0 ? "The first coefficient is 0" : "The numbers are too large",
             draw_editor);
         return;
@@ -792,8 +795,7 @@ static void key_result(int k)
     }
     if(res.kind != NI_LIST) return;
     int old = res_sel;
-    if(k == K_UP || k == K_LEFT) res_sel = (res_sel + res.n - 1) % res.n;
-    if(k == K_DOWN || k == K_RIGHT) res_sel = (res_sel + 1) % res.n;
+    if(k == K_UP || k == K_LEFT || k == K_DOWN || k == K_RIGHT) res_sel = list_step(k, res_sel, res.n);     /* V200HOLD */
     if(res_sel != old) res_decimal = false;
     if(k == K_FORMAT) res_decimal = !res_decimal;
 }

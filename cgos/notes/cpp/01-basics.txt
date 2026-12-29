@@ -1,0 +1,143 @@
+# C++ Basics | C++ cơ bản
+== What a program is | Lập trình là gì
+k: programming algorithm lap trinh thuat toan input output
+@en
+An algorithm is a list of exact steps that turns the input into the output. A program is an algorithm written in a language the computer can run.
+> Every task: find the input, the output, then the steps. Check them by hand on the sample before typing.
+@vi
+Thuật toán là dãy bước rõ ràng biến dữ liệu vào thành kết quả. Chương trình là thuật toán viết bằng ngôn ngữ máy chạy được.
+> Với mọi bài: xác định dữ liệu vào, kết quả, rồi các bước. Thử tay trên ví dụ trước khi gõ.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int a, b;
+  cin >> a >> b;     // input
+  cout << a + b;     // output
+}
+@in
+3 4
+@out
+7
+== Program structure | Cấu trúc chương
+k: structure include main return cau truc chuong trinh
+@en
+#include brings in a library. main() is where the program starts. Each statement ends with ; and braces { } group statements.
+> Statements run one after another from top to bottom (sequential structure).
+@vi
+#include nạp thư viện. main() là nơi chương trình bắt đầu. Mỗi lệnh kết thúc bằng ; và cặp { } gom các lệnh.
+> Các lệnh chạy lần lượt từ trên xuống (cấu trúc tuần tự).
+@code
+#include <iostream>
+using namespace std;
+int main() {
+  cout << "Hello" << endl;
+  cout << "World" << endl;
+  return 0;
+}
+@out
+Hello
+World
+== Variables, types | Biến, kiểu dữ liệu
+k: variable int long long double char bool type overflow bien kieu du lieu tran so
+@en
+A variable is a named box for a value. int holds about -2×10^9..2×10^9, long long about -9×10^18..9×10^18, double decimals, char one letter, bool true or false.
+> Use long long when a sum or product can pass 2×10^9. This is the most common lost mark.
+@vi
+Biến là ô nhớ có tên chứa giá trị. int chứa khoảng -2×10^9..2×10^9, long long khoảng -9×10^18..9×10^18, double số thực, char một kí tự, bool đúng hoặc sai.
+> Dùng long long khi tổng hoặc tích có thể vượt 2×10^9. Đây là lỗi mất điểm hay gặp nhất.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int a = 100000;
+  long long p = 1LL * a * a;
+  double h = 7 / 2.0;
+  char c = 'A' + 2;
+  cout << p << ' ' << h << ' ' << c;
+}
+@out
+10000000000 3.5 C
+== Operators, maths | Phép toán, hàm
+k: operators mod div abs sqrt pow max min toan tu ham co ban chia lay du
+@en
++ - * / and % (remainder). Between two ints / drops the decimals. Library: abs, sqrt, pow, max, min, floor, ceil.
+> x % 10 is the last digit, x / 10 removes it. (a + b - 1) / b rounds a / b up.
+@vi
++ - * / và % (lấy dư). Giữa hai số int, / bỏ phần thập phân. Thư viện: abs, sqrt, pow, max, min, floor, ceil.
+> x % 10 là chữ số cuối, x / 10 bỏ chữ số đó. (a + b - 1) / b làm tròn lên a / b.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int a = 17, b = 5;
+  cout << a / b << ' ' << a % b
+       << ' ' << (a + b - 1) / b
+       << ' ' << abs(b - a)
+       << ' ' << max(a, b);
+}
+@out
+3 2 4 12 17
+== Formatting output | Định dạng dữ liệu
+k: setprecision setw fixed endl format dinh dang lam tron chu so
+@en
+fixed with setprecision(n) prints n decimals. setw(n) pads to n columns. '\n' is faster than endl.
+> Match the sample output exactly: decimals, spaces and new lines all count.
+@vi
+fixed kèm setprecision(n) in n chữ số thập phân. setw(n) canh đủ n cột. '\n' nhanh hơn endl.
+> In đúng như ví dụ: số chữ số thập phân, dấu cách, xuống dòng đều tính điểm.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  double s = 2.0 / 3;
+  cout << fixed << setprecision(3);
+  cout << s << '\n';
+  cout << setw(5) << 42 << '\n';
+}
+@out
+0.667
+   42
+== Constants | Hằng số
+k: const define constant mod inf hang so
+@en
+const makes a value that cannot change. Common ones: the largest array size N, the modulus MOD = 10^9+7, a huge value INF.
+> Name the limits from the question once, at the top.
+@vi
+const tạo giá trị không đổi được. Hay dùng: cỡ mảng lớn nhất N, số chia dư MOD = 10^9+7, giá trị rất lớn INF.
+> Đặt tên các giới hạn của đề một lần, ở đầu chương trình.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+const int MOD = 1000000007;
+const long long INF = 1e18;
+int main() {
+  long long x = 123456789;
+  cout << x * x % MOD << ' '
+       << (INF > x);
+}
+@out
+643499475 1
+== Big O, speed | Độ phức tạp O
+k: complexity big o time limit analysis phan tich thuat toan do phuc tap thoi gian
+@en
+O(n) counts how the number of steps grows with the input size n. About 10^8 simple steps fit in 1 second.
+> n ≤ 20: O(2^n). n ≤ 500: O(n^3). n ≤ 5000: O(n^2). n ≤ 10^6: O(n log n). n ≤ 10^12: O(√n).
+@vi
+O(n) cho biết số bước tăng thế nào theo cỡ dữ liệu n. Khoảng 10^8 phép đơn giản chạy trong 1 giây.
+> n ≤ 20: O(2^n). n ≤ 500: O(n^3). n ≤ 5000: O(n^2). n ≤ 10^6: O(n log n). n ≤ 10^12: O(√n).
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  long long n = 1000000;
+  // slow: loop, O(n)
+  long long s = 0;
+  for (long long i = 1; i <= n; i++)
+    s += i;
+  // fast: formula, O(1)
+  cout << s << ' '
+       << n * (n + 1) / 2;
+}
+@out
+500000500000 500000500000

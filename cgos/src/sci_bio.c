@@ -1,4 +1,4 @@
-/* CG100+: Database > Biology: AQA A-level Biology 7402's calculations (sci.h says how the forms work; the
+/* CG100+: Biology on HOME: AQA A-level Biology 7402's calculations (sci.h says how the forms work; the
    specification's sections and the form for each are in docs/reports/REPORT-sci-bio.md). The probabilities and
    critical values are Statistics' own (statdist.c), the mean and standard deviation too (statmath.h).
    Conclusions are in the words of AQA's mark schemes: the probability that the difference is due to chance. */
@@ -1814,17 +1814,17 @@ static sci_form_t const cells[] = {
         .note = "Dilution factor: 100 for 1 in 100, 10000 for 10\xe5\xcc\xe5\xc4."),
     SCI_FORM("Water Potential", "water potential solute pressure osmosis turgid plasmolysis kpa mpa which way osmosis direction solute potential", wp_f, wp_e, .calc = water, .note = PSI "=" PSI "s+" PSI "p.|Pure water is 0; every solution is negative."),
     SCI_FORM("Osmosis: Mass Change", "osmosis percentage change mass potato tissue sucrose solution water potential no change intercept isotonic", osm_f, NULL, .calc = osmosis, .grid = &osm_g,
-        .note = "A row for each solution, the lowest concentration first.|No change: a straight line between the two points either side of 0. A graph drawn by hand may read a little differently."),
+        .note = "A row for each solution, the lowest concentration first.|No change: a straight line between the two points either side of 0. A graph drawn by hand may read a little differently.", .list = "Osmosis: % Change"),
 };
 static sci_form_t const exch[] = {
     SCI_FORM("Surface Area: Volume", "surface area to volume ratio cube sphere cylinder cuboid cell organism size sav spherical surface area volume ratio", sav_f, sav_e, .sync = sav_sync,
-        .note = "A diameter or a radius, not both.|Areas are given: fill in two of surface area, volume and ratio.|The ratio depends on the unit of the lengths: compare in the same unit.|" PI_ ": type 3.14 if the question says so."),
+        .note = "A diameter or a radius, not both.|Areas are given: fill in two of surface area, volume and ratio.|The ratio depends on the unit of the lengths: compare in the same unit.|" PI_ ": type 3.14 if the question says so.", .list = "SA:Volume Ratio"),
     SCI_FORM("Circle: Area", "circle area cross-sectional circular diameter radius circumference field of view clear zone inhibition colony artery vessel channel depth well area circle cross sectional area", circ_f, circ_e,
         .note = PI_ ": type 3.14 if the question says so.|An inside width: type the subtraction, eg 4.0-2.2."),
     SCI_FORM("Cardiac Output", "cardiac output heart rate stroke volume beats per minute blood leaving beat cycle", co_f, co_e, .note = "Time of one beat: from one peak to the next on the graph."),
     SCI_FORM("Ejection Fraction", "ejection fraction ef stroke volume ventricle full heart blood pumped percentage change diseased healthy", ef_f, ef_e,
         .note = "EF=stroke volume/volume of the full ventricle.|To compare: the healthy heart, or the one before, goes in the Compared rows."),
-    SCI_FORM("Pulmonary Ventilation", "pulmonary ventilation rate tidal volume breathing breaths spirometer lungs", pv_f, pv_e),
+    SCI_FORM("Pulmonary Ventilation", "pulmonary ventilation rate tidal volume breathing breaths spirometer lungs", pv_f, pv_e, .list = "Ventilation Rate"),
     SCI_FORM("Potometer, Bubble", "potometer respirometer bubble capillary tube water uptake oxygen transpiration volume distance moved cylinder", tube_f, tube_e, .sync = tube_sync,
         .note = "Volume in the tube=" PI_ S_X "radius" S2 S_X "distance.|A respirometer with KOH: the oxygen taken in."),
 };
@@ -1832,22 +1832,22 @@ static sci_form_t const vari[] = {
     SCI_FORM("Index of Diversity", "index diversity simpson species richness biodiversity habitat number organisms biomass sum", div_f, NULL, .calc = diversity, .grid = &div_g,
         .note = "One row for each species: how many there were.|Use the formula that the question gives. AQA's own is the first."),
     SCI_FORM("Meiosis: Combinations", "meiosis chromosome chromosomes combinations independent segregation gametes homologous pairs diploid haploid fertilisation random fertilisation", chrom_f, chrom_e, .calc = chromosomes,
-        .note = "Without crossing over: 2\xe5\xde different gametes, n the number of pairs.|After random fertilisation: (2\xe5\xde)" S2 "."),
+        .note = "Without crossing over: 2\xe5\xde different gametes, n the number of pairs.|After random fertilisation: (2\xe5\xde)" S2 ".", .list = "Meiosis, Gametes"),
     SCI_FORM("Mean and SD", "mean standard deviation sd average median mode range sample variation spread error frequency normal distribution", mean_f, NULL, .calc = mean_sd, .grid = &mean_g,
         .note = "Type each value, then EXE.|A value that comes more than once: type it again, or choose Frequencies.|SD is that of a sample (n-1)."),
     SCI_FORM("Do SD Bars Overlap?", "standard deviation error bars overlap significant difference means two sd", over_f, NULL, .calc = overlap,
-        .note = "Look at what the table or the graph says: " PM "1 SD or " PM "2 SD.|1 SD is given: " PM "2 SD has over 95 % of the data."),
+        .note = "Look at what the table or the graph says: " PM "1 SD or " PM "2 SD.|1 SD is given: " PM "2 SD has over 95 % of the data.", .list = "SD Bars Overlap?"),
 };
 static sci_form_t const enrg[] = {
-    SCI_FORM("Production: NPP=GPP-R", "net gross primary production productivity npp gpp respiration respiratory losses plant biomass", npp_f, npp_e, .calc = production, .sync = prod_sync),
-    SCI_FORM("Consumers: N=I-(F+R)", "net production consumer consumers ingested food faeces urine respiration secondary productivity energy animal", cons_f, cons_e, .calc = production, .sync = prod_sync),
-    SCI_FORM("Transfer Efficiency", "efficiency energy transfer trophic level percentage biomass food chain transferred lost", eff_f, eff_e, .note = "Any unit, the same for all: kJ stands for kJ m" S_2 " year" S_1 " too."),
+    SCI_FORM("Production: NPP=GPP-R", "net gross primary production productivity npp gpp respiration respiratory losses plant biomass", npp_f, npp_e, .calc = production, .sync = prod_sync, .list = "NPP = GPP - R"),
+    SCI_FORM("Consumers: N=I-(F+R)", "net production consumer consumers ingested food faeces urine respiration secondary productivity energy animal", cons_f, cons_e, .calc = production, .sync = prod_sync, .list = "N = I - (F + R)"),
+    SCI_FORM("Transfer Efficiency", "efficiency energy transfer trophic level percentage biomass food chain transferred lost", eff_f, eff_e, .note = "Any unit, the same for all: kJ stands for kJ m" S_2 " year" S_1 " too.", .list = "Efficiency"),
     SCI_FORM("% of a % of a %", "percentage of percentage energy sunlight transferred faeces tissue chain population deaths times fewer flow rest left over remaining outside cases malaria surviving light percentage light", chain_f, NULL, .calc = chain,
         .note = "Follow the arrows of the diagram: each % in turn.|Times fewer: divide by it. A month's share of a year: divide by 12."),
-    SCI_FORM("Respiratory Quotient", "respiratory quotient rq carbon dioxide oxygen respiration substrate", rq_f, rq_e, .calc = rq),
-    SCI_FORM("Calorimeter: Energy", "calorimeter calorimetry energy heat released biomass burned combusted water temperature kj per g joules chemical dry mass", cal_f, cal_e),
-    SCI_FORM("Total=RatexAreaxTime", "total uptake carbon dioxide forest area hours rate time photosynthesis per m2 second", total_f, total_e, .sync = total_sync, .note = "Minutes and hours are changed into the time of the rate."),
-    SCI_FORM("Light, Inverse Square", "light intensity distance lamp inverse square law photosynthesis", light_f, light_e, .note = "Light intensity is proportional to 1/distance" S2 "."),
+    SCI_FORM("Respiratory Quotient", "respiratory quotient rq carbon dioxide oxygen respiration substrate", rq_f, rq_e, .calc = rq, .list = "RQ (Respiration)"),
+    SCI_FORM("Calorimeter: Energy", "calorimeter calorimetry energy heat released biomass burned combusted water temperature kj per g joules chemical dry mass", cal_f, cal_e, .list = "Calorimeter"),
+    SCI_FORM("Total=RatexAreaxTime", "total uptake carbon dioxide forest area hours rate time photosynthesis per m2 second", total_f, total_e, .sync = total_sync, .note = "Minutes and hours are changed into the time of the rate.", .list = "Total Over a Time"),
+    SCI_FORM("Light, Inverse Square", "light intensity distance lamp inverse square law photosynthesis", light_f, light_e, .note = "Light intensity is proportional to 1/distance" S2 ".", .list = "Light Intensity"),
 };
 static sci_form_t const resp[] = {
     SCI_FORM("Speed (Impulse)", "speed distance time nerve impulse transmission conduction velocity reaction move conductance saltatory", speed_f, speed_e),
@@ -1866,22 +1866,22 @@ static sci_form_t const gene_l[] = {
     SCI_FORM("Sex-Linked Cross", "sex linked linkage x chromosome cross haemophilia colour blind carrier mother father son daughter codominant epistasis diagram genotype phenotype cat tortoiseshell offspring", sex_f, NULL, .calc = sexlink,
         .note = "X(A) is an X chromosome with the dominant allele, X(a) with the recessive.|Of all children: sons and daughters together.|Two colours: codominant, A one and a the other. A second gene that stops the colour: F."),
     SCI_FORM("Blood Group Cross", "blood group abo rhesus cross probability child son daughter ia ib io codominant", blood_f, NULL, .calc = blood),
-    SCI_FORM("Probability: Multiply", "probability chance independent and son daughter genetic multiply both events", prob_f, NULL, .calc = probability),
+    SCI_FORM("Probability: Multiply", "probability chance independent and son daughter genetic multiply both events", prob_f, NULL, .calc = probability, .list = "Probability: Both"),
     SCI_FORM("Mark and Recapture", "mark release recapture population size estimate marked sample second caught lincoln", mrr_f, mrr_e, .calc = recapture),
     SCI_FORM("Quadrats, Density", "quadrat quadrats density population estimate area field view stomata stomatal per mm2 m2 mean number random sampling transect percentage cover population density", dens_f, dens_e, .sync = dens_sync,
         .note = "Total counted in all the quadrats, or the mean in each.|Choose the unit of the density first: areas are changed into it."),
     SCI_FORM("Population Growth", "population growth cell divides how many times bacteria divide division doubling generation time cells culture number exponential binary fission amplified cycles least copies doubling time how many times cell divides number divisions", grow_f, grow_e, .calc = doubling,
         .note = "Each division doubles the number: N=N(start)" S_X "2\xe5\xde.|Standard form: Accuracy has it."),
     SCI_FORM("Generations, x Number", "generation generations each offspring produces female females multiply multiplied factor population flies fifth immigration each generation", gen_f, gen_e, .calc = generations,
-        .note = "The first generation is the number at the start.|Half the offspring are female: 1/2 in Fraction that breed."),
-    SCI_FORM("Growth Rate Constant", "exponential growth rate constant k ln log bacteria yeast microorganism day week", kgrow_f, kgrow_e, .calc = kgrow, .sync = kgrow_sync, .note = "The constant and the time count in the same unit: 0.097 per day needs days."),
+        .note = "The first generation is the number at the start.|Half the offspring are female: 1/2 in Fraction that breed.", .list = "Generations"),
+    SCI_FORM("Growth Rate Constant", "exponential growth rate constant k ln log bacteria yeast microorganism day week", kgrow_f, kgrow_e, .calc = kgrow, .sync = kgrow_sync, .note = "The constant and the time count in the same unit: 0.097 per day needs days.", .list = "Growth Rate"),
     SCI_FORM("Log Scale", "log scale logarithmic log10 number cells bacteria graph axis tumour percentage maximum antilog 10x logarithmic scale", logs_f, logs_e, .note = "A reading of 9 on a log\xe5\xd1\xe5\xd0 scale is 10\xe5\xc9."),
 };
 static sci_form_t const gtech[] = {
     SCI_FORM("PCR: Copies of DNA", "pcr polymerase chain reaction amplified amplify amplification cycles cycle copies dna molecules base pairs str doubling", pcr_f, pcr_e, .calc = doubling,
         .note = "Each cycle doubles the DNA: copies=start" S_X "2\xe5\xde.|Choose Standard form in Accuracy if the question asks for it."),
     SCI_FORM("Restriction Fragments", "restriction endonuclease enzyme fragments cut cuts sites recognition plasmid circular linear dna gel vntr probe electrophoresis", cut_f, cut_e,
-        .note = "A circle that is cut once is one piece; a line that is cut once is two."),
+        .note = "A circle that is cut once is one piece; a line that is cut once is two.", .list = "DNA Fragments"),
 };
 static sci_form_t const stats[] = {
     SCI_FORM("Which Test?", "which test statistical choose name suitable null hypothesis chi squared student t correlation coefficient degrees freedom", which_f, NULL, .calc = which),
@@ -1905,7 +1905,7 @@ static sci_form_t const maths[] = {
     SCI_FORM("Percentage", "percentage percent part whole proportion of total frequency cover", pc_f, pc_e),
     SCI_FORM("Percentage Change", "percentage change difference increase each year per mean decrease original new mass volume growth before after greater surviving mean increase year percentage decrease percentage increase mean increase per year", chg_f, chg_e, .calc = change,
         .note = "The change divided by the original value.|A decrease is a minus: 25 % less is -25.|One new case every 30 s: One more every, for a year of 365 days (31536000 s).|Mean % each year: the whole change shared between the years."),
-    SCI_FORM("Compare % of Totals", "compare percentage totals difference number increase between groups herd population proportion surviving", cmp_f, NULL, .calc = compare),
+    SCI_FORM("Compare % of Totals", "compare percentage totals difference number increase between groups herd population proportion surviving", cmp_f, NULL, .calc = compare, .list = "Compare Totals"),
     SCI_FORM("How Many Times", "how many times greater faster bigger larger ratio compare to 1 proportion scale expression times faster times larger", times_f, times_e, .calc = times,
         .note = "Each row takes a whole expression: 63" S_X "23^(-0.27).|Percentages of amounts that are not the same (a control of 9:1): fill in the amounts, 9 and 1."),
     SCI_FORM("Total of Many", "total number each mass seeds plants viable surviving sarcomere sarcomeres myofibril length contraction shortened offspring percentage", many_f, many_e, .calc = many,
@@ -1919,11 +1919,9 @@ static sci_form_t const maths[] = {
     SCI_FORM("% Uncertainty", "percentage uncertainty error measurement ruler balance reading apparatus", sci_unc_f, sci_unc_e, .calc = sci_uncertain, .note = UNC_NOTE),
 };
 static sci_group_t const groups[] = {
-    SCI_GROUP("Biological Molecules", mols), SCI_GROUP("Cells", cells), SCI_GROUP("Exchange, Transport", exch), SCI_GROUP("Variation, Diversity", vari),
-    SCI_GROUP("Energy Transfers", enrg), SCI_GROUP("Nerves and Responses", resp), SCI_GROUP("Genetics, Populations", gene_l), SCI_GROUP("Gene Technology", gtech), SCI_GROUP("Statistical Tests", stats),
-    SCI_GROUP("Percentages, Graphs", maths),
+    SCI_GROUP("Biological Molecules", mols, .list = "Biomolecules"), SCI_GROUP("Cells", cells), SCI_GROUP("Exchange, Transport", exch, .list = "Exchange"), SCI_GROUP("Variation, Diversity", vari, .list = "Meiosis, Diversity"),
+    SCI_GROUP("Energy Transfers", enrg), SCI_GROUP("Nerves and Responses", resp, .list = "Responses, Nerves"), SCI_GROUP("Genetics, Populations", gene_l, .list = "Genes, Populations"), SCI_GROUP("Gene Technology", gtech), SCI_GROUP("Statistical Tests", stats),
+    SCI_GROUP("Percentages, Graphs", maths, .list = "Maths Skills"),
 };
-/* a leaf with its veins */
-sci_subject_t const sci_bio = { "Biology", groups, N_(groups),
-    { 0x000ff0, 0x007818, 0x01c008, 0x030008, 0x060008, 0x0c0018, 0x080010, 0x180030, 0x100060, 0x1000c0, 0x180180, 0x080700, 0x1ffc00, 0x300000, 0x600000, 0x400000 },
-    { 0, 0, 0x000040, 0x000080, 0x001100, 0x001200, 0x003400, 0x000800, 0x013000, 0x012000, 0x00c000, 0x018000, 0, 0, 0, 0 }, .whole3 = true };
+sci_subject_t const sci_bio = { "Biology", groups, N_(groups), .whole3 = true };
+SCI_KEEP(sci_bio);

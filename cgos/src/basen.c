@@ -24,7 +24,7 @@
      a typing key starts a new line (an operator too: no Ans), RIGHT, EXE and OK
      edit the line from its start, AC clears; LEFT, DEL, UP, DOWN do nothing.
      AC on a line: clears it. BACK, UP, DOWN, TOOLS, SETTINGS, VARIABLE: nothing
-     (CG100+: TOOLS opens the Computer Science tools, x_basen.c).
+     (CG100+: TOOLS opens the Computer Science number tools, x_basen.c).
    Maths: 32-bit two's complement. Precedence: Neg( Not( and brackets, then
    the sign, x and / (and a number before a bracket), + -, and, then or xor
    xnor left to right. Division cuts the fraction off (towards 0). A missing
@@ -41,6 +41,7 @@
 #include "math2d.h"
 #include "catalog.h"
 #include "basen.h"
+#include "cs.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -497,7 +498,7 @@ static void key(int k)
     }
     if(k == K_TOOLS && os_extras && mod == MOD_NONE) {
         catalog_behind = draw;
-        if(bn_tools(draw)) go_home = true;
+        if(PART_READY(cs, draw) && cs_numbers(draw)) go_home = true;
         return;
     }
     if(k == K_DOT && mod == MOD_SHIFT && os_extras) { paste(); return; }
@@ -513,7 +514,7 @@ static void key(int k)
             catalog_solid_edge = false;
             if(catalog_go_home) { catalog_go_home = false; go_home = true; }
         }
-        else m2_insert_char(&cur, code);
+        else { m2_insert_char(&cur, code); os_typed(); }
         return;
     }
     switch(k) {
@@ -537,14 +538,10 @@ static void key(int k)
     }
 }
 
-#ifdef M2_HOST
-bool bn_tool_harness(void);
-#endif
-
 os_next_t basen_run(void)
 {
 #ifdef M2_HOST
-    if(bn_tool_harness()) return GO_QUIT;
+    if(cs_harness()) return GO_QUIT;
 #endif
     if(!line) line = m2_new(NULL, 0, false);
     /* V110AUDITMATHS (measured): HOME and Base-N again: the line and Ans are still there; after another app the OS

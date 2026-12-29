@@ -7,6 +7,8 @@
      works out this calculation and those after it down to the next Stop, or opens a strip or picture.
      A text line's letters are locked on; ALPHA goes to numbers and maths and back, VARIABLE to capitals,
      CATALOG is the character list. The page is saved on a pause, on leaving and at power-off (g4_save).
+   - EACT4: a note line (G4_RICH): words with LaTeX, a table, a drawing, code: the Notes app's page a line at a time (cudb.c
+     cudb_piece_, eact_note.c). EXE edits its text; OK, LEFT and RIGHT work a drawing or open a link.
    - A strip: the app itself, run on the strip's own data (vars.h vars_strip_begin); HOME comes back. */
 #include "os.h"
 #include "osfont.h"
@@ -25,6 +27,8 @@
 #include "settings.h"
 #include "cards.h"
 #include "eact_live.h"
+#include "eact_note.h"
+#include "readtext.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -253,48 +257,12 @@ static void plain_letters(cursor_t *c)
     }
 }
 
-static uint16_t const more_chars[] = {
-    '.', ',', '?', '!', '\'', '"', ':', ';', '-', '_', '(', ')', '[', ']',
-    '{', '}', '<', '>', '=', '+', '*', '/', '\\', '|', '&', '@', '#', '%',
-    '$', '~', '^', 0x10, 0x12, 0x11, 0xE5BE, 0xA9, 0xB9, 0x86, 0x8C, 0x7F53, 0x7F54, 0xE5C2,
-    0xE5C3, 0xE5CA, 0xE5D0, 0xE5D1, 0xE5D2, 0xE5D3, 0xE690, 0xE691, 0xE692, 0xE693, 0xE694, 0x13, 0xE6D6, 0xE6DB,
-    0xE640, 0xE641, 0xE642, 0xE643, 0xE644, 0xE645, 0xE646, 0xE647, 0xE64A, 0xE64B, 0xE64D, 0xE64F, 0xE650, 0xE651,
-    0xE653, 0xE655, 0xE657, 0xE658, 0xE542, 0xE543, 0xE547, 0xE54A, 0xE54F, 0xE551, 0xE555, 0xE557, 0xE558, 0xE6C3,
-    0xE6A3, 0xE6A4, 0xE6A5, 0xE6A6, 0xE6A9, 0xE6AC, 0xE5AD, 0xE5E2, 0xE501, 0xE507, 0xE508, 0xE50A, 0xE512, 0xE517,
-    0xE601, 0xE602, 0xE605, 0xE607, 0xE608, 0xE609, 0xE60A, 0xE60B, 0xE612, 0xE614, 0xE617, 0xE61A, 0xE61D, 0xE6C4,
-};
-#define MORE_N ((int)(sizeof more_chars / sizeof *more_chars))
-#define MORE_W 14
-
 /* the character list (CATALOG): the code picked, or 0 */
 static int more_char(void (*behind)(void))
 {
-    static int sel;
-    int const x0 = 42, y0 = 41, cw = 21, ch = 19;
-    bool first = true;
-    key_wait_release();
-    while(1) {
-        popup_under(behind, &first);
-        popup_frame(30, 172);
-        for(int i = 0; i < MORE_N; i++) {
-            char s[3];
-            code_text(more_chars[i], s);
-            int x = OS_X + x0 + i % MORE_W * cw, y = OS_Y + y0 + i / MORE_W * ch, w = os_text_raw_width(OSF_MENU, s);
-            if(i == sel) {
-                drect(x, y - 1, x + cw - 1, y + ch - 2, OS_BLACK);
-                theme_sel_rect(x, y - 1, x + cw - 1, y + ch - 2);
-            }
-            os_text_raw(x + (cw - w) / 2, y, OSF_MENU, i == sel ? OS_WHITE : OS_BLACK, s);
-        }
-        dupdate();
-        int k = key_wait();
-        if(k == K_UP) sel = (sel + MORE_N - MORE_W) % MORE_N;
-        if(k == K_DOWN) sel = (sel + MORE_W) % MORE_N;
-        if(k == K_LEFT) sel = (sel + MORE_N - 1) % MORE_N;
-        if(k == K_RIGHT) sel = (sel + 1) % MORE_N;
-        if(k == K_OK || k == K_EXE) { key_wait_release(); return more_chars[sel]; }
-        if(k == K_BACK || k == K_AC || k == K_CATALOG || k == K_HOME) { key_wait_release(); return 0; }
-    }
+    static int page;
+    char const *name, *text;
+    return note_sign(behind, &page, &name, &text);
 }
 
 /* A key in a text line. false: not typed (UP at its first row ...). only: no templates (a title) */
@@ -480,6 +448,24 @@ static int calc_in_h(expr_t const *e, int *up)
     return u + (d < 24 ? 24 : d) + 4;
 }
 
+//--- EACT4: note lines ---------------------------------------------------------------------
+static bool covered;                        /* "Cover the Answers", for the page that is open */
+static int inside;                          /* px down the line the cursor is on, when it is higher than the screen */
+static cudb_piece_t *piece_of(g4line_t *l)
+{
+    if(!l->piece && (l->piece = cudb_piece_open((char const *)l->data, (int)l->len)) && covered) cudb_piece_cover(l->piece, true);
+    return l->piece;
+}
+static int rich_h(g4line_t *l) { cudb_piece_t *p = piece_of(l); return p ? cudb_piece_high(p) : 24; }
+static void rich_draw(g4line_t *l, int y, bool on)
+{
+    cudb_piece_t *p = piece_of(l);
+    if(!p) { put(6, y + 3, GREY, "Not enough memory"); return; }
+    int const end = y + cudb_piece_high(p) - 1;
+    cudb_piece_draw(p, y, BOT - 1, on);
+    if(on) fill(0, y, 2, end < BOT ? end : BOT - 1, BLUE);
+}
+
 static bool sheet_open;                     /* TOOLS is up: its keys are not letters */
 static int strip_h(g4line_t const *l);
 static int line_h(g4line_t *l)
@@ -495,6 +481,7 @@ static int line_h(g4line_t *l)
         break;
     case G4_STOP: h = 20; break;
     case G4_STRIP: return strip_h(l);
+    case G4_RICH: return rich_h(l);
     case G4_PICTURE: h = (int)(l->data[2] << 8 | l->data[3]) * l->size / 16 + 6; break;
     }
     return l->h = (int16_t)h;
@@ -587,7 +574,7 @@ static window_t window_own(void)
 #define PIC_W  (CARD_X1 - CARD_X0 - 3)
 #define PIC_FROM 8              /* the picture's first column in the app */
 #define TAB_H  (22 + 4 * 19)    /* a table: its heads and four rows */
-typedef struct { uint32_t key, used; live_t *v; uint16_t *px; int16_t at, top; } peek_t;
+typedef struct { uint32_t key, used; livecard_t *v; uint16_t *px; int16_t at, top; } peek_t;
 static peek_t peeks[PEEKS];
 static uint32_t peek_clock;
 double gt_nice_scale(double v);
@@ -625,7 +612,7 @@ static peek_t *peek_of(g4line_t const *l)
 /* the strip looked at with its app (VRAM is drawn over) */
 static peek_t *peek_make(g4line_t const *l)
 {
-    static bool (*const look[STRIP_NOTES])(live_t *, int) = { calc_live, gt_live, NULL, stat_live, dist_live, recur_live, NULL };
+    static bool (*const look[STRIP_NOTES])(livecard_t *, int) = { calc_live, gt_live, NULL, stat_live, dist_live, recur_live, NULL };
     peek_t *p = &peeks[0];
     for(int i = 1; i < PEEKS; i++) if(peeks[i].used < p->used) p = &peeks[i];
     peek_free(p);
@@ -638,11 +625,18 @@ static peek_t *peek_make(g4line_t const *l)
     window_t own = window_own();
     if(!vars_strip_look(strips[l->app].what, l->data, l->len)) { snprintf(p->v->why, sizeof p->v->why, "Memory ERROR"); return p; }
     int view = l->flags & 3;
+    work_begin();                       /* V200STOP: AC stops this card, not the page (inside it no app leaves itself) */
     if(l->app == 1) {
         window_get();
         if(view == LV_AUTO && gt_tab == 2) view = LV_TABLE;     /* (the tab its app was left on) */
     }
     look[l->app](p->v, view);
+    if(work_end()) {                    /* half a picture, or values not all there: none */
+        m2_free(p->v->e);
+        m2_free(p->v->res);
+        memset(p->v, 0, sizeof *p->v);
+        snprintf(p->v->why, sizeof p->v->why, "Break");
+    }
     if(p->v->kind == LIVE_PICTURE) {
         p->px = malloc((size_t)PIC_W * p->v->h * 2);
         if(!p->px) { p->v->kind = LIVE_NONE; snprintf(p->v->why, sizeof p->v->why, "Memory ERROR"); }
@@ -725,7 +719,7 @@ static void strip_icon_half(int k, int x, int y)
 static void strip_small(g4line_t const *l, peek_t const *p, int y, bool on, bool open)
 {
     strip_t const *s = l->app < STRIPS ? &strips[l->app] : NULL;
-    live_t const *v = p ? p->v : NULL;
+    livecard_t const *v = p ? p->v : NULL;
     int x = CARD_X0 + 10, end = CARD_X1 - 10;
     uint16_t const soft = on ? OS_BLACK : GREY;
     char t[100], f[80];
@@ -772,7 +766,7 @@ static void strip_small(g4line_t const *l, peek_t const *p, int y, bool on, bool
 
 static void strip_table(peek_t *p, int y, bool on)
 {
-    live_t const *v = p->v;
+    livecard_t const *v = p->v;
     int const x0 = PIC_X0 + 6, x1 = CARD_X1 - 8, cw = (x1 - x0 - 8) / (v->ncol < 3 ? 3 : v->ncol);
     if(p->top > v->n - 4) p->top = (int16_t)(v->n - 4);
     if(p->top < 0) p->top = 0;
@@ -890,6 +884,7 @@ static void line_draw(int i, int y)
         break;
     }
     case G4_STRIP: strip_draw(l, y, on); break;
+    case G4_RICH: rich_draw(l, y, on); break;
     default:
         if(on) lit(0, y, at_right(378), y + 23);
         put(6, y + 3, on ? OS_WHITE : GREY, "Needs a newer CG100+");
@@ -914,6 +909,11 @@ static void cursor_span(int *y0, int *y1)
         trow_t const *r = &tr[row_of(pos)];
         *y0 = y + r->y;
         *y1 = *y0 + r->h;
+    }
+    if(l->kind == G4_RICH && h > BOT - TOP) {
+        if(inside > h - (BOT - TOP)) inside = h - (BOT - TOP);
+        *y0 = y + inside;
+        *y1 = *y0 + BOT - TOP;
     }
     if(l->kind == G4_CALC && h > BOT - TOP) { int up; *y1 = y + calc_in_h(l->e, &up); }
 }
@@ -966,6 +966,15 @@ static void page_hints(g4line_t const *l)
     static char const *const chart[] = { "EXE", "Open", "<>", "Trace", "~", "Lists", "FORMAT", "Type", NULL };
     static char const *const lists[] = { "EXE", "Open", "<>", "Scroll", "~", "Chart", "FORMAT", "Type", NULL };
     static char const *const other[] = { "EXE", "Open", "<>", "Scroll", "TOOLS", "Add", NULL };
+    static char const *const rich[] = { "EXE", "Edit", "FORMAT", "Style", "TOOLS", "Add", "DEL", "Delete", NULL };
+    static char const *const works[] = { "EXE", "Edit", "OK", "Next", "<>", "Change", "TOOLS", "Add", NULL };
+    static char const *const goes[] = { "EXE", "Edit", "OK", "Open", "TOOLS", "Add", "DEL", "Delete", NULL };
+    static char const *const cover[] = { "OK", "Next answer", "TOOLS", "Show them", NULL };
+    if(l->kind == G4_RICH) {
+        int const at = l->piece ? cudb_piece_does(l->piece) : CP_NO;
+        card_hints(covered ? cover : at == CP_LINK ? goes : at == CP_TAKEN ? works : rich);
+        return;
+    }
     peek_t const *p = l->kind == G4_STRIP ? peek_of(l) : NULL;
     int const kind = p && p->v && (l->flags & 3) != LV_SMALL ? p->v->kind : LIVE_NONE;
     card_hints(l->kind == G4_TEXT ? text : l->kind == G4_CALC ? calc : l->kind == G4_PICTURE ? pict : l->kind != G4_STRIP ? stop
@@ -1005,6 +1014,7 @@ static void go(int i, bool end)
     int was = pg->n && pg->cur < pg->n ? CUR->kind : -1;
     pg->cur = i;
     calc_x = 0;
+    inside = end ? 1 << 20 : 0;             /* (cursor_span makes it what there is) */
     g4line_t *l = CUR;
     cu.e = l->e;
     cu.pos = l->e && end ? l->e->n : 0;
@@ -1012,7 +1022,7 @@ static void go(int i, bool end)
     else if(was != l->kind) keypad_mod_lock(l->kind == G4_TEXT);
 }
 
-static void changed(g4line_t *l) { l->h = 0; pg->dirty = true; }
+static void changed(g4line_t *l) { l->h = 0; cudb_piece_close(l->piece); l->piece = NULL; pg->dirty = true; }
 
 /* an answer goes with its calculation: an edited one has none until EXE */
 static void drop_answer(g4line_t *l)
@@ -1135,6 +1145,7 @@ static void notes_strip(g4line_t *l)
     if(nest) { popup_message("Already in a Notes strip", NULL, draw_page); return; }
     g4page_t in = { 0 }, *outer = pg;
     int s0 = scroll;
+    bool const c0 = covered;
     if(l->len && g4_parse(l->data, l->len, &in) != G4E_OK && !in.n) { g4_page_free(&in); popup_message("Strip damaged", NULL, draw_page); return; }
     snprintf(in.title, sizeof in.title, "%s", l->title);
     if(!in.n) g4_insert(&in, 0, g4_line(G4_TEXT));
@@ -1157,6 +1168,7 @@ static void notes_strip(g4line_t *l)
     open_strip = NULL;
     pg = outer;
     scroll = s0;
+    covered = c0;
 }
 
 /* the pause save inside a Notes strip: the strip's page goes into the strip, the page it is in is saved */
@@ -1405,7 +1417,7 @@ static bool live_key(g4line_t *l, int k)
         if((k == K_NEXTTAB || k == K_PREVTAB) && l->len && (l->flags & 3) > LV_AUTO && (l->app == 1 || l->app == 3)) { set_view(l, LV_PICTURE); return true; }
         return false;
     }
-    live_t const *v = p->v;
+    livecard_t const *v = p->v;
     if((k == K_NEXTTAB || k == K_PREVTAB) && (l->app == 1 || l->app == 3)) {
         set_view(l, v->kind == LIVE_TABLE ? LV_PICTURE : LV_TABLE);
         return true;
@@ -1428,6 +1440,10 @@ static bool live_key(g4line_t *l, int k)
 }
 
 //--- TOOLS --------------------------------------------------------------------------------
+
+static void rich_new(int kind), rich_look(void), rich_fig(void), rich_edit(int at), contents(void), cover_page(bool on), step(int k);
+static void rich_add(char const *b, int n, int at, bool edit);
+static bool any_rich(void), any_head(void);
 
 static bool sure(char const *q)
 {
@@ -1502,7 +1518,9 @@ static void look_menu(void)
 /* EACT3: TOOLS is one sheet: everything that can be added, this line's jobs, the page's; the next-tab key goes
    round them, and each choice has a number that takes it at once */
 enum { T_TEXT = 1, T_CALC, T_PICTURE, T_STOP, T_STRIP, T_LOOK = 20, T_WORKING, T_FORMAT, T_OPEN, T_NAME, T_VIEW, T_SHOW, T_COPY, T_CUT, T_PASTE,
-    T_DELETE, T_UP, T_DOWN, T_ABOVE, T_MEMO, T_RUN, T_TITLE, T_MEMOS, T_NOMEMOS, T_SETTINGS };
+    T_DELETE, T_UP, T_DOWN, T_ABOVE, T_MEMO, T_RUN, T_TITLE, T_MEMOS, T_NOMEMOS, T_SETTINGS,
+    T_NOTE, T_FORMULA, T_KIND, T_TABLE, T_FIG, T_CODE, T_EDIT, T_STYLE, T_CONTENTS, T_COVER };
+#define TABS 4
 #define CELLS 15
 typedef struct { char const *text; uint8_t id; } cell_t;
 
@@ -1542,6 +1560,13 @@ static int sheet_cells(int tab, cell_t *c)
         if(memos) { ADD(T_MEMOS, "Memo List"); ADD(T_NOMEMOS, "Delete All Memos"); }
         ADD(T_SETTINGS, "Settings");
     }
+    if(tab == 3) {                          /* EACT4 */
+        ADD(T_NOTE, "Text with LaTeX"); ADD(T_FORMULA, "Formula"); ADD(T_KIND, "Note Line"); ADD(T_TABLE, "Table"); ADD(T_FIG, "Drawing"); ADD(T_CODE, "Code");
+        if(kind == G4_RICH) ADD(T_EDIT, "Edit");
+        if(kind == G4_RICH && note_kind((char const *)CUR->data, (int)CUR->len) >= 0) ADD(T_STYLE, "Kind of Line");
+        if(any_head()) ADD(T_CONTENTS, "Contents");
+        if(any_rich()) ADD(T_COVER, covered ? "Show Answers" : "Cover Answers");
+    }
     #undef ADD
     return n;
 }
@@ -1566,20 +1591,21 @@ static void add_icon(int id, int x, int y, uint16_t ink)
 
 static void sheet_draw(int tab, cell_t const *c, int n, int sel)
 {
-    static char const *const name[3] = { "Add", "Line", "Page" };
+    static char const *const name[TABS] = { "Add", "Line", "Page", "Study" };
     static char const *const add[] = { "EXE", "Add", "~", "Line", "BACK", "Close", NULL };
     static char const *const line[] = { "EXE", "OK", "~", "Page", "BACK", "Close", NULL };
-    static char const *const page[] = { "EXE", "OK", "~", "Add", "BACK", "Close", NULL };
+    static char const *const page[] = { "EXE", "OK", "~", "Study", "BACK", "Close", NULL };
+    static char const *const study[] = { "EXE", "OK", "~", "Add", "BACK", "Close", NULL };
     int const x0 = (FR_W - 372) / 2, last = FR_H - 1;
     draw_page();
     popup_dim();
     popup_surface(pxx(x0) - OS_X, pxy(27) - OS_Y, 372, 164);
     card_fill(x0, 27, x0 + 371, 190, OS_BLACK, 0, last);
     card_fill(x0 + 2, 29, x0 + 369, 188, OS_WHITE, 0, last);
-    for(int i = 0; i < 3; i++) {
-        int x = x0 + 6 + 121 * i, w = os_text_width(OSF_MENU, name[i]);
-        card_frame(x, 31, x + 117, 51, i == tab, 0, last);
-        os_text(pxx(x + (118 - w) / 2), pxy(33), OSF_MENU, i == tab ? OS_BLACK : GREY, name[i]);
+    for(int i = 0; i < TABS; i++) {
+        int x = x0 + 5 + 91 * i, w = os_text_width(OSF_MENU, name[i]);
+        card_frame(x, 31, x + 88, 51, i == tab, 0, last);
+        os_text(pxx(x + (89 - w) / 2), pxy(33), OSF_MENU, i == tab ? OS_BLACK : GREY, name[i]);
     }
     for(int i = 0; i < n; i++) {
         bool const on = i == sel;
@@ -1598,7 +1624,7 @@ static void sheet_draw(int tab, cell_t const *c, int n, int sel)
             card_text(x + 10 + k, y + 4, 162 - k, OS_BLACK, false, TR(c[i].text), 0, last);
         }
     }
-    card_hints(tab == 0 ? add : tab == 1 ? line : page);
+    card_hints(tab == 0 ? add : tab == 1 ? line : tab == 2 ? page : study);
 }
 
 /* the choice taken, 0: none */
@@ -1627,7 +1653,7 @@ static int sheet(void)
             if(sel >= step) sel -= step;
             else { sel += (n - 1) / step * step; if(sel >= n) sel -= step; }
         }
-        if(k == K_NEXTTAB || k == K_PREVTAB) { tab = (tab + (k == K_NEXTTAB ? 1 : 2)) % 3; n = sheet_cells(tab, c); sel = 0; }
+        if(k == K_NEXTTAB || k == K_PREVTAB) { tab = (tab + (k == K_NEXTTAB ? 1 : TABS - 1)) % TABS; n = sheet_cells(tab, c); sel = 0; }
     }
     sheet_open = false;
     if(id && !tab) last_add = (int8_t)sel;
@@ -1668,7 +1694,258 @@ static void tools(void)
     case T_MEMOS: memo_list(); break;
     case T_NOMEMOS: if(sure("Delete all memos?")) for(int i = 0; i < pg->n; i++) { free(pg->ln[i]->memo); pg->ln[i]->memo = NULL; pg->dirty = true; } break;
     case T_SETTINGS: settings_menu(draw_page); break;
+    case T_NOTE: rich_new(NL_TEXT); break;
+    case T_FORMULA: rich_new(NL_FORMULA); break;
+    case T_KIND: rich_new(-1); break;
+    case T_TABLE: rich_add(NOTE_TABLE, sizeof NOTE_TABLE - 1, 2, true); break;
+    case T_FIG: rich_fig(); break;
+    case T_CODE: rich_add(NOTE_CODE, sizeof NOTE_CODE - 1, 8, true); break;
+    case T_EDIT: rich_edit(0); break;
+    case T_STYLE: rich_look(); break;
+    case T_CONTENTS: contents(); break;
+    case T_COVER: cover_page(!covered); break;
     }
+}
+
+//--- EACT4: a note line's own jobs --------------------------------------------------------------
+
+static bool rich_set(g4line_t *l, char const *b, int n)
+{
+    uint8_t *d = n ? malloc((size_t)n) : NULL;
+    if(n && !d) return false;
+    if(n) memcpy(d, b, (size_t)n);
+    free(l->data);
+    l->data = d;
+    l->len = (uint32_t)n;
+    changed(l);
+    return true;
+}
+/* (textedit.c, on a pause: the line has the text as it is, the page is saved) */
+static g4line_t *editing;
+static void rich_keep(char const *b, int n) { if(rich_set(editing, b, n)) page_idle(); }
+
+/* CUR's text in the editor; more than one line of it afterwards: a line of the page each */
+static void rich_edit(int at)
+{
+    g4line_t *l = CUR;
+    int n = (int)l->len;
+    char *b = malloc((size_t)n + 1);
+    if(!b) { popup_message("Memory ERROR", NULL, draw_page); return; }
+    memcpy(b, l->data ? (void *)l->data : "", (size_t)n);
+    b[n] = 0;
+    int const kind = note_kind(b, n);
+    editing = l;
+    ted_more = note_more(b, n);
+    keypad_mod_lock(false);
+    os_mod_own = false;
+    if(ted_part(TR(kind >= NL_FORMULA && kind <= NL_LEARN ? "LaTeX" : kind >= 0 ? "Text and LaTeX" : *b == '|' ? "Table" : b[3] == 'c' ? "Code" : "Drawing"), &b, &n, at, rich_keep)) leave_home = true;
+    ted_more = NULL;
+    os_mod_own = true;
+    vars_app_hook(page_idle);
+    while(n && b[n - 1] == '\n') n--;
+    if((uint32_t)n != l->len || memcmp(b, l->data, (size_t)n)) {
+        int i = note_split(b, n), to = pg->cur;
+        bool ok = rich_set(l, b, i);
+        while(ok && i < n) {
+            int const k = note_split(b + i + 1, n - i - 1);
+            if(!(ok = g4_insert(pg, to + 1, g4_rich(b + i + 1, k)))) break;
+            to++;
+            i += k + 1;
+        }
+        if(!ok) {                           /* (what didn't fit stays in the last line: nothing typed is lost) */
+            rich_set(pg->ln[to], b + i - (int)pg->ln[to]->len, n - i + (int)pg->ln[to]->len);
+            full();
+        }
+        go(to, false);
+    }
+    if(!leave_home) note_look(b, n, NULL);
+    free(b);
+}
+static void rich_add(char const *b, int n, int at, bool edit)
+{
+    if(put_line(g4_rich(b, n)) && edit) rich_edit(at);
+}
+static int pick_kind(int now, int n)
+{
+    popitem_t it[NL_KINDS];
+    for(int i = 0; i < n; i++) it[i] = (popitem_t){ note_kinds[i], NULL, i == now ? POP_CHECK : 0 };
+    return popup_list("Note Line", it, n, now < 0 ? 0 : now, draw_page);
+}
+/* the number a numbered line gets: one more than the line before it has */
+static int next_number(int i)
+{
+    g4line_t const *l = i >= 0 ? pg->ln[i] : NULL;
+    return l && l->kind == G4_RICH && l->len && note_kind((char const *)l->data, (int)l->len) == NL_NUMBER ? atoi((char const *)l->data) + 1 : 1;
+}
+static void rich_new(int kind)
+{
+    static int last = NL_POINT;
+    int at, n;
+    if(kind < 0 && (kind = pick_kind(last, NL_KINDS)) < 0) return;
+    last = kind;
+    char const *t = note_new(kind, &at);
+    char num[16];
+    if(kind == NL_NUMBER) { snprintf(num, sizeof num, "%d. ", next_number(pg->cur) < 100 ? next_number(pg->cur) : 1); t = num; at = (int)strlen(t); }
+    n = (int)strlen(t);
+    rich_add(t, n, at, kind != NL_RULE && kind != NL_GAP);
+}
+static void rich_look(void)
+{
+    g4line_t *l = CUR;
+    int const kind = note_kind((char const *)l->data, (int)l->len);
+    if(kind < 0 || kind >= NL_DEF) { rich_edit(0); return; }
+    int const to = pick_kind(kind, NL_DEF);
+    if(to < 0 || to == kind) return;
+    int n;
+    char *b = note_as((char const *)l->data, (int)l->len, to, next_number(pg->cur - 1), &n);
+    if(b) rich_set(l, b, n);
+    free(b);
+}
+static void rich_fig(void)
+{
+    static int last;
+    popitem_t it[16];
+    int const n = note_nfigs();
+    for(int i = 0; i < n; i++) it[i] = (popitem_t){ note_figs[i], NULL, 0 };
+    int const r = popup_list("Drawing", it, n, last, draw_page);
+    if(r < 0) return;
+    last = r;
+    char const *t = note_fig(r);
+    rich_add(t, (int)strlen(t), r ? 0 : 11, r == 0);        /* (one to start from is looked at first) */
+}
+static bool any_rich(void) { for(int i = 0; i < pg->n; i++) if(pg->ln[i]->kind == G4_RICH) return true; return false; }
+static void cover_page(bool on)
+{
+    covered = on;
+    for(int i = 0; i < pg->n; i++) if(pg->ln[i]->piece) cudb_piece_cover(pg->ln[i]->piece, on);
+}
+/* OK with the answers covered: the next one, from this line on */
+static bool uncover(void)
+{
+    for(int k = 0; covered && k < pg->n; k++) {
+        int const i = (pg->cur + k) % pg->n;
+        if(pg->ln[i]->kind != G4_RICH || !piece_of(pg->ln[i]) || !cudb_piece_show(pg->ln[i]->piece)) continue;
+        if(i != pg->cur) go(i, false);
+        return true;
+    }
+    if(!covered) return false;
+    cover_page(false);                      /* (they are all out) */
+    return true;
+}
+static bool is_head(g4line_t const *l)
+{
+    return l->kind == G4_TEXT ? l->style == G4S_HEADING : l->kind == G4_RICH && l->len > 2 && l->data[0] == '#' && (l->data[1] == ' ' || (l->data[1] == '#' && l->data[2] == ' '));
+}
+static void head_text(g4line_t const *l, char *t, int size)
+{
+    if(l->kind == G4_TEXT) {
+        char *b = malloc((size_t)(2 * l->e->n + 1));
+        t[0] = 0;
+        if(b) { to_text(l->e, b); while((int)strlen(b) >= size) cudb_chop(b); strcpy(t, b); }
+        free(b);
+    }
+    else { int const k = l->data[1] == '#' ? 3 : 2; cudb_text((char const *)l->data + k, (int)l->len - k, t, size); }
+}
+static bool any_head(void) { for(int i = 0; i < pg->n; i++) if(is_head(pg->ln[i])) return true; return false; }
+static void contents(void)
+{
+    enum { MAX = 60 };
+    char (*t)[44] = malloc(MAX * sizeof *t);
+    popitem_t *it = calloc(MAX, sizeof *it);
+    int at[MAX], n = 0, now = 0;
+    for(int i = 0; t && it && i < pg->n && n < MAX; i++) if(is_head(pg->ln[i])) {
+        head_text(pg->ln[i], t[n], sizeof *t);
+        if(i <= pg->cur) now = n;
+        at[n] = i;
+        it[n] = (popitem_t){ t[n], NULL, POP_RAW };
+        n++;
+    }
+    int const r = n ? popup_list("Contents", it, n, now, draw_page) : -1;
+    if(r >= 0) { go(at[r], false); scroll = 1 << 20; }      /* (at the top of the screen, if the page is long enough) */
+    free(t);
+    free(it);
+}
+
+/* A link: "page:NAME#Heading" another page, and BACK comes back (open_page_file); the rest as in a note */
+#define TRAIL 8
+static struct { char name[G4E_NAME + 1]; int16_t line; } trail[TRAIL];
+static int ntrail;
+static char go_page[G4E_NAME + 1], go_head[44];
+static void go_heading(char const *w)
+{
+    for(int i = 0; w[0] && i < pg->n; i++) if(is_head(pg->ln[i])) {
+        char t[44];
+        head_text(pg->ln[i], t, sizeof t);
+        if(!strcmp(t, w)) { go(i, false); scroll = 1 << 20; return; }
+    }
+}
+static bool follow(char const *link)        /* true: the page is left for another */
+{
+    if(!strncmp(link, "page:", 5)) {
+        char const *const h = strchr(link + 5, '#');
+        int k = 0;
+        char path[24], name[G4E_NAME + 1];
+        for(char const *p = link + 5; *p && p != h && k < G4E_NAME; p++) name[k++] = (char)(*p >= 'a' && *p <= 'z' ? *p - 32 : *p);
+        name[k] = 0;
+        go_head[0] = 0;
+        if(h) cudb_text(h + 1, (int)strlen(h + 1), go_head, sizeof go_head);
+        if(!k || !strcmp(name, pg->name)) { go_heading(go_head); return false; }
+        snprintf(path, sizeof path, G4E_DIR "\\%s.G4E", name);
+        if(nest || strpbrk(name, "\\/.*?:") || file_size(path) < 0) { popup_message("There is no page", name, draw_page); return false; }
+        strcpy(go_page, name);
+        return true;
+    }
+    if(strncmp(link, "form:", 5) && strncmp(link, "solve:", 6) && strncmp(link, "search:", 7)) { popup_message("Can't open this", NULL, draw_page); return false; }
+    save();
+    vars_app_leave();
+    os_mod_own = false;
+    keypad_mod_lock(false);
+    char title[sizeof pg->title];
+    snprintf(title, sizeof title, "%s", pg->title);
+    os_back_to = title;
+    catalog_open_link(link);
+    os_back_to = NULL;
+    os_home_clear();                        /* (HOME comes back to the page, as from a strip) */
+    vars_app_leave();
+    vars_app_hook(page_idle);
+    os_mod_own = true;
+    return false;
+}
+/* a key on a note line; false: the page is left */
+static bool rich_key(g4line_t *l, int k)
+{
+    char link[CUDB_LINK];
+    if(k == K_EXE) { rich_edit(0); return true; }
+    if(k == K_OK && uncover()) return true;
+    if(k == K_FORMAT) { rich_look(); return true; }
+    if(k == K_DEL) { if(!l->len || sure("Delete?")) delete_line(pg->cur); return true; }
+    if(!piece_of(l)) return true;
+    int const got = cudb_piece_key(l->piece, k, link);
+    if(got == CP_LINK) return !follow(link);
+    if(got == CP_TAKEN) return true;
+    if(k == K_OK) rich_edit(0);
+    else if(rt_key(k)) return true;         /* (every line is laid out again when it is drawn) */
+    else if(k == K_LEFT || k == K_RIGHT) step(k == K_LEFT ? K_UP : K_DOWN);
+    return true;
+}
+/* the next key; until it comes the drawing the cursor is on moves */
+static int page_wait(void)
+{
+    g4line_t *l = CUR;
+    int y = TOP - scroll;
+    uint32_t last = cg_ms();
+    if(l->kind == G4_RICH && l->piece) while(cudb_piece_ms(l->piece)) {
+        if(y == TOP - scroll) for(int i = 0; i < pg->cur; i++) y += line_h(pg->ln[i]);
+        int const due = (int)(last + (uint32_t)cudb_piece_ms(l->piece) - cg_ms());
+        int const k = key_wait_timeout(due > 1 ? due : 1);
+        if(k >= 0) return k;
+        uint32_t const now = cg_ms();
+        int const end = y + cudb_piece_high(l->piece) - 1;
+        cudb_piece_tick(l->piece, (int)(now - last), y, BOT - 1);
+        last = now;
+        os_update_rows(pxy(y < TOP ? TOP : y), pxy(end < BOT ? end : BOT - 1), pxx(4), pxx(FR_W - 8));
+    }
+    return key_wait();
 }
 
 //--- Keys of a page -----------------------------------------------------------------------
@@ -1777,7 +2054,7 @@ static bool page_key(int k)
     switch(k) {
     case K_HOME: leave_home = true; return false;
     case K_BACK: return kind == G4_STRIP && live_key(l, k);     /* (a trace ends first) */
-    case K_TOOLS: tools(); return true;
+    case K_TOOLS: tools(); return !leave_home;
     case K_NEXTTAB: case K_PREVTAB:
         if(kind == G4_STRIP && live_key(l, k)) return true;
         swap_kind(k == K_NEXTTAB && kind != G4_CALC ? G4_CALC : G4_TEXT);
@@ -1791,6 +2068,10 @@ static bool page_key(int k)
     }
     case K_UP: case K_DOWN:
         if(sh) { keypad_mod_clear(); go(k == K_UP ? 0 : pg->n - 1, k == K_DOWN); return true; }
+        if(kind == G4_RICH) {               /* (one higher than the screen: down it first) */
+            int const over = line_h(l) - (BOT - TOP);
+            if(over > 0 && (k == K_UP ? inside > 0 : inside < over)) { inside += k == K_UP ? -40 : 40; if(inside < 0) inside = 0; return true; }
+        }
         if(ed && cu.e->parent && (k == K_UP ? m2_up(&cu) : m2_down(&cu))) return true;
         if(kind == G4_TEXT && !cu.e->parent) {
             text_rows(l->e, l->style, TEXT_W);
@@ -1803,6 +2084,7 @@ static bool page_key(int k)
     if(!ed) {
         if(k == K_SHIFT) { keypad_type(&cu, k); return true; }
         keypad_mod_clear();
+        if(kind == G4_RICH) return rich_key(l, k) && !leave_home;
         if(k == K_EXE || k == K_OK) {
             if(kind == G4_STRIP) strip_open(l);
             else if(kind == G4_PICTURE) show_picture(l);
@@ -1856,6 +2138,31 @@ typing:
     return true;
 }
 
+/* tests/eactnotetest.py: the page's rows from SIM_EACTSHOT px down, no line of them lit; "check": what in it can't be read, and its height */
+#ifdef M2_HOST
+static void page_shot(void)
+{
+    char const *s = getenv("SIM_EACTSHOT");
+    if(!s) return;
+    int y = TOP - atoi(s), high = 0;
+    char why[40];
+    for(int i = 0; i < pg->n; i++) high += line_h(pg->ln[i]);
+    if(!strcmp(s, "check")) {
+        for(int i = 0; i < pg->n; i++) if(pg->ln[i]->kind == G4_RICH && cudb_piece_wrong(piece_of(pg->ln[i]), why)) printf("WRONG line %d: %s\n", i + 1, why);
+        printf("HIGH %d\n", high);
+        exit(0);
+    }
+    os_clear();
+    for(int i = 0; i < pg->n; i++) { if(pg->ln[i]->kind == G4_RICH && y < BOT && y + line_h(pg->ln[i]) > TOP) rich_draw(pg->ln[i], y, false); y += line_h(pg->ln[i]); }
+    dupdate();
+    void sim_dump(void);
+    sim_dump();
+    exit(0);
+}
+#else
+static void page_shot(void) { }
+#endif
+
 /* pg on the screen until it is left; true: HOME */
 static bool edit_page(void)
 {
@@ -1865,16 +2172,19 @@ static bool edit_page(void)
     keypad_mod_lock(CUR->kind == G4_TEXT);
     leave_home = save_failed = false;
     letter_case = CASE_AUTO;
+    covered = false;
     scroll = 0;
-    go(at, true);
+    go(at, CUR->kind != G4_RICH);
+    if(go_head[0]) { go_heading(go_head); go_head[0] = 0; }
     vars_app_hook(page_idle);
     os_mod_own = true;
+    page_shot();
     key_wait_release();
     while(1) {
         draw_page();
         dupdate();
         os_shift_arrows = true;
-        int k = key_wait();
+        int k = page_wait();
         os_shift_arrows = false;
         if(!page_key(k)) break;
         if(leave_home) break;
@@ -1887,7 +2197,7 @@ static bool edit_page(void)
         if(pg->dirty) {
             /* never left with a page that is not in storage, unless told so */
             static char const *const c[2] = { "Stay", "Leave without saving" };
-            if(popup_ask("Not saved. Leave?", c, 2, draw_page) != 1) { save_failed = false; leave_home = false; return edit_page(); }
+            if(popup_ask("Not saved. Leave?", c, 2, draw_page) != 1) { save_failed = leave_home = false; go_page[0] = 0; return edit_page(); }
         }
         vars_app_hook(NULL);
     }
@@ -1989,7 +2299,7 @@ static void draw_card(int at, int x, int y, bool on)
     }
     else cudb_icon(5, x + 51, y + 9, false);
     if(at < 10) card_number(x + 6, y + 7, at, OS_BLACK, bg, 0, last);
-    card_text(x + 8, y + 36, 104, OS_BLACK, true, e ? e->title : TR(i == -1 ? "New Page" : "My Files"), 0, last);
+    card_text(x + 8, y + 36, 104, OS_BLACK, true, e ? e->title : i == -1 ? (lang_short("New Page") ? lang_short("New Page") : TR("New Page")) : TR("My Files"), 0, last);
     if(!e) snprintf(t, sizeof t, "%s", i == -1 ? "" : "PC, notes");
     else if(e->bad) snprintf(t, sizeof t, "Damaged");
     else if(!e->seen || e->lines < 0) snprintf(t, sizeof t, "%d KB", (int)((e->size + 1023) / 1024));
@@ -2021,7 +2331,7 @@ static void draw_list(void)
 static void select_name(char const *name) { for(int i = 0; i < nvis; i++) if(vis[i] >= 0 && !strcmp(pe[vis[i]].name, name)) lsel = i; }
 
 /* true: HOME */
-static bool open_page_file(char const *name)
+static bool open_one(char const *name, int line)
 {
     g4page_t p;
     int r = g4_load(name, &p);
@@ -2040,8 +2350,11 @@ static bool open_page_file(char const *name)
     }
     else if(r) { popup_message(why[r], NULL, draw_list); g4_page_free(&p); return false; }
     if(!p.title[0]) snprintf(p.title, sizeof p.title, "%s", name);
+    if(line >= 0 && line < p.n) p.cur = line;
     pg = &p;
+    go_page[0] = 0;
     bool home = edit_page();
+    if(go_page[0] && ntrail < TRAIL) { snprintf(trail[ntrail].name, sizeof trail[0].name, "%s", p.name); trail[ntrail++].line = (int16_t)p.cur; }
     pg = NULL;
     char last[G4E_NAME + 1];
     snprintf(last, sizeof last, "%s", p.name);
@@ -2049,6 +2362,27 @@ static bool open_page_file(char const *name)
     read_pages();
     filter();
     select_name(last);
+    return home;
+}
+
+/* name's page and those its links lead to; BACK goes back through them. true: HOME */
+static bool open_page_file(char const *name)
+{
+    char now[G4E_NAME + 1];
+    bool home;
+    int line = -1;
+    snprintf(now, sizeof now, "%s", name);
+    ntrail = 0;
+    while(1) {
+        go_page[0] = 0;
+        home = open_one(now, line);
+        line = -1;
+        if(home) break;
+        if(go_page[0]) snprintf(now, sizeof now, "%s", go_page);
+        else if(ntrail) { snprintf(now, sizeof now, "%s", trail[--ntrail].name); line = trail[ntrail].line; }
+        else break;
+    }
+    go_page[0] = go_head[0] = 0;
     return home;
 }
 
@@ -2206,6 +2540,18 @@ int g4e_fuzz(uint32_t seed, int count, char const *file)
             pg = &p;
             lines += p.n;
             for(int i = 0; i < p.n; i++) { go(i, true); draw_page(); }
+            for(int i = 0; i < p.n; i++) if(p.ln[i]->kind == G4_RICH && piece_of(p.ln[i])) {     /* what the keys do to a line of a note */
+                g4line_t *l = p.ln[i];
+                char why[40], link[CUDB_LINK];
+                static uint8_t const ks[] = { K_RIGHT, K_LEFT, K_OK, K_DOWN };
+                cudb_piece_wrong(l->piece, why);
+                for(int k = 0; k < 4; k++) cudb_piece_key(l->piece, ks[rnd() % 4], link);
+                cudb_piece_cover(l->piece, true);
+                cudb_piece_show(l->piece);
+                cudb_piece_draw(l->piece, 40, BOT - 1, true);
+                for(int k = NL_TEXT; k < NL_DEF; k++) { int o; free(note_as((char const *)l->data, (int)l->len, k, 1, &o)); }
+                note_split((char const *)l->data, (int)l->len);
+            }
             if(it % 8 == 0) for(int i = 0; i < p.n; i++) if(p.ln[i]->kind == G4_CALC) work_out(p.ln[i]);
             uint32_t m, m2;
             uint8_t *w = g4_build(&p, &m), *w2 = NULL;

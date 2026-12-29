@@ -25,14 +25,17 @@ void st_open(int f, bool interval);     /* OK on any other field */
 void st_value_set(int f);               /* st_value(f) was typed over */
 void st_choose(bool interval);          /* OK on the name line: the type menus */
 
+void st_result_text(double v, char *out, int size);     /* a result as the tests write it: 7.6372x10^-03 */
 /* what the Results tab shows after st_run */
 enum { SV_TEXT, SV_TABLE };
 extern int st_view;
 char const *st_run(bool interval);      /* NULL, or the OS's error */
 bool st_has_graph(void);
+char const *st_describe(int f);        /* what a row of the form is, for Input Descriptions; NULL: it says so itself */
 bool st_form_graphs(void);              /* the form's test has a graph */
 void st_table_draw(void);
 void st_table_key(int k);
+bool st_text_up(void);                  /* UP at the top of the lines: ANOVA's table again */
 void st_graph_open(void);
 void st_graph_draw(void);
 bool st_graph_key(int k);               /* false: leave the graph for the results */

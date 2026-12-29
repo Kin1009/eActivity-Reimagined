@@ -1,6 +1,7 @@
 /* CG100+: the symbolic core. See cas.h for the model. */
 #include "cas.h"
 #include "elog.h"
+#include "parts.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,12 +14,14 @@
 #define M_E 2.7182818284590452354
 #endif
 
-typedef struct { uint8_t type, sub; uint16_t n; uint32_t a; } cnode;
-typedef struct { int64_t p, q; } cnum;
+typedef cas_num_t cnum;
 
-static cnode *N;
-static uint16_t *K;
-static cnum *Q;
+cas_node_t *cas_nodes;              /* (cas.h reads these two; cas_core.c gives all three back) */
+uint16_t *cas_kids;
+cas_num_t *cas_nums;
+#define N cas_nodes
+#define K cas_kids
+#define Q cas_nums
 static int nn, nk, nq, NMAX, KMAX, QMAX;
 int cas_mem_hit;
 int cas_gen;                        /* PERF2: counts cas_reset()s: a kept cx is good while this is the same */                    /* PERF2: set (never cleared here) when the arena ran out: gt_exact_points redoes that point alone */
@@ -43,16 +46,29 @@ bool cas_init(int nodes, int kids, int nums)
     NMAX = nodes ? nodes : 12000;
     KMAX = kids ? kids : 30000;
     QMAX = nums ? nums : 4000;
-    N = malloc(NMAX * sizeof *N);
-    K = malloc(KMAX * sizeof *K);
-    Q = malloc(QMAX * sizeof *Q);
+    N = part_malloc(NMAX * sizeof *N);
+    K = part_malloc(KMAX * sizeof *K);
+    Q = part_malloc(QMAX * sizeof *Q);
     if(!N || !K || !Q) { free(N); free(K); free(Q); N = NULL; ELOG(elog_error, "no memory for symbolic maths"); return false; }
     cas_reset();
     return true;
 }
 
+/* V200STOP: AC while the work goes on (busy.c work_stop; the host harnesses have none): as out of memory, which every
+   caller gives up at. Whoever began the work says "Break" and drops what comes back */
+extern uint8_t work_on __attribute__((weak));
+bool work_look(void) __attribute__((weak));
+#ifndef __sh__
+#define STOPPED() (work_look && work_on && work_look())
+#else
+#define STOPPED() (work_on && work_look())
+#endif
+bool cas_stopped(void) { return STOPPED(); }
+#define FIRST_NODES 6           /* cas_reset()'s own (0, 1, -1, 2, 1/2) are always made */
+
 static cx mk(int type, int sub, int n, cx const *ch)
 {
+    if(STOPPED()) { cas_error = CAS_MEMORY; return ZERO; }
     if(nn >= NMAX || nk + n > KMAX) { cas_error = cas_mem_hit = CAS_MEMORY; return ZERO; }
     N[nn].type = type; N[nn].sub = sub; N[nn].n = n; N[nn].a = nk;
     for(int i = 0; i < n; i++) K[nk++] = ch[i];
@@ -61,6 +77,7 @@ static cx mk(int type, int sub, int n, cx const *ch)
 
 static cx mknum(int64_t p, int64_t q)
 {
+    if(nn >= FIRST_NODES && STOPPED()) { cas_error = CAS_MEMORY; return ZERO; }
     if(nn >= NMAX || nq >= QMAX) { cas_error = cas_mem_hit = CAS_MEMORY; return ZERO; }
     N[nn].type = C_NUM; N[nn].sub = 0; N[nn].n = 0; N[nn].a = nq;
     Q[nq].p = p; Q[nq].q = q; nq++;
@@ -70,11 +87,15 @@ static cx mknum(int64_t p, int64_t q)
 void cas_reset(void)
 {
     if(!N && !cas_init(0, 0, 0)) return;
+    /* V200CRASH: 0 is "no expression", and reads as the number 0 (its first): it was never filled in, so asking what an
+       expression that could not be read holds went wherever the memory said */
+    N[0] = (cas_node_t){ .type = C_NUM };
     nn = 1; nk = 0; nq = 0;
     cas_gen++;
     cas_error = CAS_OK;
     cas_why = NULL;
     mknum(0, 1); mknum(1, 1); mknum(-1, 1); mknum(2, 1); mknum(1, 2);
+    N[0] = N[1];        /* V200FMOPTS: "no result" (0) looked at by mistake reads as the number 0, not as whatever lay in the memory */
 }
 
 /* V110FMMECH: what was built since the mark goes, except v: a long solution (letters in every value) filled the arena.
@@ -103,7 +124,7 @@ void cas_keep(cas_mark_t m, cx *v, int n)
     nk = m.k; nq = m.q; nn = m.n;
     for(int x = m.n; x < top; x++) {
         if(!(keep_bits[(x - m.n) >> 5] >> ((x - m.n) & 31) & 1)) continue;
-        cnode c = N[x];
+        cas_node_t c = N[x];
         if(c.type == C_NUM || c.type == C_FLT) { Q[nq] = Q[c.a]; c.a = nq++; }
         else { int a = nk; for(int i = 0; i < c.n; i++) { int k = K[c.a + i]; K[nk++] = MOVED(k); } c.a = a; }
         N[nn++] = c;
@@ -117,8 +138,8 @@ void cas_keep(cas_mark_t m, cx *v, int n)
 
 static int64_t gcd64(int64_t a, int64_t b)
 {
-    if(a < 0) a = -a;
-    if(b < 0) b = -b;
+    if(a < 0) a = (int64_t)-(uint64_t)a;       /* (the lowest number has no opposite: it stays) */
+    if(b < 0) b = (int64_t)-(uint64_t)b;
     while(b) { int64_t t = a % b; a = b; b = t; }
     return a;
 }
@@ -126,8 +147,8 @@ static int64_t gcd64(int64_t a, int64_t b)
 /* r = a op b in lowest terms; false on overflow */
 static bool q_norm(cnum *r, int64_t p, int64_t q)
 {
-    if(q == 0) return false;
-    if(q < 0) { if(p == INT64_MIN || q == INT64_MIN) return false; p = -p; q = -q; }
+    if(q == 0 || p == INT64_MIN || q == INT64_MIN) return false;        /* (V200CRASH: it has no opposite, and -1 into it traps) */
+    if(q < 0) { p = -p; q = -q; }
     int64_t g = gcd64(p, q);
     if(g > 1) { p /= g; q /= g; }
     r->p = p; r->q = q;
@@ -165,6 +186,15 @@ cx c_rat(int64_t p, int64_t q)
 }
 cx c_int(int64_t n) { return c_rat(n, 1); }
 
+/* EDXFIX9: v to sf significant figures, a half away from 0. HALF_UP: 2.675 is a hair less in binary, and printf takes
+   an exact half to the even digit (11.25: 11.2) */
+double c_sf(double v, int sf)
+{
+    if(v == 0 || !isfinite(v)) return v;
+    int d = sf - 1 - (int)floor(log10(fabs(v)));
+    double p = pow(10, abs(d));
+    return d < 0 ? round(v / p * HALF_UP) * p : round(v * p * HALF_UP) / p;
+}
 cx c_flt(double d)
 {
     if(nn >= NMAX || nq >= QMAX) { cas_error = cas_mem_hit = CAS_MEMORY; return ZERO; }
@@ -185,10 +215,6 @@ static bool isnum(cx a) { return T(a) == C_NUM || T(a) == C_FLT; }
 
 cx c_sym(int s) { return mk(C_SYM, s, 0, NULL); }
 
-int c_type(cx a) { return T(a); }
-int c_kind(cx a) { return N[a].sub; }
-int c_n(cx a) { return (T(a) <= C_SYM) ? 0 : NC(a); }
-cx c_arg(cx a, int i) { return CH(a, i); }
 bool c_rational(cx a, int64_t *p, int64_t *q)
 {
     if(T(a) != C_NUM) return false;
@@ -548,6 +574,18 @@ cx c_pow(cx a, cx b)
         if(T(b) == C_FN && N[b].sub == F_LN) return CH(b, 0);
         if(T(b) == C_MUL && NC(b) == 2 && T(CH(b, 0)) == C_NUM && T(CH(b, 1)) == C_FN && N[CH(b, 1)].sub == F_LN)
             return c_pow(CH(CH(b, 1), 0), CH(b, 0));
+        /* V200AQAMATHS: a sum of logs of numbers, as ln(10/3) = ln 2+ln 5-ln 3: the number (a gradient was left 6e^(ln(10/3))) */
+        if(T(b) == C_ADD && NC(b) <= 8) {
+            cx v[8];
+            int n = NC(b), i = 0;
+            for(; i < n; i++) {
+                cx t = CH(b, i), k = 0;
+                if(T(t) == C_MUL && NC(t) == 2 && T(CH(t, 0)) == C_NUM) { k = CH(t, 0); t = CH(t, 1); }
+                if(T(t) != C_FN || N[t].sub != F_LN || T(CH(t, 0)) != C_NUM) break;
+                v[i] = k ? c_pow(CH(t, 0), k) : CH(t, 0);
+            }
+            if(i == n) return c_prod(v, n);
+        }
     }
     cx v[2] = { a, b };
     return mk(C_POW, 0, 2, v);
@@ -640,8 +678,9 @@ cx c_fn(int f, cx a)
     }
     /* odd and even functions: the sign comes out */
     static uint8_t const parity[F_COUNT] = { 1, 2, 1, 1, 0, 1, 1, 2, 1, 1, 0, 1, 0, 2, 0 };   /* 1 odd, 2 even */
-    if(parity[f] && negative_lead(a)) {
-        cx r = c_fn(f, c_neg(a));
+    cx m = parity[f] && negative_lead(a) ? c_neg(a) : 0;
+    if(m && !negative_lead(m)) {                        /* EDXFIX9: (2-3x)/(2x+2) leads with a minus either way: round for ever */
+        cx r = c_fn(f, m);
         return parity[f] == 1 ? c_neg(r) : r;
     }
     if(f <= F_TAN && pi_multiple(a, &p, &q) && 12 % q == 0) {
@@ -743,12 +782,13 @@ double cas_eval(cx a, double const *sv)
     case C_ADD: { double s = 0; for(int i = 0; i < NC(a); i++) s += cas_eval(CH(a, i), sv); return s; }
     case C_MUL: { double s = 1; for(int i = 0; i < NC(a); i++) s *= cas_eval(CH(a, i), sv); return s; }
     case C_POW: {
+        if(STOPPED()) return NAN;
         double b = cas_eval(CH(a, 0), sv), e = cas_eval(CH(a, 1), sv);
         int64_t p, q;
         /* an odd root of a negative number is real: (-8)^(1/3) = -2 */
         if(b < 0 && c_rational(CH(a, 1), &p, &q) && q % 2 == 1) return ((p % 2) ? -1 : 1) * pow(-b, e);
         return pow(b, e); }
-    case C_FN: return fn_eval(N[a].sub, cas_eval(CH(a, 0), sv));
+    case C_FN: return STOPPED() ? NAN : fn_eval(N[a].sub, cas_eval(CH(a, 0), sv));
     }
     return NAN;
 }
@@ -828,8 +868,10 @@ int cas_text(cx a, char *out, int size)
 //--- Ans ---------------------------------------------------------------------------
 /* A symbolic answer outlives cas_reset() as bytes: preorder type, sub, n,
    16 bytes for a number, then the operands. */
-static uint8_t ans_buf[4096];
-static int ans_len = -1;            /* -1: Ans is the evaluator's number; -2: too large to keep */
+uint8_t cas_ans_buf[4096];          /* (kept while this part is closed: variables are the core's) */
+int cas_ans_len = -1;               /* -1: Ans is the evaluator's number; -2: too large to keep */
+#define ans_buf cas_ans_buf
+#define ans_len cas_ans_len
 cx (*cas_number_ans)(void);
 
 static int save(cx a, int at)
@@ -872,7 +914,6 @@ void cas_set_ans(cx a)
     ans_len = a ? save(a, 0) : -1;
     if(a && ans_len < 0) ans_len = -2;
 }
-bool cas_ans_symbolic(void) { return ans_len != -1; }
 
 static cx ans(void)
 {
@@ -885,7 +926,17 @@ static char const *ps;
 static cx p_rel(void);
 static cx p_sum(void);
 
-static void syntax(void) { if(!cas_error) cas_error = CAS_SYNTAX; }
+static bool unread;                 /* V200CRASH: what stopped the reading was the typing: 1/() is a Syntax ERROR, not 1/0 */
+static void syntax(void) { if(!cas_error) { cas_error = CAS_SYNTAX; unread = true; } }
+static cx read_all(void)
+{
+    bool was = unread;
+    unread = false;
+    cx v = p_rel();
+    if(unread && cas_error == CAS_MATH) { cas_error = CAS_SYNTAX; cas_why = NULL; }
+    unread = was;
+    return v;
+}
 
 static cx p_number(void)
 {
@@ -953,6 +1004,9 @@ static cx p_primary(void)
     if(eat("sec(")) { cx a = p_rel(); close_paren(); return c_pow(c_fn(F_COS, a), MINUS1); }
     if(eat("cosec(")) { cx a = p_rel(); close_paren(); return c_pow(c_fn(F_SIN, a), MINUS1); }
     if(eat("cot(")) { cx a = p_rel(); close_paren(); return c_div(c_fn(F_COS, a), c_fn(F_SIN, a)); }
+    if(eat("sech(")) { cx a = p_rel(); close_paren(); return c_pow(c_fn(F_COSH, a), MINUS1); }     /* V200AQAFM */
+    if(eat("cosech(")) { cx a = p_rel(); close_paren(); return c_pow(c_fn(F_SINH, a), MINUS1); }
+    if(eat("coth(")) { cx a = p_rel(); close_paren(); return c_div(c_fn(F_COSH, a), c_fn(F_SINH, a)); }
     if(eat("log(")) { cx a = p_rel(); close_paren(); return c_div(c_fn(F_LN, a), c_fn(F_LN, c_int(10))); }
     if(eat("logb(") || eat("root(")) {
         bool root = ps[-2] == 't';
@@ -1135,7 +1189,7 @@ static cx p_rel(void)
 cx cas_parse_arg(char const **s)
 {
     ps = *s;
-    cx v = p_rel();
+    cx v = read_all();
     *s = ps;
     return cas_error ? 0 : v;
 }
@@ -1143,7 +1197,7 @@ cx cas_parse_arg(char const **s)
 cx cas_parse(char const *ascii)
 {
     ps = ascii;
-    cx v = p_rel();
+    cx v = read_all();
     if(*ps) syntax();
     return cas_error ? 0 : v;
 }
@@ -1345,11 +1399,16 @@ int cas_poly(cx a, int s, cx *c, int max_deg)
 //--- Working (K3) ------------------------------------------------------------------------
 
 static struct { char label[72]; cx a; char txt[100]; cx ref[CAS_WORK_REFS]; } work[CAS_WORK_MAX];
-static int nwork;
+int cas_nwork;
+#define nwork cas_nwork
 static bool work_asis[CAS_WORK_MAX];        /* NOV0FIX3 */
 void cas_work_mark_asis(void) { if(nwork > 0) work_asis[nwork - 1] = true; }
 bool cas_work_asis(int i) { return i >= 0 && i < nwork && work_asis[i]; }
-void cas_work_reset(void) { nwork = 0; }
+bool cas_work_lower;                    /* CRITCALCFIX: cas.h */
+/* (as m2_shown_letter with Lowercase Letters: X, E, I and R stay) */
+bool cas_work_consts;                   /* CRITCALCFIX: cas.h */
+char cas_letter(int s) { return cas_work_lower && !(cas_work_consts && s < 3) && s != 23 && s != 4 && s != 8 && s != 17 ? 'a' + s : 'A' + s; }
+bool cas_work_radians;                  /* CRITCALCFIX: cas.h */
 void cas_work(char const *label, cx a)
 {
     if(nwork >= CAS_WORK_MAX) return;
@@ -1358,7 +1417,7 @@ void cas_work(char const *label, cx a)
     work[nwork].label[i] = 0;
     work[nwork].txt[0] = 0;
     work_asis[nwork] = false;
-    work[nwork++].a = a;
+    work[nwork++].a = cas_work_radians && a ? cas_unit_value(a) : a;
 }
 /* UX4: a line written as taught (Casio text with the marks of cas.h), values in ref[] */
 void cas_work_text(char const *label, char const *txt, cx const *ref, int nref)
@@ -1368,7 +1427,7 @@ void cas_work_text(char const *label, char const *txt, cx const *ref, int nref)
     int i = 0;
     for(; txt[i] && i < (int)sizeof work[0].txt - 1; i++) work[nwork - 1].txt[i] = txt[i];
     work[nwork - 1].txt[i] = 0;
-    for(int k = 0; k < nref && k < CAS_WORK_REFS; k++) work[nwork - 1].ref[k] = ref[k];
+    for(int k = 0; k < nref && k < CAS_WORK_REFS; k++) work[nwork - 1].ref[k] = cas_work_radians ? cas_unit_value(ref[k]) : ref[k];
 }
 char const *cas_work_txt(int i) { return work[i].txt; }
 cx cas_work_ref(int i, int k) { return k < CAS_WORK_REFS ? work[i].ref[k] : 0; }
@@ -1380,63 +1439,3 @@ cx cas_work_expr(int i) { return work[i].a; }
 
 bool cas_show_ascending;      /* cas_show.c: series in rising powers */
 bool cas_show_recip;          /* V1TRIG: cas_show.c writes sin, cos powers as sec, cosec, tan, cot; cas_trig.c's identities */
-
-/* SAVE1: the symbolic Ans in CG100P.VAR (vars.c calls these). The bytes are
-   ans_buf's, a number's p and q little-endian; a restore walks them first
-   (types, operand counts, sizes, depth) and keeps nothing it cannot read whole. */
-static int64_t ans_i64(uint8_t const *b) { uint64_t v = 0; for(int k = 7; k >= 0; k--) v = v << 8 | b[k]; return (int64_t)v; }
-
-/* power: the operand is an exponent (kept small: the display works out degrees in int) */
-static int ans_check_in(uint8_t const *b, int len, int at, int depth, bool power)
-{
-    if(depth > 60 || at < 0 || at + 4 > len) return -1;
-    int t = b[at], sub = b[at + 1], n = b[at + 2] | b[at + 3] << 8;
-    at += 4;
-    if(t == C_NUM || t == C_FLT) {
-        if(at + 16 > len) return -1;
-        if(t == C_NUM) {
-            int64_t p = ans_i64(b + at), q = ans_i64(b + at + 8), lim = power ? 1000 : (int64_t)1 << 53;
-            if(q <= 0 || p > lim || p < -lim || q > lim) return -1;
-        }
-        else if(power) return -1;
-        return at + 16;
-    }
-    if(t == C_SYM) return n == 0 && sub < S_COUNT ? at : -1;
-    if(t > C_LIST || n > 64 || (t == C_FN && (n != 1 || sub >= F_COUNT)) || (t == C_POW && n != 2)
-       || (t == C_REL && (n != 2 || sub > R_NE)) || ((t == C_MUL || t == C_ADD) && n < 1)) return -1;
-    for(int i = 0; i < n && at >= 0; i++) at = ans_check_in(b, len, at, depth + 1, t == C_POW && i == 1);
-    return at;
-}
-static int ans_check(uint8_t const *b, int len, int at, int depth) { return ans_check_in(b, len, at, depth, false); }
-
-/* this machine's numbers to little-endian or back (the same reversal) */
-static void ans_order(uint8_t *b, int len, int at)
-{
-    uint16_t one = 1;
-    if(*(uint8_t *)&one == 1) return;
-    while(at >= 0 && at + 4 <= len) {
-        int t = b[at];
-        at += 4;
-        if(t == C_NUM || t == C_FLT) {
-            for(int h = 0; h < 16; h += 8)
-                for(int k = 0; k < 4; k++) { uint8_t x = b[at + h + k]; b[at + h + k] = b[at + h + 7 - k]; b[at + h + 7 - k] = x; }
-            at += 16;
-        }
-    }
-}
-
-int cas_ans_export(uint8_t *out, int size)
-{
-    if(ans_len <= 0 || ans_len > size) return 0;
-    memcpy(out, ans_buf, ans_len);
-    ans_order(out, ans_len, 0);
-    return ans_len;
-}
-
-void cas_ans_import(uint8_t const *d, int n)
-{
-    if(n <= 0 || n > (int)sizeof ans_buf || ans_check(d, n, 0, 0) != n) return;     /* checked as stored (little-endian) */
-    memcpy(ans_buf, d, n);
-    ans_order(ans_buf, n, 0);
-    ans_len = n;
-}

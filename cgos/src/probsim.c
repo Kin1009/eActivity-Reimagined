@@ -247,12 +247,12 @@ static void draw_list(void)
     blank();
     status(NULL);
     put(0, 24, OSF_MATH, BLUE, "Probability Sim");
-    for(int k = 0; k < 3; k++) {
-        int i = ltop + k, y = 48 + 48 * k;
+    for(int i = ltop, y = 48; i < A_N && page_row(y, 48, 48, TO_TABS); i++, y += 48, page_row_end()) {
         bool s = i == act;
         int x1 = list_end(true);              /* V101FIX */
         if(s) { bar(0, y, x1, y + 47, OS_BLACK); theme_sel_rect(FR_X, FR_Y + y, FR_X + x1, FR_Y + y + 47); }
-        put(18, y + 15, OSF_MENU, s ? OS_WHITE : OS_BLACK, act_name[i]);
+        menu_number(y, 48, i, s);
+        put(MENU_X, y + 15, OSF_MENU, s ? OS_WHITE : OS_BLACK, act_name[i]);
         part(at_right(304), y, &img_ps_icons, 0, 48 * (i + (s ? A_N : 0)), 72, 48);
     }
     scrollbar(A_N, 3, ltop);
@@ -271,8 +271,8 @@ static void draw_setup(void)
     blank();
     status(NULL);
     put(0, 24, OSF_MATH, BLUE, act_name[act]);
-    for(int slot = 0; slot < 6 && *t + slot < n; slot++) {
-        int i = *t + slot, y = 48 + 24 * slot, f = act_fields[act][i];
+    for(int i = *t, y = 48; i < n && page_row(y, 24, 48, TO_TABS); i++, y += 24, page_row_end()) {
+        int f = act_fields[act][i];
         bool sel = i == *r;
         if(f == F_EXEC) {
             part(at_right(288), y, &img_dist_execute, 0, sel ? 24 : 0, 92, 24);
@@ -307,6 +307,7 @@ static bool number_panel(char const *title, int lo, int hi, int maxlen, int32_t 
             m2_clear(e);
             c.e = e; c.pos = 0;
             m2_insert_char(&c, '0' + first);
+            os_typed();
             first = -1;
         }
         else if(!e->n && !np_empty) {
@@ -634,9 +635,11 @@ static void simulate(int n, bool again)
     }
     int done = 0, start = ntrial;
     bool anim = set_get(SI_ANIM) && n > 0 && !none_left();
+    work_begin();                   /* V200STOP */
+    work_icon_own();
     run_start(again);
     run_view = run_busy = true;
-    for(; done < n && !none_left(); done++) {
+    for(; done < n && !none_left() && !(done && work_stop()); done++) {
         one_trial(res + per * ntrial);
         PS_LOG(run_act, res + per * ntrial, per);
         ntrial++;
@@ -644,22 +647,25 @@ static void simulate(int n, bool again)
         if(done == 0 && anim) play_anim(res + per * (ntrial - 1));
         run_step(done + 1, n);
     }
-    if(n > 1 && done && PS_WATCH()) PS_WAIT(300);      /* (the last frame stays a while before the Result: measured) */
+    int how = work_end();
+    if(n > 1 && !how && done && PS_WATCH()) PS_WAIT(300);      /* (the last frame stays a while before the Result: measured) */
 #ifndef M2_HOST
-    if(anim) keys_update();     /* (a key pressed during the animation does nothing, as on the OS: its press is taken here) */
+    if(anim) os_keys_taken();   /* (a key pressed during the animation does nothing, as on the OS: its press is taken here) */
 #endif
     {
         /* (what the table showed at the last refresh, drawn or not) */
         static uint8_t const every[4] = { 1, 20, 50, 0 };
         int e = every[run_su.refresh & 3];
         shown = start + (e ? done - done % e : 0);
+        if(how) shown = ntrial;     /* (measured: AC: every trial done is in the table) */
     }
     run_view = run_busy = false;
     ttop = ntrial > 5 ? ntrial - 5 : 0;
     /* the bag or the deck is empty (Replacement Off), or 9999 in all: the OS stops there; behind
        its message, the result with this run's count in its box when it drew any (measured) */
     counted = done;
-    if(done < n) popup_message(run_act == A_MARBLE ? "No More Marbles" : "No More Cards", NULL, draw_stopped);
+    if(how) work_break(how, draw_stopped);
+    else if(done < n) popup_message(run_act == A_MARBLE ? "No More Marbles" : "No More Cards", NULL, draw_stopped);
     else if(done < want) popup_message("Too Many Trials", "Max: 9999", draw_stopped);
 }
 
@@ -887,13 +893,15 @@ static void draw_table(void)
     int y0 = 62, y1 = 62 + 24 * (rows ? rows : 1) - 7;
     int xr = wide ? 342 - 41 * (6 - ncol) : 166 + 71 * (ncol - 1);
     bool top = ttop == 0, bottom = ttop + rows == nt;
+    int seen = rows;
+    if(os_extras && !bottom) { y1 = TABS_END; seen = nt - ttop; }      /* V200EDGES: the next row, cut above the tabs */
     bracket(14, y0, y1, 1, top, bottom);
     bracket(xr, y0, y1, -1, top, bottom);
     if(!rows) return;
     /* the values' cells: centred on their column, right-aligned */
     int k = run_act == A_COIN && run_su.coins == 1 ? 4 : run_act == A_DICE || wide ? 2 : run_act == A_CARD ? 3 : 1;
-    for(int r = 0; r < rows; r++) {
-        int i = ttop + r, y = 62 + 24 * r;
+    for(int r = 0, y = 62; r < seen && page_row(y, 24, 62, TO_TABS); r++, y += 24, page_row_end()) {
+        int i = ttop + r;
         uint8_t const *tr = res + per * i;
         char t[16];
         snprintf(t, sizeof t, "%d", i + 1);
@@ -980,7 +988,10 @@ static bool an_first;
 static void an_at(int ms)
 {
     int d = (int)(an_t0 + (uint32_t)(ms - an_off) - cg_ms());
-    if(d > 0) PS_WAIT(d);
+#ifndef M2_HOST
+    for(; d > 20 && !work_halted(); d = (int)(an_t0 + (uint32_t)(ms - an_off) - cg_ms())) PS_WAIT(20);     /* V200STOP: AC ends it */
+#endif
+    if(d > 0 && !work_halted()) PS_WAIT(d);
 }
 
 /* the animation's panel: a black frame with a shadow right and below, white inside (measured) */
@@ -999,6 +1010,7 @@ static void an_panel(void)
         bar(r[1], r[0], r[2], r[0], OS_BLACK);
         if(r[3]) { bar(r[2] + 1, r[0], r[3] - 1, r[0], OS_WHITE); bar(r[3], r[0], r[4], r[0], OS_BLACK); }
     }
+    theme_shadow_rect(FR_X + 113, FR_Y + 25, FR_X + 271, FR_Y + 192);
 }
 
 /* a sprite (probsim_anim.h's run-length code) with its top left at (x, y); ink >= 0: in that colour;
@@ -1033,7 +1045,7 @@ static void an_frame(int ms)
 /* frames of sprites at their times, up to (not at) ms */
 static void an_puts(psa_put_t const *f, int ms)
 {
-    for(; f->spr >= 0 && f->ms < ms; f++) {
+    for(; f->spr >= 0 && f->ms < ms && !work_halted(); f++) {
         an_frame(f->ms);
         an_spr(f->spr, f->x, f->y);
         dupdate();
@@ -1129,11 +1141,7 @@ static void play_anim(uint8_t const *t)
     switch(run_act) {
     case A_COIN: {
         psa_coin_t const *c = &psa_coin;
-        for(int k = 0; psa_coin_fly[k].ms < c->face_ms; k++) {
-            an_frame(psa_coin_fly[k].ms);
-            an_spr(psa_coin_fly[k].spr, psa_coin_fly[k].x, psa_coin_fly[k].y);
-            dupdate();
-        }
+        an_puts(psa_coin_fly, c->face_ms);  /* (up to its { -1 }: without one the toss read on past the table and hung) */
         an_frame(c->face_ms);
         for(int i = 0; i < run_su.coins; i++) an_spr(t[i] ? c->tails : c->heads, c->x, c->ys[run_su.coins - 1][i]);
         dupdate();
@@ -1160,7 +1168,7 @@ static void play_anim(uint8_t const *t)
     }
     case A_MARBLE: {
         psa_marb_t const *m = &psa_marb;
-        for(int k = 0; k < m->n; k++) {
+        for(int k = 0; k < m->n && !work_halted(); k++) {
             an_frame(m->fr[k][1]);
             if(m->fr[k][0] >= 0) an_spr(m->marble[t[0]], m->x, m->fr[k][0]);
             an_spr(m->bag, m->bag_x, m->bag_y);
@@ -1175,7 +1183,7 @@ static void play_anim(uint8_t const *t)
         int n = run_su.sections;
         double w = 360.0 / n, start = w / 2, rot = 355 + w * (t[0] - 1);
         int k = (int)((rot - 25) / 10), f0 = psa_spin.first[n - 2], j;
-        for(j = 0; j <= k + 5; j++) {
+        for(j = 0; j <= k + 5 && !work_halted(); j++) {
             an_frame(f0 + j * 41 / 4);
             an_spin(j <= k ? start + (rot - 25) * j / k : start + rot - 25 + 5 * (j - k));
             dupdate();
@@ -1192,7 +1200,7 @@ static void play_anim(uint8_t const *t)
         /* (the half-way frames shorter than the whole ones by d ms; one-digit numbers a little faster) */
         int d = K > 4 ? 20 : 5 * (K - 1), quick = run_su.end < 10 ? 8 * (K - 1) : 0;
         int first = r->first[K - 1], last = r->last[K - 1] - quick, two = 2 * (last - first) + d;
-        for(int j = 0; j < 24; j++) {
+        for(int j = 0; j < 24 && !work_halted(); j++) {
             an_frame(first + (two * j / 23 - (j & 1) * d) / 2);
             an_spr(p[0], p[1], p[2]);
             for(int i = 0; i < K; i++) {
@@ -1462,8 +1470,8 @@ static void store_screen(void)
         int k = key_wait();
         int n = st_n + 1;
         if(k == K_HOME) { go_home = true; return; }
-        if(k == K_UP) st_row = (st_row + n - 1) % n;
-        else if(k == K_DOWN) st_row = (st_row + 1) % n;
+        if(k == K_UP) st_row = list_step(k, st_row, n);
+        else if(k == K_DOWN) st_row = list_step(k, st_row, n);
         else if(k == K_BACK || k == K_PREVTAB) return;
         else if(k == K_OK || k == K_EXE) {
             if(st_row == st_n) { st_execute(); return; }
@@ -1634,8 +1642,8 @@ static void bias_screen(void)
             continue;
         }
         if(d >= 0 || dot) { bi_buf[0] = dot ? '.' : '0' + d; bi_len = bi_cur = 1; }
-        else if(k == K_UP) bi_row = (bi_row + n - 1) % n;
-        else if(k == K_DOWN) bi_row = (bi_row + 1) % n;
+        else if(k == K_UP) bi_row = list_step(k, bi_row, n);
+        else if(k == K_DOWN) bi_row = list_step(k, bi_row, n);
         else if(k == K_RIGHT || k == K_LEFT) {
             int c = bi_row * cols + bi_col + (k == K_RIGHT ? 1 : -1);
             c = (c + n * cols) % (n * cols);
@@ -1747,10 +1755,11 @@ static void list_tab(void)
     while(!go_home && tab == 0) {
         draw_list();
         dupdate();
-        int k = tab_key();
+        int k = tab_key(), num = menu_num_key(k, A_N);
+        if(num >= 0) { act = num; k = K_EXE; }
         if(k == K_HOME || (k == K_BACK && os_from_search)) { go_home = true; return; }     /* V110SEARCH: opened from HOME's search: BACK here is the results again */
-        if(k == K_UP) act = (act + A_N - 1) % A_N;
-        else if(k == K_DOWN) act = (act + 1) % A_N;
+        if(k == K_UP) act = list_step(k, act, A_N);
+        else if(k == K_DOWN) act = list_step(k, act, A_N);
         else if(k == K_OK || k == K_EXE || k == K_NEXTTAB) { tab = 1; row[act] = rtop[act] = 0; }
         else if(k == K_SETTINGS) settings(draw_list);
     }
@@ -1771,8 +1780,8 @@ static void setup_tab(void)
         int k = tab_key();
         int n = nfields(act), f = act_fields[act][row[act]];
         if(k == K_HOME) { go_home = true; return; }
-        if(k == K_UP) row[act] = (row[act] + n - 1) % n;
-        else if(k == K_DOWN) row[act] = (row[act] + 1) % n;
+        if(k == K_UP) row[act] = list_step(k, row[act], n);
+        else if(k == K_DOWN) row[act] = list_step(k, row[act], n);
         else if(k == K_BACK || k == K_PREVTAB) tab = 0;
         else if(k == K_NEXTTAB) { if(!results_there()) execute(); else tab = 2; }
         else if(k == K_OK || k == K_EXE) { if(f == F_EXEC) execute(); else edit_field(f, -1); }
@@ -1955,7 +1964,7 @@ static void ps_unpack(void)
 
 static bool inited;
 
-os_next_t probsim_run(void)
+os_next_t probsim_main(void)
 {
     key_wait_release();
     if(!inited) { for(int a = 0; a < A_N; a++) su_init(a); inited = true; ps_unpack(); }

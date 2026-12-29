@@ -183,38 +183,17 @@ mp_obj_t mp_module_get_builtin(qstr module_name, bool extensible) {
     mp_map_elem_t *elem = mp_map_lookup((mp_map_t *)map, MP_OBJ_NEW_QSTR(module_name), MP_MAP_LOOKUP);
 
     if (!elem) {
-        #if MICROPY_PY_SYS
-        // Special case for sys, which isn't extensible but can always be
-        // imported with the alias `usys`.
-        if (module_name == MP_QSTR_usys) {
-            return MP_OBJ_FROM_PTR(&mp_module_sys);
-        }
-        #endif
-
-        #if MICROPY_HAVE_REGISTERED_EXTENSIBLE_MODULES
-        if (extensible) {
-            // At this point we've already tried non-extensible built-ins, the
-            // filesystem, and now extensible built-ins. No match, so fail
-            // the import.
-            return MP_OBJ_NULL;
-        }
-
-        // We're trying to match a non-extensible built-in (i.e. before trying
-        // the filesystem), but if the user is importing `ufoo`, _and_ `foo`
-        // is an extensible module, then allow it as a way of forcing the
-        // built-in. Essentially, this makes it as if all the extensible
-        // built-ins also had non-extensible aliases named `ufoo`. Newer code
-        // should be using sys.path to force the built-in, but this retains
-        // the old behaviour of the u-prefix being used to force a built-in
-        // import.
+        // (CG100+, as Casio's 1.9.4: urandom is random; another `ufoo` is `foo`, but only when the script has no ufoo.py)
         size_t module_name_len;
         const char *module_name_str = (const char *)qstr_data(module_name, &module_name_len);
-        if (module_name_str[0] != 'u') {
+        qstr plain = module_name_str[0] == 'u' ? qstr_find_strn(module_name_str + 1, module_name_len - 1) : MP_QSTRnull;
+        if (plain == MP_QSTR_random) {
+            return MP_OBJ_FROM_PTR(&mp_module_random);
+        }
+        if (!extensible || plain == MP_QSTRnull) {
             return MP_OBJ_NULL;
         }
-        elem = mp_map_lookup((mp_map_t *)&mp_builtin_extensible_module_map, MP_OBJ_NEW_QSTR(qstr_find_strn(module_name_str + 1, module_name_len - 1)), MP_MAP_LOOKUP);
-        #endif
-
+        elem = mp_map_lookup((mp_map_t *)&mp_builtin_extensible_module_map, MP_OBJ_NEW_QSTR(plain), MP_MAP_LOOKUP);
         if (!elem) {
             return MP_OBJ_NULL;
         }

@@ -72,7 +72,7 @@ static mp_obj_t time_localtime(size_t n_args, const mp_obj_t *args) {
         mp_obj_new_int(tm.tm_wday),
         mp_obj_new_int(tm.tm_yday),
     };
-    return mp_obj_new_tuple(8, tuple);
+    return mpy129_struct_time(tuple);   // CG100+: tm_year... by name too
 }
 MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mp_time_localtime_obj, 0, 1, time_localtime);
 
@@ -121,7 +121,11 @@ static mp_obj_t time_sleep(mp_obj_t seconds_o) {
     mp_time_sleep(seconds_o);
     #else
     #if MICROPY_PY_BUILTINS_FLOAT
-    mp_hal_delay_ms((mp_uint_t)(1000 * mp_obj_get_float(seconds_o)));
+    mp_float_t s = mp_obj_get_float(seconds_o);
+    if (!(s >= 0)) { // CG100+: as CPython; a negative cast to unsigned waited for ages
+        mp_raise_ValueError(MP_ERROR_TEXT("sleep length must be non-negative"));
+    }
+    mp_hal_delay_ms((mp_uint_t)(1000 * s));
     #else
     mp_hal_delay_ms(1000 * mp_obj_get_int(seconds_o));
     #endif

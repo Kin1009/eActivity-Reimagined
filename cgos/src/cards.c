@@ -4,6 +4,7 @@
 #include "cudb.h"
 #include "theme.h"
 #include "catalog.h"
+#include "menuanim.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,7 +16,11 @@ void card_fill(int x0, int y0, int x1, int y1, uint16_t c, int c0, int c1)
 {
     if(y0 < c0) y0 = c0;
     if(y1 > c1) y1 = c1;
-    for(int y = y0; y <= y1; y++) for(int x = x0; x <= x1; x++) dot(x, y, c, c0, c1);
+    if(x0 < 0) x0 = 0;
+    if(y0 < 0) y0 = 0;
+    if(x1 >= FR_W) x1 = FR_W - 1;
+    if(y1 >= FR_H) y1 = FR_H - 1;
+    os_fill(FR_X + x0, FR_Y + y0, FR_X + x1, FR_Y + y1, c);         /* (V103PERF: a card's face was 10,000 looks at its edges) */
 }
 /* the first column of row d (from the top or bottom edge) of a corner of radius r */
 static int corner(int d, int r)
@@ -26,11 +31,14 @@ static int corner(int d, int r)
 void card_frame(int x0, int y0, int x1, int y1, bool on, int c0, int c1)
 {
     int const r = 6, w = on ? 2 : 1;
+    if(on) anim_card(FR_X + x0, FR_Y + (y0 < c0 ? c0 : y0), FR_X + x1, FR_Y + (y1 > c1 ? c1 : y1));     /* (it glides to the next one) */
     uint16_t const edge = on ? OS_BLACK : CARD_EDGE, in = on ? CARD_FILL : OS_WHITE;
     for(int y = y0 < c0 ? c0 : y0; y <= y1 && y <= c1; y++) {
         int d = y - y0 < y1 - y ? y - y0 : y1 - y, a = d < r ? corner(d, r) : 0;
         int b = d < w ? 9999 : d - w < r - w ? w + corner(d - w, r - w) : w;     /* (the inside's) */
-        for(int x = x0 + a; x <= x1 - a; x++) dot(x, y, x - x0 < b || x1 - x < b ? edge : in, c0, c1);
+        card_fill(x0 + a, y, x1 - a, y, edge, c0, c1);
+        if(b < a) b = a;
+        if(b < 9999) card_fill(x0 + b, y, x1 - b, y, in, c0, c1);
     }
 }
 
@@ -51,26 +59,6 @@ int card_text(int x, int y, int w, uint16_t c, bool bold, char const *s, int c0,
     /* (a row cut by the status bar is drawn whole, the bar goes over it) */
     if(y > 0 && y <= c1 && y + 17 >= c0) for(int b = 0; b <= bold; b++) os_text_raw(FR_X + x + b, FR_Y + y, OSF_MENU, c, t);
     return x + tw;
-}
-
-/* which choice a key is (0 up), counted from the top of the whole list as Casio's popups do (popup.c pick_key):
-   1 to 9, 0 the tenth, then A to E with ALPHA; -1: none */
-int card_key(int k, int n)
-{
-    static uint8_t const keys[15] = { K_1, K_2, K_3, K_4, K_5, K_6, K_7, K_8, K_9, K_0, K_XTT, K_FRAC, K_SQRT, K_POW, K_SQUARE };
-    bool const alpha = keypad_mod() == 2 || keypad_mod() == 3;
-    if(!os_extras) return -1;
-    for(int i = alpha ? 10 : 0; i < (alpha ? 15 : 10) && i < n; i++) if(k == keys[i]) return i;
-    return -1;
-}
-int card_number(int x, int y, int i, uint16_t ink, uint16_t bg, int c0, int c1)
-{
-    static uint8_t const wide[15] = { 5, 3, 2, 1, 1, 0, 0, 0, 0, 0, 1, 1, 2, 3, 5 };
-    if(popup_num_dx() || !os_extras || i > 14) return 0;       /* (Settings > Show Option Numbers off) */
-    char const t[2] = { i < 9 ? '1' + i : i == 9 ? '0' : 'A' + i - 10, 0 };
-    for(int r = 0; r < 15; r++) for(int c = wide[r]; c < 15 - wide[r]; c++) dot(x + c, y + r, ink, c0, c1);
-    if(y + 3 >= c0 && y + 12 <= c1) os_text_raw(FR_X + x + (16 - os_text_raw_width(OSF_SMALL, t)) / 2, FR_Y + y + 3, OSF_SMALL, bg, t);
-    return 19;
 }
 
 int card_cap(int x, int y, char const *key, uint16_t ink, uint16_t bg)
@@ -161,11 +149,18 @@ int card_tall(expr_t const *e)
     over_under(e, &w, &hi, &lo);
     return hi + lo > 90 ? 114 : 24 + hi + lo;
 }
+void card_cursor(int x, int y, int w)
+{
+    m2_blink_mark(x, y, x + 2, y + 21);
+    card_fill(x, y, x + 2, y + 21, OS_BLACK, 0, FR_H - 1);
+    m2_blink_drawn();
+    m2_blink_char(w);
+}
 void card_field(int x, int y, int w, int tall, expr_t const *e, cursor_t const *c)
 {
     int ew, hi, lo;
     card_fill(x, y, x + w - 1, y + tall - 1, OS_WHITE, 0, FR_H - 1);
-    if(m2_empty(e)) { if(c) card_fill(x, y + 1, x + 2, y + 22, OS_BLACK, 0, FR_H - 1); return; }
+    if(m2_empty(e)) { if(c) card_cursor(x, y + 1, 18); return; }
     over_under(e, &ew, &hi, &lo);
     if(!hi && !lo) { field_flat(e, c, x, x + w - 1, y); return; }
     /* a fraction or a root: the whole of it, and the end of a long one */

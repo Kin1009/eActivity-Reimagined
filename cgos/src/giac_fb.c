@@ -12,63 +12,14 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979323846         /* (nor M_PI) */
 #endif
-#if defined(CG_GIAC) && CG_GIAC
-#include "giac_cg.h"
-#define HAVE_GIAC 1
-#else
-#define HAVE_GIAC 0
-#endif
 
-bool giac_on(void) { return HAVE_GIAC; }
-
-/* V1GIAC: giac's cost on the calculator, kept where the emulator can read it (cgemu's peek=, the
-   address from `sh-elf-nm build-cg/cgos | grep giac_mem`): [0] 'GMEM', [1] giac calls, then for the
-   heaps _uram and _ld1 (the loader's free RAM) free, used and peak used bytes after the last call,
-   [8] the last call's time and [9] the longest, in ms, [10] _ld1's used bytes before giac's first call (CG100+
-   alone). V1HW: [11..13] and [14..16] the same for _ld2 and _ld3: the page table's unused tail (cu-loader v1hw,
-   flash mode) and the loader's old user RAM after gint-cu moved the user RAM (an add-in linked past 512 KiB);
-   0 when there is none. Nothing reads it on the calculator. */
-#if HAVE_GIAC && !defined(M2_HOST)
-#include <gint/kmalloc.h>
-#include "cg.h"
-__attribute__((used)) volatile uint32_t giac_mem[17] = { 0x474D454D };
-static int geval(char const *in, char *out, int size, unsigned flags)
-{
-    if(!giac_mem[1]) {
-        kmalloc_arena_t *a = kmalloc_get_arena("_ld1");
-        kmalloc_gint_stats_t *s = a ? kmalloc_get_gint_stats(a) : 0;
-        if(s) giac_mem[10] = s->used_memory;
-    }
-    uint32_t t0 = cg_ms();
-    int r = giac_cg_eval(in, out, size, flags);
-    uint32_t dt = cg_ms() - t0;
-    static char const *const names[4] = { "_uram", "_ld1", "_ld2", "_ld3" };
-    static unsigned char const at[4] = { 2, 5, 11, 14 };
-    for(int i = 0; i < 4; i++) {
-        kmalloc_arena_t *a = kmalloc_get_arena(names[i]);
-        kmalloc_gint_stats_t *s = a ? kmalloc_get_gint_stats(a) : 0;
-        if(!s) continue;
-        giac_mem[at[i]] = s->free_memory;
-        giac_mem[at[i] + 1] = s->used_memory;
-        giac_mem[at[i] + 2] = s->peak_used_memory;
-    }
-    giac_mem[1]++;
-    giac_mem[8] = dt;
-    if(dt > giac_mem[9]) giac_mem[9] = dt;
-    return r;
-}
-#elif HAVE_GIAC
-#define geval giac_cg_eval
-#endif
-#if HAVE_GIAC
 /* V101CRASH: giac out of memory is the one of its errors that is not the student's maths (the error log, elog.h) */
-static int gask(char const *in, char *out, int size, unsigned flags)
+static int gask(char const *in, char *out, int size, unsigned ms, int digits)
 {
-    int r = geval(in, out, size, flags);
-    if(r == GIAC_CG_MEMORY) ELOG(elog_error, "giac: out of memory");
+    int r = giac_run(in, out, size, ms, digits);
+    if(r == GIAC_MEMORY) ELOG(elog_error, "giac: out of memory");
     return r;
 }
-#endif
 
 /*--- CG100+'s tree as giac's text -----------------------------------------------------------*/
 static char const *const fn_giac[F_COUNT] = { "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh",
@@ -480,7 +431,6 @@ int giac_size(cx a)
 }
 
 /* a sin, cos or tan (or inverse) of a number: its value depends on the angle unit (giac works in radians) */
-__attribute__((unused))     /* used only with giac (HAVE_GIAC) */
 static bool number_trig(cx a)
 {
     if(c_type(a) == C_FN && c_kind(a) <= F_ATAN) {
@@ -499,7 +449,6 @@ static bool number_trig(cx a)
 int giac_why;
 char const *giac_why_text(void);
 
-#if HAVE_GIAC
 #define GIAC_STUDENT_MS 4000        /* the most a Student answer waits for giac (AC breaks it sooner) */
 static char g_in[600], g_out[600];
 
@@ -524,10 +473,8 @@ static cx ask(char const *cmd, cx a, int v, cx lo, cx hi)
     }
     n = put(g_in, n, sizeof g_in, ")");
     if(n < 0) return 0;
-    giac_cg_limit_ms(GIAC_STUDENT_MS);
-    int r = gask(g_in, g_out, sizeof g_out, 0);
-    giac_cg_limit_ms(0);
-    if(r != GIAC_CG_OK) { giac_why = GIAC_WHY_GIAC + r; return 0; }
+    int r = gask(g_in, g_out, sizeof g_out, GIAC_STUDENT_MS, 0);
+    if(r != GIAC_OK) { giac_why = GIAC_WHY_GIAC + r; return 0; }
     cx ans = giac_parse(g_out);
     if(!ans) giac_why = GIAC_WHY_PARSE;
     return ans;
@@ -580,7 +527,7 @@ static cx tidy(cx F, int v)
 cx giac_integrate(cx f, int v)
 {
     giac_why = GIAC_WHY_NONE;
-    if(!f || cas_error || v < 0) return 0;
+    if(!giac_on() || !f || cas_error || v < 0) return 0;
     cx F = ask("integrate", f, v, 0, 0);
     if(!F) return 0;
     if(!same_kind(F, f)) { giac_why = GIAC_WHY_KIND; return 0; }
@@ -598,7 +545,7 @@ cx giac_integrate(cx f, int v)
 cx giac_defint(cx f, int v, cx lo, cx hi)
 {
     giac_why = GIAC_WHY_NONE;
-    if(!f || cas_error || v < 0 || !lo || !hi) return 0;
+    if(!giac_on() || !f || cas_error || v < 0 || !lo || !hi) return 0;
     cx val = ask("integrate", f, v, lo, hi);
     if(!val) return 0;
     if(!same_kind(val, f) || !c_free_of(val, v)) { giac_why = GIAC_WHY_KIND; return 0; }
@@ -723,7 +670,7 @@ static cx solve_letters(cx eq, int v, cx const *cf, int deg)
 cx giac_solve_poly(cx eq, int v)
 {
     giac_why = GIAC_WHY_NONE;
-    if(!eq || cas_error || v < 0) return 0;
+    if(!giac_on() || !eq || cas_error || v < 0) return 0;
     cx p = eq;
     if(c_type(eq) == C_REL) {
         if(c_kind(eq) != R_EQ) return 0;
@@ -775,7 +722,7 @@ cx giac_solve_poly(cx eq, int v)
 cx giac_limit(cx f, int v, cx at)
 {
     giac_why = GIAC_WHY_NONE;
-    if(!f || cas_error || v < 0 || !at) return 0;
+    if(!giac_on() || !f || cas_error || v < 0 || !at) return 0;
     double a = cas_eval(at, NULL);
     if(isnan(a)) return 0;
     cx L = ask("limit", f, v, at, 0);
@@ -790,7 +737,7 @@ cx giac_limit(cx f, int v, cx at)
 cx giac_simplify(cx a, cx r)
 {
     giac_why = GIAC_WHY_NONE;
-    if(!a || !r || cas_error || c_type(a) == C_REL || c_type(a) == C_LIST) return 0;
+    if(!giac_on() || !a || !r || cas_error || c_type(a) == C_REL || c_type(a) == C_LIST) return 0;
     if(cas_angle_unit && number_trig(a)) return 0;      /* sin(30) in Degree: not giac's radians */
     int sr = giac_size(r);
     if(sr < 5) return 0;                                /* already short */
@@ -803,13 +750,6 @@ cx giac_simplify(cx a, cx r)
     if(!giac_same(g, a, v >= 0 ? v : S_X)) { giac_why = GIAC_WHY_CHECK; return 0; }
     return g;
 }
-#else
-cx giac_integrate(cx f, int v) { (void)f; (void)v; return 0; }
-cx giac_defint(cx f, int v, cx lo, cx hi) { (void)f; (void)v; (void)lo; (void)hi; return 0; }
-cx giac_solve_poly(cx eq, int v) { (void)eq; (void)v; return 0; }
-cx giac_limit(cx f, int v, cx at) { (void)f; (void)v; (void)at; return 0; }
-cx giac_simplify(cx a, cx r) { (void)a; (void)r; return 0; }
-#endif
 
 bool giac_ends_ok(cx F, int v, cx lo, cx hi, cx val)
 {
@@ -867,21 +807,16 @@ int giac_line_text(char const *s, char *o, int size)
     return n;
 }
 
-#if HAVE_GIAC
 int giac_line(char const *s, char *out, int size)
 {
     static char in[600];
     out[0] = 0;
     if(giac_line_text(s, in, sizeof in) < 0 || !in[0]) return GIAC_LINE_SYNTAX;
-    giac_cg_limit_ms(0);                     /* Advanced: as long as it takes; AC stops it */
-    giac_cg_digits(adv_digits());            /* GIAC2: System > CG100+ > giac Digits */
-    int r = gask(in, out, size, 0);
-    if(r == GIAC_CG_OK) return GIAC_LINE_OK;
-    if(r == GIAC_CG_SYNTAX) return GIAC_LINE_SYNTAX;
-    if(r == GIAC_CG_BREAK) return GIAC_LINE_BREAK;
-    if(r == GIAC_CG_LONG) snprintf(out, size, "the answer is too long to show");
+    /* Advanced: as long as it takes, AC stops it; GIAC2: System > CG100+ > giac Digits */
+    int r = gask(in, out, size, 0, adv_digits());
+    if(r == GIAC_OK) return GIAC_LINE_OK;
+    if(r == GIAC_SYNTAX) return GIAC_LINE_SYNTAX;
+    if(r == GIAC_BREAK) return GIAC_LINE_BREAK;
+    if(r == GIAC_LONG) snprintf(out, size, "the answer is too long to show");
     return GIAC_LINE_MATH;
 }
-#else
-int giac_line(char const *s, char *out, int size) { (void)s; if(size > 0) out[0] = 0; return GIAC_LINE_MATH; }
-#endif

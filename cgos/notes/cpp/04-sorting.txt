@@ -1,0 +1,234 @@
+# Search, sort | Tìm kiếm, sắp xếp
+== Linear search | Tìm tuần tự
+k: linear sequential search tim kiem tuan tu
+@en
+Look at the elements one by one until found. O(n), works on any array.
+> Small or unsorted data, or only one search.
+@vi
+Xét lần lượt từng phần tử đến khi thấy. O(n), dùng cho mọi mảng.
+> Dữ liệu nhỏ hoặc chưa sắp xếp, hoặc chỉ tìm một lần.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int a[] = {7, 3, 9, 3}, n = 4;
+  int x = 9, at = -1;
+  for (int i = 0; i < n; i++)
+    if (a[i] == x) { at = i; break; }
+  cout << at;
+}
+@out
+2
+== Binary search | Tìm nhị phân
+k: binary search sorted tim kiem nhi phan chia doi
+@en
+On a sorted array, look at the middle and keep the half that can hold x. O(log n).
+> Many searches in sorted data: 10^6 items take 20 steps.
+@vi
+Trên mảng đã sắp xếp, xét phần tử giữa và giữ nửa có thể chứa x. O(log n).
+> Tìm nhiều lần trên dữ liệu đã sắp: 10^6 phần tử chỉ cần 20 bước.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  vector<int> a =
+    {1, 4, 6, 8, 11, 15};
+  int x = 11, l = 0;
+  int r = a.size() - 1;
+  int at = -1;
+  while (l <= r) {
+    int m = (l + r) / 2;
+    if (a[m] == x) { at = m; break; }
+    if (a[m] < x) l = m + 1;
+    else r = m - 1;
+  }
+  cout << at;
+}
+@out
+4
+== lower, upper bound | lower, upper bound
+k: lower bound upper bound count equal range
+@en
+lower_bound gives the first place >= x, upper_bound the first place > x, in a sorted range.
+> Count how many equal x, how many are less than x, the closest value.
+@vi
+lower_bound cho vị trí đầu tiên >= x, upper_bound vị trí đầu tiên > x trong dãy đã sắp.
+> Đếm số phần tử bằng x, nhỏ hơn x, tìm giá trị gần nhất.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  vector<int> a = {1, 2, 2, 2, 5, 9};
+  auto lo = lower_bound(a.begin(),
+                        a.end(), 2);
+  auto hi = upper_bound(a.begin(),
+                        a.end(), 2);
+  cout << lo - a.begin() << ' '
+       << hi - lo;
+}
+@out
+1 3
+== Search the answer | Nhị phân đáp án
+k: binary search on answer minimise maximise monotonic chat nhi phan ket qua
+@en
+If answer k works then every larger k works too: binary search for the smallest k that works.
+> "Smallest time / largest distance such that ..." with a check that is easy to write.
+@vi
+Nếu đáp án k được thì mọi k lớn hơn cũng được: chặt nhị phân tìm k nhỏ nhất.
+> "Thời gian nhỏ nhất / khoảng cách lớn nhất sao cho ..." khi việc kiểm tra k dễ viết.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  // machines: t seconds per item
+  vector<int> t = {2, 3, 7};
+  long long need = 10;
+  long long l = 0, r = 1e9;
+  while (l < r) {
+    long long m = (l + r) / 2;
+    long long made = 0;
+    for (int x : t) made += m / x;
+    if (made >= need) r = m;
+    else l = m + 1;
+  }
+  cout << l;
+}
+@out
+12
+== Simple sorts | Sắp xếp đơn giản
+k: bubble selection insertion sort swaps sap xep noi bot chon chen doi cho
+@en
+Bubble swaps neighbours, selection picks the smallest, insertion slides each item into place. All O(n^2).
+> n up to a few thousand. Bubble sort makes as many swaps as there are pairs in the wrong order.
+@vi
+Nổi bọt đổi hai phần tử kề, chọn lấy phần tử nhỏ nhất, chèn đưa từng phần tử vào đúng chỗ. Đều O(n^2).
+> n đến vài nghìn. Số lần đổi chỗ của nổi bọt bằng số cặp ngược thứ tự.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int a[] = {4, 1, 3, 2}, n = 4;
+  int swaps = 0;
+  for (int i = 0; i < n; i++)
+    for (int j=0; j + 1 < n - i; j++)
+      if (a[j] > a[j + 1]) {
+        swap(a[j], a[j + 1]);
+        swaps++;
+      }
+  for (int x : a) cout << x;
+  cout << ' ' << swaps;
+}
+@out
+1234 4
+== std::sort | Hàm sort
+k: sort compare greater stable ham sap xep
+@en
+sort(begin, end) is O(n log n). A third argument says which of two goes first. stable_sort keeps equal items in order.
+> Almost every greedy and two-pointer task starts with a sort.
+@vi
+sort(đầu, cuối) chạy O(n log n). Tham số thứ ba cho biết phần tử nào đứng trước. stable_sort giữ thứ tự các phần tử bằng nhau.
+> Hầu hết bài tham lam, hai con trỏ bắt đầu bằng sắp xếp.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  vector<pair<int, string>> a = {
+    {8, "An"}, {9, "Binh"},
+    {8, "Chi"}};
+  sort(a.begin(), a.end(),
+    [](auto &x, auto &y) {
+      if (x.first != y.first)
+        return x.first > y.first;
+      return x.second < y.second;
+    });
+  for (auto &p : a)
+    cout << p.second << ' ';
+}
+@out
+Binh An Chi 
+== Merge sort | Sắp xếp trộn
+k: merge sort divide conquer inversions tron nghich the
+@en
+Sort each half, then merge the two sorted halves. O(n log n).
+> Counting inversions (pairs in the wrong order): add how many are left in the first half when the second one wins.
+@vi
+Sắp từng nửa rồi trộn hai nửa đã sắp. O(n log n).
+> Đếm nghịch thế: khi lấy phần tử nửa sau, cộng số phần tử còn lại của nửa trước.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+long long inv;
+void ms(vector<int> &a,
+        int l, int r) {
+  if (r - l < 2) return;
+  int m = (l + r) / 2;
+  ms(a, l, m); ms(a, m, r);
+  vector<int> t;
+  int i = l, j = m;
+  while (i < m || j < r)
+    if (j == r ||
+        (i < m && a[i] <= a[j]))
+      t.push_back(a[i++]);
+    else inv += m - i,
+         t.push_back(a[j++]);
+  copy(t.begin(), t.end(), &a[l]);
+}
+int main() {
+  vector<int> a = {4, 1, 3, 2};
+  ms(a, 0, a.size());
+  cout << inv << ' ' << a[0] << a[3];
+}
+@out
+4 14
+== Quick sort | Sắp xếp nhanh
+k: quick sort partition pivot nth element sap xep nhanh
+@en
+Pick a pivot, put smaller items left and larger right, sort both sides. O(n log n) on average.
+> nth_element finds the k-th smallest in O(n) the same way.
+@vi
+Chọn chốt, đưa phần tử nhỏ sang trái, lớn sang phải, rồi sắp hai bên. Trung bình O(n log n).
+> nth_element tìm phần tử nhỏ thứ k trong O(n) theo cách này.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+void qs(vector<int> &a,
+        int l, int r) {
+  if (l >= r) return;
+  int p = a[(l + r) / 2];
+  int i = l, j = r;
+  while (i <= j) {
+    while (a[i] < p) i++;
+    while (a[j] > p) j--;
+    if (i <= j) swap(a[i++], a[j--]);
+  }
+  qs(a, l, j);
+  qs(a, i, r);
+}
+int main() {
+  vector<int> a = {5, 2, 8, 1, 9};
+  qs(a, 0, 4);
+  for (int x : a) cout << x;
+}
+@out
+12589
+== Counting sort | Đếm phân phối
+k: counting sort frequency bucket dem phan phoi
+@en
+Count how often each value appears, then print the values in order. O(n + k) for values 0..k.
+> Small values: marks, letters, ages. Much faster than sort for 10^7 items.
+@vi
+Đếm số lần mỗi giá trị xuất hiện rồi in theo thứ tự. O(n + k) với giá trị 0..k.
+> Giá trị nhỏ: điểm số, chữ cái, tuổi. Nhanh hơn sort nhiều khi có 10^7 phần tử.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int a[] = {3, 1, 3, 0, 1, 3};
+  int cnt[4] = {0};
+  for (int x : a) cnt[x]++;
+  for (int v = 0; v < 4; v++)
+    for (int i = 0; i < cnt[v]; i++)
+      cout << v;
+}
+@out
+011333

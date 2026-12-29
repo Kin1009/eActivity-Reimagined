@@ -159,7 +159,7 @@ static bool t_p3table(A)
     for(int k = 0; k < 2; k++) {
         cx P = k ? PY : PX, cn = k ? Y : X;
         if(k) p3_sumtext(c, cb, nc, s1, sizeof s1); else p3_sumtext(r, ra, nr, s1, sizeof s1);
-        if(prob) sy("P(%s) = %s%s", N[k], strchr(s1, '+') ? "" : "its total = ", strchr(s1, '+') ? s1 : gg(p3_v(P)));
+        if(prob) sy(strchr(s1, '+') ? "P(%s) = %s" : "P(%s) = its total = %s", N[k], strchr(s1, '+') ? s1 : gg(p3_v(P)));
         else { snprintf(t, sizeof t, "P(%s)", N[k]); snprintf(s2, sizeof s2, "%s", gg(p3_v(cn))); p3_frac(t, s2, gg(tot), P); take(); }
         snprintf(t, sizeof t, "P(%s)=", N[k]); p3_ans(t, P, prob);
         snprintf(t, sizeof t, "P(%s')=", N[k]); p3_ans(t, cas_simplify(c_sub(ONE, P)), prob);
@@ -834,6 +834,12 @@ static char const *p3_letter(int s)                 /* a symbol's letter as the 
 static int p3_ks = -1;                              /* the formula's constant once found, and its value */
 static cx p3_kv;
 static cx p3_k(cx e) { return p3_ks >= 0 && e ? cas_subst(e, p3_ks, p3_kv) : e; }
+static cx p3_log(cx e, int sym)             /* ln(sym) in e; 0: none */
+{
+    if(c_type(e) == C_FN && c_kind(e) == F_LN && c_type(c_arg(e, 0)) == C_SYM && c_kind(c_arg(e, 0)) == sym) return e;
+    for(int i = 0; i < c_n(e); i++) { cx r = p3_log(c_arg(e, i), sym); if(r) return r; }
+    return 0;
+}
 /* solve f = v for sym, its lines written: the power alone, ln of both sides, sym. The roots into out (0: none, -1: failed) */
 static int p3_solve(cx f, int sym, cx v, char const *lhs, cx *out, int max)
 {
@@ -871,6 +877,23 @@ static int p3_solve(cx f, int sym, cx v, char const *lhs, cx *out, int max)
             return 1;
         }
     }
+    /* V200AQAMATHS: a+b log x = v: log x alone, then x = 10 to that */
+    cx G = p3_log(f, sym);
+    if(G) {
+        cx h = p3_swap(f, G, c_sym(S_F0));
+        if(!cas_error && c_free_of(h, sym) && cas_poly(cas_expand(h), S_F0, c, 1) == 1) {
+            bool ten = strstr(lhs, "logb(10,") || strstr(lhs, "log(");
+            double w = cas_eval(p3_k(c_div(c_sub(v, c[0]), c[1])), NULL) / (ten ? log(10) : 1), r = ten ? pow(10, w) : exp(w);
+            if(isfinite(w) && isfinite(r)) {
+                take();
+                sy("%s %s=%s, so %s=%s to the power %s", ten ? "log" : "ln", L, gn(w, 6), L, ten ? "10" : "e", gn(w, 6));
+                sy("%s=%s", L, gn(r, 6));
+                out[0] = c_flt(r);
+                return 1;
+            }
+        }
+        cas_error = 0;
+    }
     f = p3_k(f);
     cx rs = cas_solve_more(c_rel(R_EQ, f, v), sym);
     if(!rs || cas_error || c_type(rs) != C_LIST) { cas_error = 0; rs = cas_solve_numeric(c_rel(R_EQ, f, v), sym); }
@@ -888,6 +911,61 @@ static void p3_put(char const *y, cx v)
     if(!xs_acc || !isfinite(cas_eval(v, NULL))) { val_p(l, v); return; }
     ans_num(l, cas_eval(v, NULL), "");
 }
+/* V200AQAMATHS: two letters that are only added and multiplied (y = a+b log x, y = a+bx): the two facts as two equations, one
+   taken from the other. The exact way gave b as a stack of ln 2 and ln 5, or stopped with a divide by zero (3 and 24).
+   The formula with both values in it is left in p3_pairf */
+static cx p3_pairf;
+static bool p3_pair(cx f, int v, int const *s, cx const *T, cx const *V0, char const *typed, char const *Vb, char const *Yb)
+{
+    cx c[3];
+    double C[3][2], V[2], x[2], tv[2];
+    c[0] = cas_simplify(cas_diff(f, s[0])); c[1] = cas_simplify(cas_diff(f, s[1]));
+    c[2] = cas_simplify(cas_subst(cas_subst(f, s[0], c_int(0)), s[1], c_int(0)));
+    if(cas_error) { cas_error = 0; return false; }
+    for(int k = 0; k < 3; k++) if(!c_free_of(c[k], s[0]) || !c_free_of(c[k], s[1])) return false;
+    for(int i = 0; i < 2; i++) {
+        tv[i] = cas_eval(T[i], NULL); V[i] = cas_eval(V0[i], NULL);
+        for(int k = 0; k < 3; k++) { C[k][i] = ev_at(c[k], v, tv[i], -1, 0); if(!isfinite(C[k][i])) return false; }
+        V[i] -= C[2][i];
+    }
+    double det = C[0][0] * C[1][1] - C[0][1] * C[1][0];
+    if(!isfinite(V[0]) || !isfinite(V[1]) || fabs(det) < 1e-12) return false;
+    x[0] = (V[0] * C[1][1] - V[1] * C[1][0]) / det;
+    x[1] = (C[0][0] * V[1] - C[0][1] * V[0]) / det;
+    /* one letter on its own in both equations (a in a+b log x): subtracting leaves the other */
+    int one = fabs(C[0][0] - 1) < 1e-12 && fabs(C[0][1] - 1) < 1e-12 ? 0 : fabs(C[1][0] - 1) < 1e-12 && fabs(C[1][1] - 1) < 1e-12 ? 1 : -1;
+    if(one < 0) return false;
+    int o = 1 - one, hi = fabs(tv[1]) >= fabs(tv[0]) ? 1 : 0, lo = 1 - hi;
+    char A_[8], B_[8], t[160], lg[24] = "";
+    snprintf(A_, sizeof A_, "%s", p3_letter(s[one])); snprintf(B_, sizeof B_, "%s", p3_letter(s[o]));
+    double base = strstr(typed, "log") ? 10 : exp(1.0);
+    bool logs = tv[0] > 0 && tv[1] > 0;
+    for(int i = 0; i < 2; i++) logs = logs && fabs(C[o][i] - log(tv[i]) / log(base)) < 1e-9;
+    if(logs) snprintf(lg, sizeof lg, "%s", base == 10 ? "log" : "ln");
+    head("Two equations, from the two facts");
+    for(int i = 0; i < 2; i++) {
+        char cf[60];
+        if(logs) snprintf(cf, sizeof cf, "%s %s", lg, gg(tv[i])); else snprintf(cf, sizeof cf, MTM "%s", gg(C[o][i]));
+        sy("%s=%s, %s=%s: %s=%s+%s%s", Vb, gg(tv[i]), Yb, gg(V[i] + C[2][i]), gg(V[i]), A_, B_, cf);
+    }
+    head("Subtract: the letter on its own goes");
+    double dv = V[hi] - V[lo], dc = C[o][hi] - C[o][lo];
+    if(logs) {
+        sy("%s-%s=%s(%s %s-%s %s)", gg(V[hi]), gb(V[lo]), B_, lg, gg(tv[hi]), lg, gg(tv[lo]));
+        sy("%s=%s %s %s, as %s A-%s B=%s(A" DIV "B)", gg(dv), B_, lg, gg(tv[hi] / tv[lo]), lg, lg, lg);
+        sy("%s=%s" DIV "%s %s=%s", B_, gg(dv), lg, gg(tv[hi] / tv[lo]), g5(x[o]));
+    }
+    else {
+        sy("%s-%s=%s(%s-%s)", gg(V[hi]), gb(V[lo]), B_, gg(C[o][hi]), gb(C[o][lo]));
+        sy("%s=%s" DIV "%s=%s", B_, gg(dv), gb(dc), g5(x[o]));
+    }
+    sy("%s=%s-%s" MTM "%s=%s", A_, gg(V[lo]), g5(x[o]), gb(atof(g5(C[o][lo]))), g5(x[one]));
+    for(int i = 0; i < 2; i++) { snprintf(t, sizeof t, "%s=", p3_letter(s[i])); ans_num(t, x[i], ""); }
+    p3_pairf = cas_subst(cas_subst(f, s[0], nicen(x[0])), s[1], nicen(x[1]));
+    if(cas_error) { cas_error = 0; return false; }
+    next_part();
+    return true;
+}
 /* 0 model, 1 fact: t, 2 fact: value, 3, 4 the second fact, 5 at t, 6 t when, 7 within, 8 rate at t, 9 accuracy */
 static bool t_p3model(A)
 {
@@ -899,7 +977,7 @@ static bool t_p3model(A)
     if(y && c_type(y) != C_SYM) return fail("Math ERROR", "Type it as the question has it:\na letter = its formula", 0);
     p3_ks = -1;
     int Y = y ? c_kind(y) : -1, v = -1, k = -1, nk = 0;
-    static int const vars[] = { 'T' - 'A', S_X, S_N, 'N' - 'A', 'D' - 'A', 'H' - 'A' };
+    static int const vars[] = { 'T' - 'A', S_X, 'X' - 'A', S_N, 'N' - 'A', 'D' - 'A', 'H' - 'A', 'W' - 'A', 'L' - 'A', 'S' - 'A', 'M' - 'A' };
     for(int i = 0; i < (int)(sizeof vars / sizeof *vars) && v < 0; i++) if(vars[i] != Y && !c_free_of(f, vars[i])) v = vars[i];
     for(int s = 0; s <= S_R; s++) if(s != v && s != Y && !c_free_of(f, s)) { if(v < 0) v = s; else { k = s; nk++; } }
     if(!c_free_of(f, S_N) && v != S_N) { k = S_N; nk++; }
@@ -912,7 +990,7 @@ static bool t_p3model(A)
     double fv, tv, wv;
     char const *fact[2] = { a[1], a[2] };
     int late = -1;                                  /* a second letter, found once k is */
-    bool two = false;
+    bool two = false, found = false;
     cx latev = 0, f0 = f;
     /* two letters (7357/3 Jun19 Q8: 75 at the start, 68 after 2 minutes, lambda and k): the fact that leaves one letter first */
     if(nk == 2) {
@@ -928,11 +1006,17 @@ static bool t_p3model(A)
             for(int q = 0; q < 2 && fi < 0; q++) if(!cas_error && !c_free_of(g[i], s[q]) && c_free_of(g[i], s[1 - q])) { fi = i; li = q; }
         }
         cx val = 0, q2[2];
-        if(fi >= 0) {
+        if((fi < 0 || strstr(a[0], "log") || strstr(a[0], "ln(")) && p3_pair(f, v, s, T, V0, a[0], Vb, Yb)) {
+            f = p3_pairf;
+            nk = 0;
+            found = true;
+        }
+        if(found) ;
+        else if(fi >= 0) {
             snprintf(Kb, sizeof Kb, "%s", p3_letter(s[li]));
             snprintf(t, sizeof t, "Find %s: %s=%s, %s=%s", Kb, Vb, gg(cas_eval(T[fi], NULL)), Yb, gg(cas_eval(V0[fi], NULL))); head(t);
             if(c_is(T[fi], 0) && p3_exp(f, v)) sy("A power 0 is 1: e\xe5\xc0=1");
-            int n = p3_solve(g[fi], s[li], V0[fi], Yb, r, 6);
+            int n = p3_solve(g[fi], s[li], V0[fi], a[0], r, 6);
             if(n < 1) return fail(n ? "Math ERROR" : "No Solution", "No constant gives that value", 2 * fi + 2);
             val = r[0];
             p3_put(Kb, val);
@@ -950,6 +1034,7 @@ static bool t_p3model(A)
             take();
             late = s[li]; latev = val;
         }
+        if(!found) {
         if(!val || cas_error) return fail("Math ERROR", "No working found for those\nconstants", 1);
         f0 = f;
         f = cas_subst(f, s[li], val);               /* (not simplified: 5(4+11e^(-kt)) as the question has it) */
@@ -957,6 +1042,7 @@ static bool t_p3model(A)
         snprintf(Kb, sizeof Kb, "%s", p3_letter(k));
         fact[0] = a[3 - 2 * fi]; fact[1] = a[4 - 2 * fi];
         if(c_free_of(f, k)) return fail("Math ERROR", "No working found for those\nconstants", 1);
+        }
     }
     else if(a[3][0] || a[4][0]) return fail("Math ERROR", "One letter only: leave the 2nd\nfact empty", 3);
     /* the start */
@@ -973,12 +1059,12 @@ static bool t_p3model(A)
     cas_error = 0;
     /* the constant from the fact */
     if((a[1][0] != 0) != (a[2][0] != 0)) return fail("Missing Value", "The fact: both numbers", a[1][0] ? 2 : 1);
-    if(a[1][0]) {
+    if(a[1][0] && !found) {
         if(nk != 1) return fail("Math ERROR", nk ? "One letter to find: put the\nothers in as numbers" : "No other letter to find", 0);
         cx t0 = parse_num(fact[0], 1, &ok), y0 = parse_num(fact[1], 2, &ok), r[6];
         if(!ok) return false;
         snprintf(t, sizeof t, "Find %s: %s=%s, %s=%s", Kb, Vb, gg(cas_eval(t0, NULL)), Yb, gg(cas_eval(y0, NULL))); head(t);
-        int n = p3_solve(cas_subst(f, v, t0), k, y0, Yb, r, 6);
+        int n = p3_solve(cas_subst(f, v, t0), k, y0, a[0], r, 6);
         if(n < 0) return fail("Math ERROR", "No working found for that\nconstant", 1);
         if(!n) return fail("No Solution", "No constant gives that value", 2);
         int pick = 0, pos = 0;
@@ -1064,7 +1150,7 @@ static bool t_p3model(A)
             sy("%s = %J%s%J = %J", Yb, cas_eval(l0, NULL), up ? "-" : "+", wv, cas_eval(to, NULL));
         }
         else { snprintf(t, sizeof t, "%s when %s=%s", Vb, Yb, gg(wv)); head(t); }
-        int n = p3_solve(f, v, to, Yb, r, 6), shown = 0;
+        int n = p3_solve(f, v, to, a[0], r, 6), shown = 0;
         if(n < 0) return fail("Math ERROR", "No working found for that value", j);
         for(int i = 0; i < n; i++) {
             double q = cas_eval(r[i], NULL);

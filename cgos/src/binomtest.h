@@ -24,7 +24,8 @@ int binom_test(int x, int n, double p0, double alpha, int tail, binom_result_t *
    the R1 mark: "Sufficient evidence at the 5% level to suggest that the mean ___ has increased".
    The verb comes from H1 (rel '<' decreased, '>' increased, else changed), the noun from the test
    (what); ___ is for the student to fill from the question. Never definite, never "accept H1". */
-enum { TC_MEAN, TC_PROP, TC_CORR };
+enum { TC_MEAN, TC_PROP, TC_CORR,
+       TC_2MEAN, TC_2PROP, TC_2SD, TC_FIT, TC_ASSOC, TC_ANOVA, TC_INTER };       /* CRITDATAFIX: Statistics' other tests: a sentence with no gap */
 #define TC_MAX 128
 void test_conclusion(char *out, int size, bool reject, int what, char rel, double level);
 /* t cut at spaces into lines of at most w characters (ASCII: a byte is a character); returns how many */

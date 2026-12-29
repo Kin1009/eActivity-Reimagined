@@ -320,7 +320,7 @@ static void evaluate_relative_import(mp_int_t level, const char **module_name, s
 
     // We must have some component left over to import from.
     if (p == current_module_name) {
-        mp_raise_msg(&mp_type_ImportError, MP_ERROR_TEXT("can't perform relative import"));
+        mp_raise_msg(&mp_type_ImportError, MP_ERROR_TEXT("cannot perform relative import"));
     }
 
     // New length is len("<chopped path>.<module_name>"). Note: might be one byte

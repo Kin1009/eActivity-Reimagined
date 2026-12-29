@@ -236,6 +236,7 @@ static int parse(src_t *s, int maxcols, bool subs, csv_data_t *d, int *erow, int
     int start = s->pos, rows = 0, cols = 0;
     while(src_line(s, &len)) {
         char const *b = s->line;
+        if(work_stop()) return CSV_STOP;
         if(++rows > CSV_ROWS) return CSV_SIZE;
         int seps = 0;
         for(int k = 0; k < len; k++) if(b[k] == sep) seps++;
@@ -259,6 +260,7 @@ static int parse(src_t *s, int maxcols, bool subs, csv_data_t *d, int *erow, int
     d->cols = cols;
     s->pos = start;
     for(int r = 0; r < rows; r++) {
+        if(work_stop()) { csv_free(d); return CSV_STOP; }
         if(!src_line(s, &len)) { csv_free(d); return CSV_MEMORY; }
         char const *b = s->line;
         for(int c = 0, k = 0; k < len && c < cols; c++) {
@@ -455,6 +457,7 @@ static void show_progress(char const *name, int permille)
     snprintf(prog_name, sizeof prog_name, "%s", name);
     prog_permille = permille;
     prog_behind();
+    work_icon_keep();
     dupdate();
 }
 
@@ -494,7 +497,10 @@ static bool load_in(csv_data_t *d, int maxcols, bool subs, void (*behind)(void))
         snprintf(path, sizeof path, "%s%s%s", folder, folder[0] ? "\\" : "", entries[r].name);
         int er, ec, rc;
         show_progress(entries[r].label + 1, 0);
+        work_begin();                       /* V200STOP */
         rc = parse_file(path, maxcols, subs, d, &er, &ec);
+        int how = work_end();
+        if(how) { if(rc == CSV_OK) csv_free(d); work_break(how, list_behind); continue; }
         heap_log("load");
         if(rc == CSV_OK) return true;
         /* (measured: over the list, the progress panel gone; but over the panel

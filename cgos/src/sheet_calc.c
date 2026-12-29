@@ -484,8 +484,16 @@ void sh_recalc(void)
 {
     value_t keep = ev_ans;
     for(int i = 0; i < sh_count; i++) sh_cell[i].state = sh_cell[i].kind == CK_FORM ? ST_NONE : ST_DONE;
-    for(int i = 0; i < sh_count; i++) if(sh_cell[i].state == ST_NONE) compute(&sh_cell[i]);
+    work_begin();
+    for(int i = 0; i < sh_count; i++)
+        if(sh_cell[i].state == ST_NONE) { if(work_stop()) break; compute(&sh_cell[i]); }
+    int how = work_end();
     ev_ans = keep;
+    if(!how) return;
+    /* V200STOP: AC: the cells not worked out say so (their old numbers would be wrong ones); Tools > Recalculate goes on */
+    for(int i = 0; i < sh_count; i++)
+        if(sh_cell[i].kind == CK_FORM && (sh_cell[i].state != ST_DONE || sh_cell[i].err == EV_STOP)) { sh_cell[i].state = ST_DONE; sh_cell[i].err = EV_STOP; }
+    work_break(how, NULL);
 }
 
 /* The evaluator's names for references and ranges, and the Catalog's Cell functions */
@@ -647,7 +655,7 @@ int sh_enter(int c, int r, expr_t const *e)
             ev_ans = keep;
         }
         x = sh_find(c, r);
-        return x->err;
+        return x->err == EV_STOP ? EV_OK : x->err;     /* (stopped: sh_recalc said so) */
     }
     char a[400], t[800];
     sh_ascii(e, a, sizeof a);
@@ -729,7 +737,7 @@ void sh_cell_text(sh_cell_t const *x, char *out, int size, bool *left)
         *left = true;
         return;
     }
-    if(x->kind == CK_FORM && x->err) { snprintf(out, size, "ERROR"); return; }
+    if(x->kind == CK_FORM && x->err) { snprintf(out, size, x->err == EV_STOP ? "Break" : "ERROR"); return; }
     vars_element_text(x->v, out, size);
 }
 

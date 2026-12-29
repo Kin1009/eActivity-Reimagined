@@ -28,6 +28,7 @@ uint8_t const *cg_user_last(uint8_t const *log)
 
 #ifndef CG_USER_HOST
 #include "cg.h"
+#include "cable.h"
 #include <gint/gint.h>
 #include <gint/kmalloc.h>
 
@@ -76,11 +77,9 @@ bool cg_user_write(char const *name, char const *org)
     strncpy((char *)r + 4, org, CG_USER_MAX - 1);
     strncpy((char *)r + 24, name, CG_USER_MAX - 1);
     cg_clock_os();
-    cg_remote_hold();
     cg_mark(CG_MARK_FILE);
-    int ok = gint_world_switch(GINT_CALL((void *)USER_ADD, (void *)r));
+    int ok = cg_os_run(GINT_CALL((void *)USER_ADD, (void *)r));
     cg_mark(0);
-    cg_remote_release();
     kfree(r);
     return ok == 1;
 }

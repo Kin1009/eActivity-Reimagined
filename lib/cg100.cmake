@@ -50,7 +50,7 @@ cg_font(font_l    25x23 23)
 cg_font(font_mono 13x14 14)
 
 function(cg100_addin)
-  cmake_parse_arguments(A "GIAC" "TARGET;FILE;NAME;ICON_UNS;ICON_SEL;DEFLATE;ROM;ROM_K;SHARE_ROOM" "SOURCES;ASSETS;COLD;LATE;LATE_CODE;SHARE" ${ARGN})
+  cmake_parse_arguments(A "" "TARGET;FILE;NAME;ICON_UNS;ICON_SEL;DEFLATE;ROM;ROM_K;SHARE_ROOM;PARTS_NOTE" "SOURCES;ASSETS;COLD;LATE;LATE_CODE;SHARE;HEAP;PARTS;PART_TABLES" ${ARGN})
   # V101TLB: lib/tlb (CGDoom's, GPL-2.0 only) is gone; lib/codemap.c and codemap.S do its job
   file(GLOB CG_LIB_SOURCES CONFIGURE_DEPENDS "${CG_LIB_DIR}/*.c" "${CG_LIB_DIR}/*.S")
   if(A_ASSETS)
@@ -64,31 +64,11 @@ function(cg100_addin)
     -Os -Wall -Wextra -ffunction-sections -fdata-sections)
   target_link_options(${A_TARGET} PRIVATE -Wl,--gc-sections
     "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${A_TARGET}.map")
-  # GIAC1: CG_GIAC (environment): khicas-cg100's build/<variant>/giaccore (make core there): giac's
-  # CAS core and its C interface (giac_cg.h), linked into an add-in that says GIAC (cgos, giactest).
-  # Such a build is GPL-3.0-or-later as a whole, since giac is (REPORT-khicas1.md 1.1); without
-  # CG_GIAC nothing changes (CG_GIAC is 0, giac_cg_*() are not called). giac makes the image larger
-  # than the loader's RAM limit: CG_ROM_MIB defaults to 8 then, and the add-in runs from flash.
-  # ROM n: the add-in may be n MiB. ROM_K k: k KiB instead, when n MiB is too little and n + 1 too much (CG100+: 3520,
-  # 23 Dec). That is all the Casio Unlocked loader copies to RAM: 0x370000 bytes, not counting the file's 0x7000 of header (CODE_MAX,
-  # G3A_HEADER in cu-loader's src). It does count the 4 bytes of checksum behind the image, which the linker doesn't know of:
-  # cgos/tests/loadertest.py and CI look at the file itself. What the image takes, the heap loses.
-  set(giac "$ENV{CG_GIAC}")
+  # ROM n: the add-in may be n MiB. ROM_K k: k KiB instead (CG100+: 2020, so a file of 2 MiB with its 28 KiB of header). The Casio Unlocked
+  # loader copies up to 3520 KiB to RAM: 0x370000 bytes, not counting the file's 0x7000 of header (CODE_MAX, G3A_HEADER in cu-loader's
+  # src). It does count the 4 bytes of checksum behind the image, which the linker doesn't know of: cgos/tests/loadertest.py and CI look
+  # at the file itself. What the image takes, the heap loses: CG100+'s limit is that of its core, the rest is in PARTS (docs/ARCHITECTURE.md).
   set(rom "$ENV{CG_ROM_MIB}")
-  if(A_GIAC AND giac)
-    if(NOT EXISTS "${giac}/libgiaccore.a")
-      message(FATAL_ERROR "CG_GIAC=${giac}: no libgiaccore.a (make core in khicas-cg100)")
-    endif()
-    # V1GIAC: giac's image (~4.6 MB) is over the loader's RAM limit, so it runs from flash: that
-    # needs gint-cu with GINT_CU_FLASH, which every lib add-in needs now (checked above).
-    target_compile_definitions(${A_TARGET} PRIVATE CG_GIAC=1)
-    target_include_directories(${A_TARGET} PRIVATE "${giac}")
-    target_link_libraries(${A_TARGET} -Wl,--start-group "${giac}/libgiaccore.a" "${giac}/libustl.a"
-      "${giac}/libtommath.a" "${giac}/libsupc++.a" -Wl,--end-group)
-    if(NOT rom)
-      set(rom 8)
-    endif()
-  endif()
   if(NOT rom)
     set(rom "${A_ROM}")
   endif()
@@ -120,9 +100,12 @@ function(cg100_addin)
     set_target_properties(Gint::Gint PROPERTIES INTERFACE_LINK_OPTIONS "-T;${CMAKE_CURRENT_BINARY_DIR}/rom.ld")
   endif()
   # V110FIN: COLD file ...: source files whose string literals the add-in holds deflated (coldlink.py), to save size; the
-  # add-in says when they are unpacked (cgos/src/coldstr.c). DEFLATE: cgos/tools/deflate.py. Not in an add-in that runs
-  # from flash (giac): there is room there, and its static RAM is short.
-  if(A_COLD AND NOT (rom AND rom GREATER 3))
+  # add-in says when they are unpacked (cgos/src/coldstr.c). DEFLATE: cgos/tools/deflate.py.
+  # An add-in with any of this is copied to RAM: over 3 MiB it would run from flash, where the memory behind it is another
+  if(A_COLD)
+    if(rom AND rom GREATER 3)
+      message(FATAL_ERROR "COLD, LATE and PARTS are for an add-in that is copied to RAM (ROM 3 at most)")
+    endif()
     if(NOT (rom AND rom GREATER 2))     # (else: ld is the larger one, from above)
       execute_process(COMMAND fxsdk path sysroot OUTPUT_VARIABLE sysroot OUTPUT_STRIP_TRAILING_WHITESPACE)
       file(READ "${sysroot}/sh3eb-elf/lib/fxcg50.ld" ld)
@@ -140,20 +123,49 @@ function(cg100_addin)
     # their text to the first file that has the same)
     # SHARE name ...: these of them take turns in one area as large as the largest (src/coldstr.h says how). Each is a section
     # of its own there; ld refuses one that refers to another (NOCROSSREFS), and coldlink.py takes them out of the file
-    # SHARE_ROOM n: that area may have n bytes. A pack that needs more ends the build (coldlink.py): it is fixed RAM
-    # LATE_CODE name=pattern[,pattern] ...: in the pack of that name (one of SHARE) also the machine code of these files, after its
+    # That area is not static RAM (gint, the add-in and the user stack have 512 KiB of it together): its addresses are past the
+    # largest image the loader copies to RAM, and lib/codemap.c gives them memory of the heap. So only an add-in that runs from RAM
+    # can have it: ROM_K says how large that may be. HEAP name ...: packs that are there too, each in a place of its own
+    # SHARE_ROOM n: that area may have n bytes. A pack that needs more ends the build (coldlink.py): the heap has that less
+    # LATE_CODE name=pattern[,pattern] ...: in the pack of that name (one of SHARE or HEAP) also the machine code of these files, after its
     # constants: 30 % smaller there. It runs where it is unpacked; src/coldstr.h says what that asks of the code. pattern/fit: a
     # file with more code than SHARE_ROOM leaves room for. coldlink.py takes its largest functions until the room is full, by itself at
     # every link, and the others stay outside as usual (@fit and @rest are its places in cold.ld). CG_LATE_CODE_SKIP=name
     # (environment, tests/latecodetest.py): not for that pack
     set(coded "")
     set(rest "")
+    # PART_TABLES name ...: constants of a part that other files read. Those files must have the part open when they do (LATE,
+    # src/coldstr.h): a closed part's addresses read as 0. Any other such use ends the build (coldlink.py)
+    # V200CORE: PARTS FILE.CGP=name[,name] ...: these of LATE, constants and code, are not in the add-in: coldlink.py writes them to a
+    # file of their own, and the add-in reads it when something calls one of their functions (docs/ARCHITECTURE.md, cgos/src/parts.h)
+    set(part_names "")
+    set(part_note "\t/* PARTS_NOTE ${CMAKE_CURRENT_SOURCE_DIR}/${A_PARTS_NOTE} */\n\t/* PART_TABLES ${A_PART_TABLES} */\n")
+    foreach(l ${A_PARTS})
+      string(REGEX MATCH "^(\\.?[A-Z0-9]+\\.CGP)=([a-z,]+)$" ok "${l}")
+      if(NOT ok)
+        message(FATAL_ERROR "PARTS: FILE.CGP=name,name, not ${l}")
+      endif()
+      string(APPEND part_note "\t/* PART ${CMAKE_MATCH_1} ${CMAKE_MATCH_2} */\n")
+      string(REPLACE "," ";" names "${CMAKE_MATCH_2}")
+      list(APPEND part_names ${names})
+    endforeach()
+    foreach(l ${A_LATE})
+      string(REGEX MATCH "^([a-z]+)=(.+)$" ok "${l}")
+      set(n "${CMAKE_MATCH_1}")
+      if(ok AND n IN_LIST part_names)
+        string(REPLACE "," ";" files "${CMAKE_MATCH_2}")
+        foreach(p ${files})
+          string(APPEND code_${n} "\t\t*/${A_TARGET}.dir/${p}(.text .text.*)\n")
+          string(APPEND coded " */${A_TARGET}.dir/${p}")
+        endforeach()
+      endif()
+    endforeach()
     foreach(l ${A_LATE_CODE})
       string(REGEX MATCH "^([a-z]+)=(.+)$" ok "${l}")
       set(n "${CMAKE_MATCH_1}")
       string(REPLACE "," ";" files "${CMAKE_MATCH_2}")
-      if(NOT ok OR NOT n IN_LIST A_SHARE OR NOT A_SHARE_ROOM)
-        message(FATAL_ERROR "LATE_CODE: name=pattern with a name of SHARE, and SHARE_ROOM, not ${l}")
+      if(NOT ok OR NOT (n IN_LIST A_SHARE OR n IN_LIST A_HEAP) OR NOT A_SHARE_ROOM)
+        message(FATAL_ERROR "LATE_CODE: name=pattern with a name of SHARE or HEAP, and SHARE_ROOM, not ${l}")
       endif()
       if(n STREQUAL "$ENV{CG_LATE_CODE_SKIP}")
         continue()
@@ -176,8 +188,10 @@ function(cg100_addin)
       endif()
       set(ld "${ld2}")
     endif()
-    set(late_names "")
     set(share "")
+    set(heap "")
+    set(part "")
+    set(order "")
     foreach(l ${A_LATE})
       string(REGEX MATCH "^([a-z]+)=(.+)$" ok "${l}")
       if(NOT ok)
@@ -185,19 +199,49 @@ function(cg100_addin)
       endif()
       set(n "${CMAKE_MATCH_1}")
       string(REPLACE "," ";" files "${CMAKE_MATCH_2}")
+      string(APPEND order " ${n}")
       set(pack "\t\t_late_${n}_ram = . ;\n")
       foreach(p ${files})
         string(APPEND pack "\t\t*/${A_TARGET}.dir/${p}(.rodata .rodata.*)\n")
       endforeach()
       string(APPEND pack "\t\t. = ALIGN(4);\n\t\t_late_${n}_code = . ;\n${code_${n}}\t\t_late_${n}_end = . ;\n")
-      if(n IN_LIST A_SHARE)
+      if(n IN_LIST part_names)
+        # (behind it one page more, only addresses: parts.c's open_part, V210PARTERR. Then the addresses of its variables that nothing else names: coldlink.py keeps the others in .bss, as .bss_shared)
+        set(vars "")
+        foreach(p ${files})
+          string(APPEND vars "\t\t*/${A_TARGET}.dir/${p}(.bss .bss.* COMMON)\n")
+        endforeach()
+        string(APPEND part "\t.late_${n} : ALIGN(4096) {\n${pack}\t} > late :NONE\n\t.vars_${n} (ALIGN(4096) + 4096) (NOLOAD) : ALIGN(4096) {\n\t\t_vars_${n}_ram = . ;\n${vars}\t\t. = ALIGN(4);\n\t\t_vars_${n}_end = . ;\n\t} > late :NONE\n")
+      elseif(n IN_LIST A_SHARE)
         string(APPEND share "\t\t.late_${n} {\n${pack}\t\t}\n")
+      elseif(n IN_LIST A_HEAP)
+        set(heap_${n} "\t.late_${n} : ALIGN(16) {\n${pack}\t} > late :NONE\n")
       else()
         string(APPEND cold "\t\t. = ALIGN(16);\n${pack}")
       endif()
     endforeach()
+    foreach(n ${A_HEAP})        # (they lie in HEAP's order; unpacked at the quiet moments in LATE's)
+      string(APPEND heap "${heap_${n}}")
+    endforeach()
     if(share)
-      set(share "\t/* SHARE_ROOM ${A_SHARE_ROOM} */\n\tOVERLAY ALIGN(16) : NOCROSSREFS {\n${share}\t} > ram :NONE\n\n")
+      set(share "\t/* SHARE_ROOM ${A_SHARE_ROOM} */\n\tOVERLAY ORIGIN(late) : NOCROSSREFS {\n${share}\t} > late :NONE\n")
+    endif()
+    if(share OR heap OR part)
+      # (_far_ram to _far_end has its memory from the start; _part_ram to _part_end only addresses, until a part is opened)
+      set(share "\t/* LATE${order} */\n${part_note}\t. = ORIGIN(late);\n${share}${heap}\t_far_ram = ORIGIN(late);\n\t_far_end = . ;\n\t. = ALIGN(4096);\n\t_part_ram = . ;\n${part}\t_part_end = . ;\n\n")
+      set(late_at 0x00680000)
+      string(REPLACE "MEMORY\n{\n" "MEMORY\n{\n\tlate (rwx): o = ${late_at}, l = 8M\n" ld2 "${ld}")
+      if(ld2 STREQUAL ld)
+        message(FATAL_ERROR "LATE: fxcg50.ld has changed")
+      endif()
+      set(ld "${ld2}")
+    endif()
+    if(part)
+      string(REPLACE "\t\t*(.bss .bss.* COMMON)\n" "\t\t*(.bss .bss.* COMMON .bss_shared.*)\n" ld2 "${ld}")
+      if(ld2 STREQUAL ld)
+        message(FATAL_ERROR "PARTS: fxcg50.ld has changed")
+      endif()
+      set(ld "${ld2}")
     endif()
     # (first, so that .rodata's own pattern does not take them; ". > ram" puts .bss after it)
     string(REPLACE "\t.rodata : SUBALIGN(4) {" "\t.gint_bss ORIGIN(ram) : ALIGN(16) {\n\t\t_cold_ram = . ;\n${cold}\t\t. = ALIGN(16);\n\t} > ram :NONE\n\n${share}\t.rodata : SUBALIGN(4) {" ld2 "${ld}")

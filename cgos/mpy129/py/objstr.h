@@ -119,4 +119,6 @@ extern const mp_obj_dict_t mp_obj_bytearray_locals_dict;
 extern const mp_obj_dict_t mp_obj_array_locals_dict;
 #endif
 
+MP_NORETURN void mp_obj_str_no_conversion(mp_obj_t o);      /* (CG100+) */
+
 #endif // MICROPY_INCLUDED_PY_OBJSTR_H

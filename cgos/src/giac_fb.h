@@ -4,14 +4,12 @@
    least symbolically or at several points). An answer that can't be checked is not shown: the
    screen says what it said before. Nothing here changes a screen, a menu or a word.
 
-   giac is in the build only with CG_GIAC (lib/cg100.cmake, khicas-cg100's `make core`); such a
-   CG100+ is GPL-3.0-or-later as a whole. Without it giac_on() is false and every giac_*() that
-   asks giac returns 0 at once, so the simulator and the tests run as before. */
+   giac itself is a file of its own that not everybody has (giac_run.h). Without it giac_on() is false and every
+   giac_*() that asks giac returns 0 at once: CG100+ then says what it says when giac has no answer either. */
 #pragma once
 #include "cas.h"
+#include "giac_run.h"
 #include <stdbool.h>
-
-bool giac_on(void);                       /* giac is in this build */
 
 /* an antiderivative of f in the letter v (no +C) from giac, checked by CG100+; 0 if none */
 cx giac_integrate(cx f, int v);

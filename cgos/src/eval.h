@@ -26,14 +26,14 @@ enum { EV_OK, EV_SYNTAX, EV_MATH, EV_NONREAL, EV_DIM, EV_ARG, EV_MEMORY,
        EV_NEEDLIST,                                       /* LST1: a number where a list must be */
        EV_POLAR,
        EV_STACK,
-       EV_STOP };                                         /* V200SNAP: SHIFT AC came (ev_can_stop): no message, the calculator goes off */                                        /* GT4: "Stack ERROR" (function memories nested too deep: fn_fnmem.c) */                                        /* CX1: "Invalid Polar Form" (fn_cplx.c) */   /* a matrix where it cannot go, or none where one must */
+       EV_STOP };                                         /* V200STOP: AC or SHIFT AC came (os.h work_stop): no message of its own */                                        /* GT4: "Stack ERROR" (function memories nested too deep: fn_fnmem.c) */                                        /* CX1: "Invalid Polar Form" (fn_cplx.c) */   /* a matrix where it cannot go, or none where one must */
 enum { ANGLE_RAD, ANGLE_DEG, ANGLE_GRA };
 
-extern bool ev_can_stop;        /* a line the student waits for: SHIFT AC ends it (not a graph's points: they would be holes) */
+extern int ev_stored;           /* the letter the last ev_line stored in, -1 none (ev_stored_was: its value before) */
 extern int ev_angle;
 extern int ev_complex;           /* Complex Mode: 0 Real, 1 a+bi, 2 r∠θ */
 extern value_t ev_vars[29];        /* A-Z, x, theta, r */
-extern value_t ev_ans;
+extern value_t ev_ans, ev_stored_was;
 extern char const *ev_reason;   /* plain-English cause of the last error, or NULL */
 /* UX7: with + on, numeric calculus (∫, d/dx, d²/dx², Σ, Graph Solve ∫dx, dy/dx) works trig of its variable
    in radians whatever the angle setting. ev_calc_rad_begin switches ev_angle to Radian when that applies
@@ -52,6 +52,7 @@ int ev_line(char const *ascii, expr_t *out);
 /* The error message of a code */
 char const *ev_message(int code);
 /* HIST1: after ev_line(ascii) failed: the offset in ascii where it stopped (-1: not known) */
+bool ev_stopped(void);          /* V200STOP: AC: give up now */
 int ev_error_at(char const *ascii, bool *inner);
 /* The plain value of a line (for graphs and tables); false on any error */
 bool ev_value(char const *ascii, double *out);
@@ -59,9 +60,21 @@ bool ev_value(char const *ascii, double *out);
    can read (use ev_value), 0: no value in the box */
 enum { EV_BOX_OK = 1, EV_BOX_PART = 2, EV_BOX_JUMP = 4 };
 int ev_box(char const *ascii, double x0, double x1, double y0, double y1, double *lo, double *hi);
+int ev_box_hold(char const *ascii);     /* this text next, many times; NULL: over. The letters in it: 1 x, 2 Y, 3 both (or not known) */
+void ev_box_forget(void);       /* gives back what it kept of the last lines (about 30 KB) */
+/* V200G3D: a line over a grid of two letters (their numbers in ev_vars; lv -1: only one): read once, and at each point only
+   what depends on both is worked out. V: the second letter's nv values. NULL: not a line the line cache takes, or an error
+   everywhere (use ev_value). A value as ev_value's, NAN: none */
+typedef struct ev_grid ev_grid_t;
+ev_grid_t *ev_grid_open(char const *ascii, int lu, int lv, double const *V, int nv);
+void ev_grid_row(ev_grid_t *g, double u, double *out);          /* the nv values at u */
+double ev_grid_point(ev_grid_t *g, double u, double v);         /* anywhere */
+void ev_grid_close(ev_grid_t *g);
 /* The variables a line reads from the memory, bits as ev_vars (letters.h). ev_bind(v), ev_unbind(what it gave): around
    a function's own variable, which is none */
 uint32_t ev_letters(char const *ascii);
+/* ... only the letters it names, nothing worked out (V200BINOM; bits as above) */
+uint32_t ev_letters_in(char const *s);
 uint32_t ev_bind(int var);
 void ev_unbind(uint32_t was);
 extern int ev_value_err;     /* V1GRAPH: why the last ev_value was false (EV_SYNTAX: it can't be read, as Graph's Syntax ERROR) */

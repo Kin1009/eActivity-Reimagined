@@ -26,6 +26,19 @@ int g3_part_count(int type);            /* how many expressions a row has (0: a 
 /* a formula's value (g3d_draw.c); false: none there. x, y: a Z='s X and Y, a Parametric's S and T */
 bool g3_at(int i, double u, double v, double out[3]);
 
+//--- g3d_points.c -------------------------------------------------------------------------
+/* the rows worked out on their grids, a row of points at a time. g3_points_open() reads the rows (0, or an EV_ error), each
+   g3_points_step() does a little of the stage it is at (0, an EV_ error, or EV_STOP) until G3_DONE. What there is can be drawn
+   once a stage is over: after G3_ROUGH only quickly */
+enum { G3_NONE_YET, G3_ROUGH, G3_POINTS, G3_EDGES, G3_DONE };
+int g3_points_open(void);
+int g3_points_step(void);
+int g3_points_stage(void);              /* the stage under way */
+int g3_points_left(int last);           /* about how many ms to the end of stage last */
+bool g3_points_slow(void);              /* an expression that only the evaluator can work out: G3_ROUGH is worth showing */
+void g3_free(void);
+bool g3_anything(void);                 /* some of it is inside the window */
+
 //--- g3d_draw.c ---------------------------------------------------------------------------
 extern double g3_theta, g3_phi;         /* the picture's angles, degrees */
 extern double g3_ct, g3_st, g3_cp, g3_sp;                       /* their cosines and sines, once g3_render() has worked them out */
@@ -34,12 +47,14 @@ extern bool g3_axes, g3_box, g3_label;
 extern int g3_cross;                    /* 0-2: Draw Cross Section's X, Y, Z; -1: none */
 extern double g3_cross_at;
 extern uint16_t g3_page, g3_ink;        /* the page's colour and black's: the theme's own */
-/* the objects worked out on their grids; 0, or an EV_ error */
-int g3_sample(void (*progress)(int permille));
-void g3_free(void);
-bool g3_anything(void);                 /* some of it is inside the window */
+/* the picture into to, a page as gint_vram, whose plot is clean. quick: while it is turned (to: memory that can be read fast);
+   else in full, or quickly if there is no memory for that. step(work done, of) is asked every now and then: false stops a full one,
+   and g3_render is false. So it is when there is no memory for any picture (g3_no_room): then nothing is drawn, not the box either */
+bool g3_render(uint16_t *to, bool quick, bool (*step)(int done, int of));
+extern bool g3_no_room;
+int g3_render_ms(void);                 /* about how long a full picture will take */
 extern bool g3_frame_only;
-void g3_render(void);                   /* the plot into gint_vram */
+void g3_draw_free(void);
 /* a point of the space on the frame (false: outside the box) */
 bool g3_project(double const p[3], int *x, int *y);
 /* a thick line through the box, for Intersection (NULL: none) */
@@ -48,14 +63,21 @@ int g3_grid_steps(int i, bool second);  /* Trace's steps along the first or the 
 void g3_grid_at(int i, int a, int b, double *u, double *v);
 
 //--- g3d_graph.c --------------------------------------------------------------------------
-void g3_graph_tab(void);                /* until it is left */
+bool g3_graph_tab(void);                /* until it is left; false: there is no memory for the picture */
 bool g3_view_window(void (*under)(void), bool with_draw, bool angles_now);
 void g3_status(void);
 void g3_tabs(int lit);
 extern bool g3_go_home;
 void g3_settings(void (*under)(void));
 void g3_new_graph(void);                /* Zoom Original, no section, no sketch, the tab bar shown */
-bool g3_make(void (*under)(void));      /* the rows worked out in this window, "One Moment Please" over under; false: an error was shown */
+void g3_new_window(void);               /* no section, no sketch */
+void g3_show_tabs(void);                /* (measured) the tab key shows the tab bar, over the graph as it was left too */
+bool g3_in_steps(void);                 /* the picture gets finer while no key comes (not in the simulator) */
+bool g3_plot(bool quick, bool (*step)(int done, int of));      /* the plot drawn, not yet shown; false: stopped */
+/* the rows worked out in this window, as far as the first picture; if that takes long, "One Moment Please" over under. false: an
+   error was shown, or AC stopped it */
+enum { G3_NEW_GRAPH, G3_NEW_WINDOW, G3_AS_IT_WAS };
+bool g3_make(void (*under)(void), int what);
 bool g3_is_live(void);                  /* the picture is of the rows, the window and the settings as they are */
 bool g3_drawn(int i);                   /* row i is on and has something in it */
 void g3_row_name(int i, char *out, int size, int line);         /* "1:Z=X^2", Trace's name, up to three lines */
