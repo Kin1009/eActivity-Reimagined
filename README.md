@@ -18,7 +18,7 @@ Casio's `.g3e` pages from other models don't open.
 
 ## Build
 
-Linux x86_64 with the CG100 toolchain (sh-elf-gcc, fxSDK and [gint-cu](https://github.com/PointOfPressure/gint-cu)). Put it in `~/.local/share/cg100-toolchain` or set `CG_TOOLCHAIN`. CG100+'s `tools/get-toolchain.sh` fetches it.
+Linux x86_64 with the CG100 toolchain (sh-elf-gcc, fxSDK and [gint-cu](https://github.com/PointOfPressure/gint-cu)). `tools/get-toolchain.sh` gets it into `~/.local/share/cg100-toolchain`; or set `CG_TOOLCHAIN` to your own.
 
 ```bash
 ./build.sh eactivity      # -> eactivity/EACT.g3a, about 3 MB
@@ -35,6 +35,7 @@ The tests and the simulator are not in this repository; they are in CG100+.
 - `cgos/mpy/`, `cgos/mpy129/`: MicroPython, which the build needs
 - `cgos/tools/`: build helpers
 - `lib/`: the add-in base
+- `tools/`: the toolchain script and other helpers
 
 ## Credits and licence
 
