@@ -12,6 +12,7 @@
 #include "os.h"
 #include "osfont.h"
 #include "theme.h"
+#include "menuanim.h"
 #include "db_assets.h"
 #include "database.h"
 #include "cudb.h"
@@ -19,6 +20,37 @@
 #include <string.h>
 
 extern bopti_image_t img_sys_status;
+
+/* n pixels but the magenta ones. V103PERF: two at a time where both begin on four bytes, the magenta ones are few */
+__attribute__((optimize("O2"), noinline))
+static void key_row(uint16_t *d, uint16_t const *s, int n)
+{
+    typedef uint32_t __attribute__((may_alias)) two_t;
+    int c = 0;
+    if(!(((uintptr_t)d ^ (uintptr_t)s) & 2)) {
+        if((uintptr_t)d & 2 && n > 0) { if(s[0] != 0xF81F) d[0] = s[0]; c = 1; }
+        two_t const *q = (two_t const *)(s + c);
+        two_t *o = (two_t *)(d + c);
+        uint32_t last = 0;
+        for(int left = (n - c) >> 1; left > 0; left--, q++, o++) {
+            uint32_t w = *q;
+            while(left > 4 && w == last && q[1] == w && q[2] == w && q[3] == w) {
+                o[0] = w; o[1] = w; o[2] = w; o[3] = w;
+                q += 4; o += 4; left -= 4;
+                w = *q;
+            }
+            if(w == last || (w >> 16 != 0xF81F && (w & 0xffff) != 0xF81F)) *o = last = w;
+            else {
+                uint16_t const *a = (uint16_t const *)q;
+                uint16_t *b = (uint16_t *)o;
+                if(a[0] != 0xF81F) b[0] = a[0];
+                if(a[1] != 0xF81F) b[1] = a[1];
+            }
+        }
+        c = (int)((uint16_t const *)q - s);
+    }
+    for(; c < n; c++) if(s[c] != 0xF81F) d[c] = s[c];
+}
 
 /* a picture (or rows sy .. sy + h - 1 of it) at frame (x, y) */
 void db_blit(int id, int x, int y, int sy, int h)
@@ -35,20 +67,63 @@ void db_blit(int id, int x, int y, int sy, int h)
         int n = w;
         if(FR_X + x + n > DWIDTH) n = DWIDTH - FR_X - x;
         /* (magenta: the panel's round corners, where the screen behind shows) */
-        for(int c = 0; c < n; c++) if(s[c] != 0xF81F) d[c] = s[c];
+        key_row(d, s, n);
     }
 }
 
+#define DB_PANEL_W 331          /* (as every popup of Casio's: POP_W) */
 /* V103THEME: a dialog's picture (Store, Search, Not Found...): db_blit, and in a theme its box is a
-   popup's panel (theme.h theme_popup_rect: on the page even over the bottom bar) */
+   popup's panel (theme.h theme_popup_rect: on the page even over the bottom bar).
+   V200DIM: round the panel the pictures have a pixel or two of the screen they were taken over, with Casio's dots. Where the
+   screen behind is darkened another way, only the panel is drawn: from the first to the last row with its long black edge */
+static int16_t pan[4];                  /* the last one drawn so: x, y (screen), width, height (0: Casio's dots) */
 void db_panel(int id, int x, int y)
 {
+    enum { X0 = 1 };                    /* (all of them have one column of the screen on the left) */
+    int w, ih, y0 = -1, y1 = 0;
+    uint16_t const *p = db_img(id, &w, &ih);
+    if(!p) return;
+    for(int r = 0; r < ih; r++)
+        for(int c = 0, run = 0; c < w; c++) {
+            run = p[r * w + c] ? 0 : run + 1;
+            if(run < 300) continue;
+            if(y0 < 0) y0 = r;
+            y1 = r;
+            break;
+        }
+    int X = FR_X + x + X0, Y = FR_Y + y;
+    if(!theme_cur && theme_behind_style() == BM_CASIO) {
+        pan[3] = 0;
+        anim_panel(X, Y + y0, X + DB_PANEL_W - 1, Y + y1);
+        /* V200LANG: the pictures have the English screen behind them round their edges */
+        if(lang_cur && (id == DBI_CSTORE || id == DBI_CDLG)) db_blit_rect(id, x, y + 1, 0, 1, w, id == DBI_CDLG ? 145 : 143);
+        else db_blit(id, x, y, 0, -1);
+        return;
+    }
+    if(y1 == ih - 1) y1++;              /* (Search and Not Found end one row early: the shadow's last) */
+    int ph = y1 - y0 + 1;
+    theme_popup_rect(X, Y + y0, X + DB_PANEL_W - 1, Y + y1);
+    for(int r = y0; r <= y1 && r < ih && Y + r < DHEIGHT; r++) {
+        uint16_t *d = gint_vram + DWIDTH * (Y + r) + X;
+        uint16_t const *q = p + r * w + X0;
+        for(int c = 0; c < DB_PANEL_W && X + c < DWIDTH; c++)
+            if(q[c] != 0xF81F && theme_panel_at(c, r - y0, DB_PANEL_W, ph)) d[c] = q[c];
+    }
+    if(y1 == ih && os_extras && Y + y1 < DHEIGHT) os_fill(X + 7, Y + y1, X + DB_PANEL_W - 9, Y + y1, 0x0000);
+    pan[0] = (int16_t)X; pan[1] = (int16_t)(Y + y0); pan[2] = DB_PANEL_W; pan[3] = (int16_t)ph;
+}
+
+/* V200DIM: a picture over that panel (a constant's words): what it has of the screen behind, at the panel's corners, stays out */
+void db_over(int id, int x, int y)
+{
     int w, ih;
-    if(!db_img(id, &w, &ih)) return;
-    theme_popup_rect(FR_X + x, FR_Y + y, FR_X + x + w - 1, FR_Y + y + ih - 1);
-    /* V200LANG: the pictures have the English screen behind them round their edges */
-    if(lang_cur && (id == DBI_CSTORE || id == DBI_CDLG)) db_blit_rect(id, x, y + 1, 0, 1, w, id == DBI_CDLG ? 145 : 143);
-    else db_blit(id, x, y, 0, -1);
+    uint16_t const *p = db_img(id, &w, &ih);
+    if(!p) return;
+    if(!pan[3]) { db_blit(id, x, y, 0, -1); return; }
+    for(int r = 0; r < ih && FR_Y + y + r < DHEIGHT; r++, p += w)
+        for(int c = 0; c < w && FR_X + x + c < DWIDTH; c++)
+            if(p[c] != 0xF81F && theme_panel_at(FR_X + x + c - pan[0], FR_Y + y + r - pan[1], pan[2], pan[3]))
+                gint_vram[DWIDTH * (FR_Y + y + r) + FR_X + x + c] = p[c];
 }
 
 /* the part (sx, sy) w x h of a picture at frame (x, y) */
@@ -62,7 +137,7 @@ void db_blit_rect(int id, int x, int y, int sx, int sy, int w, int h)
         if(yy < 0 || yy >= DHEIGHT) continue;
         uint16_t const *s = p + (sy + r) * iw + sx;
         uint16_t *d = gint_vram + DWIDTH * yy + FR_X + x;
-        for(int c = 0; c < w && FR_X + x + c < DWIDTH; c++) if(s[c] != 0xF81F) d[c] = s[c];
+        key_row(d, s, FR_X + x + w > DWIDTH ? DWIDTH - FR_X - x : w);
     }
 }
 
@@ -91,15 +166,17 @@ void db_status(char const *text)
 //--- The menu ------------------------------------------------------------------------
 
 static int menu_sel;
-
+/* Menu Numbers: they stand left of the icons, which make room: these begin at x 8, where the numbers' words do then */
+static int num_w(void) { return menu_nums() ? MENU_X - 8 : 0; }
 /* V200LANG: the pictures' words in the language on show: its lines from the OS's (the Constants' two, or one) */
 static void row_words(int i, int y, bool lit)
 {
-    drect(FR_X + 36, FR_Y + y, FR_X + 351, FR_Y + y + 47, lit ? OS_BLACK : OS_WHITE);
+    int x = FR_X + num_w() + 36;
+    drect(x, FR_Y + y, FR_X + 351, FR_Y + y + 47, lit ? OS_BLACK : OS_WHITE);
     char const *a = TR(i ? "Fundamental" : "Periodic Table"), *b = i ? TR(LANG_ID(3058, "Physical Constants")) : "";
     uint16_t fg = lit ? OS_WHITE : OS_BLACK;
-    os_text_raw(FR_X + 36, FR_Y + y + (*b ? 7 : 16), OSF_MENU, fg, a);
-    os_text_raw(FR_X + 36, FR_Y + y + 26, OSF_MENU, fg, b);
+    os_text_raw(x, FR_Y + y + (*b ? 7 : 16), OSF_MENU, fg, a);
+    os_text_raw(x, FR_Y + y + 26, OSF_MENU, fg, b);
 }
 
 static void draw_menu(void)
@@ -119,18 +196,24 @@ static void draw_menu(void)
             db_blit_rect(DBI_ROWS, at_right(352), y, 352, sy, OS_W - 352, 48);
         }
         else db_blit(DBI_ROWS, 0, y, sy, 48);
+        if(num_w()) {                   /* (the picture's icon and words, moved right) */
+            db_blit_rect(DBI_ROWS, num_w(), y, 0, sy, 352 - num_w(), 48);
+            drect(FR_X, FR_Y + y, FR_X + num_w() - 1, FR_Y + y + 47, menu_sel == i ? OS_BLACK : OS_WHITE);
+        }
         if(lang_cur) row_words(i, y, menu_sel == i);
         if(menu_sel == i) {             /* V101FIX: the lit bar to the right edge (Casio's picture stops at x 377) */
             drect(FR_X + at_right(378), FR_Y + y, FR_X + list_end(false), FR_Y + y + 47, OS_BLACK);
             theme_sel_rect(FR_X, FR_Y + y, FR_X + list_end(false), FR_Y + y + 47);
         }
+        menu_number(y, 48, i, menu_sel == i);
     }
 }
 
 /* V110SEARCH: what HOME's search opens here: the Periodic Table (an element's page) or the Physical
    Constants (one lit); BACK there goes back to the search */
 static int preset_what = -1, preset_arg = -1;
-void db_preset(int what, int arg) { preset_what = what; preset_arg = arg; }
+char const *db_preset_title, *db_preset_words;  /* (V200NOTEFIND: My files searched for these) */
+void db_preset(int what, int arg) { preset_what = what; preset_arg = arg; db_preset_title = db_preset_words = NULL; }
 
 /* V110AUDITMATHS (measured): after HOME, Database opens where it was left: the constant to copy, the element */
 bool db_resume;
@@ -150,8 +233,12 @@ os_next_t db_run(void)
     key_wait_release();
     if(preset_what >= 0) {
         int what = preset_what, arg = preset_arg;
+        char const *title = db_preset_title, *words = db_preset_words;
         preset_what = -1;
-        bool home = what == 0 ? (arg >= 1 ? db_elem_open(arg) : db_table_run()) : arg >= 0 ? db_const_open(arg) : db_const_run();
+        db_preset_title = db_preset_words = NULL;
+        bool home = what == 0 ? (arg >= 1 ? db_elem_open(arg) : db_table_run())
+                  : what == 1 ? (arg >= 0 ? db_const_open(arg) : db_const_run())
+                  : title ? cudb_open_title(title) : words ? cudb_search(words) : cudb_run();
         db_img_free();
         os_key_last = home ? K_HOME : K_BACK;
         return GO_HOME;
@@ -177,8 +264,7 @@ os_next_t db_run(void)
         int k = key_wait();
         left_at = k == K_HOME;
         if(k == K_HOME || (k == K_BACK && os_from_search)) break;       /* V110AUDITMATHS: BACK does nothing here, as on the OS (but from HOME's search it is the results again) */
-        if(k == K_UP) menu_sel = (menu_sel + n - 1) % n;
-        if(k == K_DOWN) menu_sel = (menu_sel + 1) % n;
+        if(k == K_UP || k == K_DOWN) menu_sel = list_step(k, menu_sel, n);
         menu_sel = list_page(k, menu_sel, 0, n, n);
         if(k == K_OK || k == K_RIGHT || k == K_EXE) {
             home = part_run();

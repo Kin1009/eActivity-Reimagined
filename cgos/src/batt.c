@@ -38,6 +38,7 @@
 #include <string.h>
 
 #define BATT_MS 10000
+#define BATT_REST_MS 60000      /* V200POWER: no key for a minute: once a minute (a reading was most of what an idle screen cost) */
 
 int batt_level;                 /* the state last read; 0 before (the pictures' full icon stays) */
 static bool started, warned;
@@ -196,7 +197,7 @@ void batt_start(void)
 int batt_next(void)
 {
     if(!started || !os_batt_known()) return -1;
-    int left = BATT_MS - (int)(cg_ms() - read_at);
+    int left = (os_quiet_ms() >= BATT_REST_MS ? BATT_REST_MS : BATT_MS) - (int)(cg_ms() - read_at);
     return left > 0 ? left : 0;
 }
 
@@ -276,7 +277,7 @@ bool os_batt_external(void) { return (*(volatile uint8_t const *)0xA4050162 & 2)
 void os_batt_hold(int ms)
 {
     cg_sleep_ms(ms);
-    keys_update();              /* what was pressed meanwhile is taken in and dropped */
+    os_keys_taken();            /* what was pressed meanwhile is taken in and dropped */
     key_wait_release();
 }
 #endif

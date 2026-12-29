@@ -90,9 +90,14 @@ static MP_DEFINE_CONST_FUN_OBJ_1(mp_cmath_log10_obj, mp_cmath_log10);
 static mp_obj_t mp_cmath_sqrt(mp_obj_t z_obj) {
     mp_float_t real, imag;
     mp_obj_get_complex(z_obj, &real, &imag);
-    mp_float_t sqrt_abs = MICROPY_FLOAT_C_FUN(pow)(real * real + imag * imag, MICROPY_FLOAT_CONST(0.25));
-    mp_float_t theta = MICROPY_FLOAT_CONST(0.5) * MICROPY_FLOAT_C_FUN(atan2)(imag, real);
-    return mp_obj_new_complex(sqrt_abs * MICROPY_FLOAT_C_FUN(cos)(theta), sqrt_abs * MICROPY_FLOAT_C_FUN(sin)(theta));
+    // (CG100+: not by the angle: sqrt(-4) is 2j, with no 1e-16 for its real part)
+    mp_float_t s = MICROPY_FLOAT_C_FUN(sqrt)((MICROPY_FLOAT_C_FUN(fabs)(real) + MICROPY_FLOAT_C_FUN(hypot)(real, imag)) / 2);
+    if (s == 0) {
+        return mp_obj_new_complex(0, imag);
+    }
+    mp_float_t d = MICROPY_FLOAT_C_FUN(fabs)(imag) / (2 * s);
+    return real >= 0 ? mp_obj_new_complex(s, MICROPY_FLOAT_C_FUN(copysign)(d, imag))
+        : mp_obj_new_complex(d, MICROPY_FLOAT_C_FUN(copysign)(s, imag));
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mp_cmath_sqrt_obj, mp_cmath_sqrt);
 
@@ -149,6 +154,6 @@ const mp_obj_module_t mp_module_cmath = {
     .globals = (mp_obj_dict_t *)&mp_module_cmath_globals,
 };
 
-MP_REGISTER_MODULE(MP_QSTR_cmath, mp_module_cmath);
+MP_REGISTER_EXTENSIBLE_MODULE(MP_QSTR_cmath, mp_module_cmath);
 
 #endif // MICROPY_PY_BUILTINS_FLOAT && MICROPY_PY_BUILTINS_COMPLEX && MICROPY_PY_CMATH

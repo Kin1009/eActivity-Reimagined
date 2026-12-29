@@ -24,16 +24,21 @@ enum { HS_APP,          /* a: the app (apps.h, HOME order) */
        HS_FREEBODY,     /* the Formula Solver's Free Body */
        HS_G3D,          /* V110G3D: 3D Graph, at a template (a: Line, Plane, Sphere, Cylinder, Cone) */
        HS_CALCF,        /* Calculate's TOOLS form a, row b (xq_calc_form; an answer OK'd goes to Calculate) */
-       HS_DB,           /* a: 1 the Physical Constants, 2 eActivity (My files is a row of it) */
-       HS_LINK,         /* Link */
+       HS_DB,           /* Database: a 0 the Periodic Table, 1 the Physical Constants, 2 My files */
+       HS_LINK,         /* V200KINFIX: Link (usblink.h link_run's go) */
+       HS_CAS,          /* V210CAS: the CAS app (cw_doc.c) */
        HS_HELP,         /* Calculate's Help page */
+       HS_EXIT,         /* V200UX: leaves CG100+, as HOME's TOOLS does */
        HS_FIN };        /* Financial's calculation a (fin.h FM_*), its Setup */
 #define HSF_OVERRIDE 1  /* not listed itself: what catalog.c's topic row of the same label opens from HOME */
+#define HSF_KEYS 4      /* listed only when a word of the search is one of its keys */
 #define HSF_AQA 2       /* (documentation only) */
 
 typedef struct { char const *label, *keys; uint8_t kind, flags; int8_t a, b; } hs_row_t;
 extern hs_row_t const hs_rows[];
 extern int const hs_nrows;
+/* row r is not found: what it opens is switched off (V200ONB; asked for each row at each letter: no call) */
+#define hs_gone(r) ((hs_rows[r].kind == HS_HELP && !set_v[SI_HELP]) || (hs_rows[r].kind == HS_CAS && set_v[SI_CASHOME] != 1))
 /* the row that a topic screen of catalog.c opens from HOME (HSF_OVERRIDE), or -1 */
 int hs_override(char const *label);
 
@@ -51,19 +56,21 @@ void hs_files_forget(void);             /* the search is closed: the list is rea
 /* AQA's words a student types for a thing the index calls otherwise: the words to search for instead */
 char const *hs_synonym(char const *w);
 
-/* Edexcel only: a question's words and the rows that come first for them (homesearch.c: how each is read).
-   words: each entry's, each ending in a new line (a \0 inside would keep the text out of the packed strings); its rows:
-   a type of Solve a Question, from HS_EDX_LABEL the row hs_edx_label[] names, or HS_EDX_NONE */
-enum { HS_EDX_LABEL = 160, HS_EDX_NONE = 255 };
-extern char const *const hs_edx_words;
-extern uint8_t const hs_edx_rows[][3];
-extern char const *const hs_edx_label[];
+/* Edexcel and GCSE: a question's words and the rows that come first for them (homesearch.c: how each is read).
+   words: each entry's, after its board's number and ending in a new line (a \0 inside would keep the text out of the packed strings);
+   its rows: a type of Solve a Question, or on GCSE's lines hs_board_form[]'s form; from HS_LABEL the row hs_board_label[] names; or HS_NONE */
+enum { HS_LABEL = 205, HS_NONE = 255 };
+extern char const *const hs_board_words;
+extern uint8_t const hs_board_rows[][3];
+extern char const *const hs_board_label[];
+extern char const *const hs_board_form[];
 
 /* open: 0 back to the list, 1 HOME was pressed, 2 CG100+ is to close (System's exit) */
 enum { HS_BACK, HS_HOME, HS_QUIT };
 #define HOME_ADDIN_PICK 2000           /* catalog_home_exit: + an add-in of HOME's (home.c turns it into HOME_ADDIN + n) */
 extern bool catalog_home;               /* catalog.c: set by calc_search for one search (HOME's) */
 extern int catalog_home_exit;           /* catalog.c: -1, or what home_run is to return (HOME_EXIT, HOME_ADDIN_PICK + i) */
+bool home_has(int app);                 /* country.c: the app is on this OS's HOME (02.00 has no E-CON5) */
 int home_addins(void);                  /* home.c: the add-ins on HOME, and their names */
 char const *home_addin_name(int i);
 int hs_open(int row, void (*behind)(void));
@@ -73,6 +80,8 @@ int hs_key(void);           /* an app's next key, the card first: -1 a key close
 int hs_open_elem(int n);
 int hs_open_const(int i);
 int hs_open_file(int i);
+bool hs_texts(void);                    /* V200NOTEFIND: My files has a file with words in it */
+int hs_find_files(char const *words);   /* ... My files searched for them, the words inside too */
 
 /* home.c: app a opened from the search, as main.c's loop opens one (os_from_search set while it runs) */
 int home_eact(void) __attribute__((weak));
@@ -88,5 +97,7 @@ void db_preset(int what, int arg);      /* app 11: what 0 the Periodic Table at 
 bool db_elem_open(int n);               /* dbtable.c: the element's page; true: HOME */
 bool db_const_open(int i);              /* dbconst.c: the constant lit in its list; true: HOME */
 int cudb_search_titles(char ***titles); /* cudb.c: every My files title (Casio text), one malloc'd block; the count */
+extern int cudb_texts;                  /* ... of those, the ones with a text to look in */
+bool cudb_search(char const *words);    /* My files' list searched for them; true: HOME */
 bool cudb_open_title(char const *title);/* cudb.c: that file opened in its viewer; true: HOME */
 #endif

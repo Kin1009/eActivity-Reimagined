@@ -101,7 +101,7 @@ enum {
     /* V110FILES: System > CG100+ > Large Text (0 Off, the default; 1 On): menus and lists in the maths font's
        letters (the larger ones Calculate types in, set close: OSF_LARGE), where every row of the list fits (popup.c). + on only. Appended */
     SI_LARGETEXT,
-    /* V110MYTHEME: System > Display Settings > Menu Animations (0 Off, the default; 1 On): menuanim.c. + on only,
+    /* V110MYTHEME: System > Display Settings > Opening Animations, until V200HOMETILE Menu Animations (0 Off, the default; 1 On): menuanim.c. + on only,
        never in Battery Saver. Appended */
     SI_MENUANIM,
     /* V110EDEXCEL: Calculate's SETTINGS > Exam Board (board.h: 0 AQA, the default; 1 Edexcel), asked in the welcome
@@ -118,10 +118,66 @@ enum {
        2 + n: country n, on an OS whose own cannot be read (country.c). Not a row. Appended */
     SI_REGION,
     /* V200COUNTRY: 1: Language or Country was changed here and the OS has not saved it yet: the next off is its own,
-       with its message (os_save_due). Not a row. Appended */
+       with its message (os_save_due). Not a row. Appended.
+       V200KINFIX, V200CABLE: + 2, + 4: Link's "When plugged in" is Nothing, Remote (usblink.c: CG100P.CFG has no value left for it) */
     SI_OSSAVE,
+    /* V200ANIM: SI_MENUANIM is a choice now: 0 Off, 1 Slide (what On was; a new CG100+, or a file from before the
+       setting: this), 2 Fade, 3 Zoom, 4 Push, 5 CRT (menuanim.h). Animation Speed: 0 Fast, 1 Normal, 2 Relaxed. Appended */
+    SI_ANIMSPEED,
+    /* V200ANIM: System > Display Settings > Power-off. SI_OFFANIM is its Style (offfx.h OS_*: 0 Off, 1 CG100+, 2 Casio as
+       before, 3 Your Screen, 4 Theme, 5 Minimal, 6 Name, 7 Your Own), SI_OFFFX its Effect (FX_*: 0 CRT, as before).
+       Start-up Animation: 0 Your Screen (it was called None), the default, 1 CG100+, 2 Fade, 3 CRT, 4 Your Own. Appended */
+    SI_OFFFX, SI_STARTANIM,
+    /* V200STOP: Calculate's SETTINGS > EXE on Old Line: EXE on a lit calculation of the history: 0 Copy, the default:
+       into the input line, as OK does; 1 Work Out Again: Casio's way. + on only. Appended: older files load as Copy */
+    SI_OLDEXE,
+    /* V200CARET: System > Display Settings > Cursor (caret.h): Smooth Cursor: 0 Off, 1 Slow, 2 Medium (the default), 3 Fast; Blink: 0 Casio,
+       1 Fade (the default), 2 Pulse, 3 Solid; Shape: 0 Casio, 1 Thin, 2 Block, 3 Outline, 4 Underline. + on only. Past the 80th value:
+       in the file's second part (settings.c, cfg2_t). Appended */
+    SI_CARET, SI_CARETBLINK, SI_CARETSHAPE,
+    /* V200SMOOTH: Graph Lines (0 Smooth, the default; 1 Casio, OS 02.20's own pixels): every graph's and drawing's lines
+       (lines.h). System > Display Settings, and last in each graph app's Settings. + on only. Appended */
+    SI_LINES,
+    /* V200DIM: Behind Menus (theme.h BM_*): 0 Automatic, the default: Darken in a theme, Casio's dots in Light; 1 Casio;
+       2 Darken; 3 Darken More. System > Display Settings. + on only. Appended */
+    SI_BEHIND,
+    /* V200SUBJ: the subjects a person takes, SI_SUBJ + SJ_* (subject.h): 0 this file has none (carried over from SI_BOARD, which stays
+       for an older CG100+), 1 not taken, 2 + its board. Not rows: My Subjects. NSJ_MAX of them, some for subjects to come. Appended */
+#define NSJ_MAX 12
+    SI_SUBJ, SI_SUBJ_LAST = SI_SUBJ + NSJ_MAX - 1,
+    /* V200CATBACK: System > CG100+ > Key Repeat (1 On, the default; 0 Off): a key held in a line goes on typing (keywait.c os_typed).
+       + on only. Appended: older files load as On */
+    SI_KEYREP,
+    /* V200HOMETILE: System > Display Settings > Selector Animation (1 On, the default; 0 Off): the lit row, tile, tab, button or cell glides,
+       lists scroll (menuanim.c). SI_MENUANIM is for screens, menus and popups alone. Appended: a file without it as its Menu Animations were:
+       Off is Off, any style On */
+    SI_SELANIM,
+    /* V200ONEASK: 1: "What do you study?" is answered, in the installer (CGSUBJ.TXT) or here: the welcome tour doesn't ask it again. Not a row. Appended:
+       older files load as 0, not answered */
+    SI_SUBJASKED,
+    /* V200MENUNUM: System > CG100+ > Menu Numbers (0 Off, the default; 1 On): the numbers beside the rows of the full-screen menus (os.h,
+       menu_nums); Casio's Show Option Numbers is for its pop-up lists alone. + on only. Appended: older files load as Off */
+    SI_MENUNUM,
+    /* V200FONT: SI_SMOOTHTEXT: no longer used (CASIOFONT: those pages are always in CASIO's letters); its place stays. SI_TEXTSIZE: Display Settings >
+       Text Size, also [+] and [-] on the pages that are read (RT_* in readtext.h; Normal). + on only. Appended: a file without them starts as a new one */
+    SI_SMOOTHTEXT, SI_TEXTSIZE,
+    /* V200ONB: System > CG100+ > CG100+ Help (0 Off, the default, for everybody; 1 On): the pages about CG100+ (help.c), in Calculate's and HOME's
+       TOOLS, SHIFT TOOLS and the search. + on only. Appended: older files load as Off */
+    SI_HELP,
+    /* V210CAS: CAS on HOME (casapp.h), with the documents it is made of (doc.h, DOCS_ON): Off is the default, and then nothing of either is
+       to be seen (Sayer, 26 Dec: in 2.0.0, "mark it as experimental"). System > CG100+. + on only. Appended */
+    SI_CASHOME,
+    /* V210NOTES: System > CG100+ > Notes on HOME (1 On, the default; 0 Off): the last icon on HOME (home.c). It and its row are only there with
+       notes on the calculator. + on only. Appended: a file without it starts as a new one */
+    SI_NOTESHOME,
+    /* BACKPIC: Display Settings > Background (bit 0: 0 Off, the default; 1 the picture in CG100P.BGP, backpic.c), and Picture Level
+       (the rest: 0 Medium, 1 Soft, 2 Strong, theme.h BACK_*). + on only, and not in Light. Appended: older files load as Off, Medium */
+    SI_BACKPIC,
     SI_COUNT
 };
+
+/* SI_OSSAVE's fourth bit (no value left in CG100P.CFG): Memory's Tools > Hide Hidden Files is off (explorer.c) */
+#define OSSAVE_DOTFILES 8
 
 /* SI_DISPLAY values */
 #define SD_FIX   0
@@ -142,6 +198,7 @@ void settings_power_apply(void);
 /* APPS1: System > Reset > Settings: every app's Settings item and System's CSV Format back
    to the factory values (Display, Power, Battery, Capture Format and CG100+'s own stay), saved */
 void settings_reset_setup(void);
+bool settings_text(int item, char const **label, char *out, int size);      /* a row's label and value (memview.c) */
 static inline int set_get(int item) { return set_v[item]; }
 
 /* Getters for the apps (graph apps: Grid 0 On 1 Off 2 Line; Axes 0 On 1 Off 2 Scale) */
@@ -176,6 +233,7 @@ bool set_x10_sci(void);         /* it is on (2) Sci Notation, for math2d.c */
 void settings_run(uint8_t const *items, int n, void (*draw_behind)(void));
 /* Calculate's list (its SETTINGS key) */
 void settings_menu(void (*draw_behind)(void));
+void settings_menu_cas(void (*draw_behind)(void));
 /* Each app's list, Casio's order (n in *n) */
 enum { SA_CALC, SA_EQUATION, SA_DIST, SA_STAT, SA_GT, SA_NUMINEQ, SA_RECUR, SA_CONIC,
        SA_3D, SA_DYNA, SA_SHEET, SA_FIN, SA_GEOM, SA_PROBSIM, SA_MATRIX, SA_APPS };       /* SA_MATRIX: Calculate's Vector and Matrix tabs (V110KEYS) */
@@ -207,15 +265,24 @@ void settings_run_at(uint8_t const *items, int n, int sel, void (*draw_behind)(v
    app's Settings list with the row lit, or the System page with its row lit) and returns true
    when it was left with HOME */
 enum { SP_BACKLIGHT, SP_POWER, SP_BATTERY, SP_CSV, SP_CAPTURE, SP_LANGUAGE, SP_COUNTRY, SP_USER, SP_RESET, SP_CG, SP_DISPLAY,
-       SP_CALC };    /* SP_CALC: no page of System's: Calculate's Settings, on a row of CG100+'s */
+       SP_TEST, SP_VERSION, SP_THEME, SP_CURSOR, SP_OFF, SP_CALC };    /* SP_CALC: no page of System's: Calculate's Settings, on a row of CG100+'s */
 #define CG_FULL 254          /* Display Settings' Full Screen row (not in set_v: os_full_screen) */
+#define CG_TOUR 253          /* V200UX: CG100+'s Welcome Tour and CG100+ Help rows */
+#define CG_HELP 252
+extern bool set_full_waits;  /* V200CASIOLINK: Full Screen is chosen, but waits for Screen Receiver to end (usblink.c) */
+static inline bool full_wanted(void) { return os_full_screen || set_full_waits; }
 int settings_search_count(void);
 char const *settings_search_label(int i);
 char const *settings_search_where(int i);
 char const *settings_search_keys(int i);
+bool settings_search_named(int i, bool (*is)(char const *name));  /* is() of a name row i has: a System page or a row on one */
+bool settings_search_page(int i);          /* a row found by its own name only: under everything, till that is typed */
 bool settings_search_geo(int i);
+int settings_search_pride0(void);           /* V200PRIDE: the row of the Theme picker's section LGBTQ+; its themes' after it, the last ones */
 int settings_search_geo0(void);             /* the first Geometry row */            /* V110GEOM: a Geometry row (found by its words, GEOMETRY typed) */
 bool settings_search_open(int i, void (*draw_behind)(void));
 extern uint8_t settings_default_angle;     /* GT5: the angle with no saved settings: 0 Degree */
 extern uint8_t settings_default_full;      /* V110FIXES: Full Screen with no CG100P.CFG: 1 On (the simulator: only SIM_FULLDEF=1) */
+extern uint8_t settings_default_start;     /* V200ONB: Start in CG100+ with no settings file yet: 1 On (the simulator: only SIM_STARTDEF=1) */
+extern uint8_t settings_default_anim;      /* V200ANIM: Opening and Selector Animations with no saved value: 1 Slide, On (the simulator: only SIM_ANIMDEF=1) */
 extern uint8_t settings_default_lower;     /* EZ3: Lowercase Letters with no saved value: 1 On (the suites' SIM_LOWER=0: Off) */

@@ -1,0 +1,244 @@
+{
+ "version": "2.0.2.1",
+ "parts": {
+  ".CGMATHS.CGP": {
+   "title": "A-level Maths",
+   "about": "Solve a Question, its tools in Equation, Distribution, Calculate and Graph&Table, and the formula forms",
+   "default": true,
+   "required": true,
+   "needs": [],
+   "subject": "maths",
+   "level": "A-level",
+   "boards": [
+    "aqa",
+    "edexcel"
+   ]
+  },
+  ".CGFURTH.CGP": {
+   "title": "Further Maths",
+   "about": "Further Maths in Solve a Question: AQA (7367) and the options of Edexcel, OCR and OCR MEI",
+   "default": true,
+   "required": false,
+   "needs": [
+    ".CGMATHS.CGP"
+   ],
+   "subject": "further",
+   "level": "A-level",
+   "boards": [
+    "aqa",
+    "edexcel",
+    "ocr",
+    "mei",
+    "all"
+   ]
+  },
+  ".CGPYTHON.CGP": {
+   "title": "Python",
+   "about": "The Python app: Casio's MicroPython 1.9.4, and 1.29 with CG100+ extras on",
+   "default": true,
+   "required": false,
+   "needs": []
+  },
+  ".CGBIO.CGP": {
+   "title": "Biology",
+   "about": "Biology on HOME: AQA A-level (7402)",
+   "default": true,
+   "required": false,
+   "needs": [],
+   "subject": "biology",
+   "level": "A-level",
+   "boards": [
+    "aqa"
+   ]
+  },
+  ".CGCHEM.CGP": {
+   "title": "Chemistry",
+   "about": "Chemistry on HOME: AQA A-level (7405)",
+   "default": true,
+   "required": false,
+   "needs": [],
+   "subject": "chemistry",
+   "level": "A-level",
+   "boards": [
+    "aqa"
+   ]
+  },
+  ".CGPHYS.CGP": {
+   "title": "Physics",
+   "about": "Physics on HOME: AQA A-level (7408)",
+   "default": true,
+   "required": false,
+   "needs": [],
+   "subject": "physics",
+   "level": "A-level",
+   "boards": [
+    "aqa"
+   ]
+  },
+  ".CGGCSE.CGP": {
+   "title": "GCSE Maths",
+   "about": "GCSE Maths on HOME: Higher, AQA (8300) and Edexcel (1MA1)",
+   "default": true,
+   "required": false,
+   "needs": [
+    ".CGMATHS.CGP"
+   ],
+   "subject": "gcse",
+   "level": "GCSE",
+   "boards": [
+    "aqa",
+    "edexcel"
+   ]
+  },
+  ".CGCS.CGP": {
+   "title": "Computer Science",
+   "about": "Computer Science on HOME: AQA A-level (7517); and Base-N's TOOLS",
+   "default": true,
+   "required": false,
+   "needs": [],
+   "subject": "computing",
+   "level": "A-level",
+   "boards": [
+    "aqa"
+   ]
+  },
+  ".CGDISC.CGP": {
+   "title": "Discrete",
+   "about": "Solve a Question > Further: Discrete (AQA Further Maths 7367; Edexcel's Decision Maths, OCR's Discrete, MEI's Algorithms)",
+   "default": true,
+   "required": false,
+   "needs": [
+    ".CGCS.CGP"
+   ],
+   "subject": "further",
+   "level": "A-level",
+   "boards": [
+    "aqa",
+    "edexcel",
+    "ocr",
+    "mei",
+    "all"
+   ]
+  },
+  ".CGAPPS.CGP": {
+   "title": "Geometry, Financial",
+   "about": "The Geometry and Financial apps",
+   "default": true,
+   "required": false,
+   "needs": []
+  },
+  ".CGPROB.CGP": {
+   "title": "Prob Sim",
+   "about": "The Prob Sim app",
+   "default": true,
+   "required": false,
+   "needs": []
+  },
+  ".CGTEST.CGP": {
+   "title": "Self-test",
+   "about": "System > Version > TOOLS > Self-test: CG100+ tries itself out on the calculator and says what is not as it should be",
+   "default": true,
+   "required": false,
+   "needs": []
+  },
+  ".CGDOCS.CGP": {
+   "title": "Documents",
+   "about": "The pages CAS writes on: sums, equations, graphs and tables that follow when a number changes. Also picks the background picture",
+   "default": true,
+   "required": false,
+   "needs": []
+  },
+  ".CGCAS.CGP": {
+   "title": "CAS (experimental)",
+   "about": "Algebra with letters on a page of its own. Off until System > CG100+ > CAS is On",
+   "default": true,
+   "required": false,
+   "needs": [
+    ".CGDOCS.CGP",
+    ".CGMATHS.CGP"
+   ]
+  },
+  ".CGVN.CGP": {
+   "title": "Vietnam school",
+   "about": "With the language set to Ti\u1ebfng Vi\u1ec7t: science and maths, grades 9 to 12",
+   "default": true,
+   "required": false,
+   "needs": []
+  },
+  ".CGNOTES.CGP": {
+   "title": "Notes",
+   "about": "What draws and searches the subjects' notes",
+   "listed": false,
+   "default": false,
+   "required": false,
+   "needs": []
+  }
+ },
+ "in_place": {
+  ".CGGIAC.CGP": {
+   "version": "1",
+   "title": "giac",
+   "about": "Exact answers to more integrals, equations and limits, and giac's own commands in the Advanced level",
+   "default": false,
+   "required": false,
+   "needs": [
+    ".CGMATHS.CGP"
+   ],
+   "storage": "15 MB"
+  },
+  ".CGLANGFR.CGP": {
+   "version": "1",
+   "title": "French",
+   "about": "CG100+'s own words in French. Tick it if your calculator is set to French",
+   "default": false,
+   "required": false,
+   "needs": [],
+   "language": "fr"
+  },
+  ".CGLANGES.CGP": {
+   "version": "1",
+   "title": "Spanish",
+   "about": "CG100+'s own words in Spanish. Tick it if your calculator is set to Spanish",
+   "default": false,
+   "required": false,
+   "needs": [],
+   "language": "es"
+  },
+  ".CGLANGPT.CGP": {
+   "version": "1",
+   "title": "Portuguese",
+   "about": "CG100+'s own words in Portuguese. Tick it if your calculator is set to Portuguese",
+   "default": false,
+   "required": false,
+   "needs": [],
+   "language": "pt"
+  },
+  ".CGLANGIT.CGP": {
+   "version": "1",
+   "title": "Italian",
+   "about": "CG100+'s own words in Italian. Tick it if your calculator is set to Italian",
+   "default": false,
+   "required": false,
+   "needs": [],
+   "language": "it"
+  },
+  ".CGLANGNL.CGP": {
+   "version": "1",
+   "title": "Dutch",
+   "about": "CG100+'s own words in Dutch. Tick it if your calculator is set to Dutch",
+   "default": false,
+   "required": false,
+   "needs": [],
+   "language": "nl"
+  },
+  ".CGLANGVI.CGP": {
+   "version": "1",
+   "title": "Vietnamese",
+   "about": "CG100+ in Vietnamese. Tick it, then pick Tiếng Việt in System > Language",
+   "default": false,
+   "required": false,
+   "needs": [],
+   "language": "vi"
+  }
+ }
+}

@@ -1,0 +1,132 @@
+# HSG exam guide | Ôn thi HSG
+== Read the limits | Đọc giới hạn
+k: limits subtask strategy gioi han diem thanh phan chien thuat
+@en
+The input size tells the method. Subtasks give marks for slow solutions: write those first.
+> n ≤ 10^3: two loops. n ≤ 10^5: sort, prefix, heap, DP. n ≤ 10^18: a formula or fast power.
+@vi
+Cỡ dữ liệu cho biết cách làm. Đề chia subtask cho điểm lời giải chậm: làm phần đó trước.
+> n ≤ 10^3: hai vòng lặp. n ≤ 10^5: sắp xếp, cộng dồn, heap, QHĐ. n ≤ 10^18: công thức, lũy thừa nhanh.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  // count pairs with a[i] == a[j]
+  int a[] = {1, 2, 1, 1};
+  map<int, long long> seen;
+  long long pairs = 0;
+  for (int x : a) pairs += seen[x]++;
+  cout << pairs;   // O(n log n)
+}
+@out
+3
+== Check your work | Đối chiếu trâu
+k: stress test brute random compare doi chieu test trau
+@en
+Write a slow sure solution, make random small tests, run both and compare. The first difference shows the bug.
+> Do this when you have time left and the fast code is tricky.
+@vi
+Viết lời giải chậm mà chắc, sinh test nhỏ ngẫu nhiên, chạy cả hai và so. Chỗ khác đầu tiên chỉ ra lỗi.
+> Làm khi còn thời gian và lời giải nhanh dễ sai.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int fast(vector<int> a) {
+  return *max_element(a.begin(),
+                      a.end());
+}
+int slow(vector<int> a) {
+  sort(a.begin(), a.end());
+  return a.back();
+}
+int main() {
+  mt19937 r(1);
+  for (int t = 0; t < 1000; t++) {
+    vector<int> a(1 + r() % 8);
+    for (int &x : a) x = r() % 20;
+    if (fast(a) != slow(a)) {
+      cout << "differ"; return 0;
+    }
+  }
+  cout << "same";
+}
+@out
+same
+== Grade 9, city | HSG 9 thành phố
+k: grade 9 city exam hcmc syllabus lop 9 thanh pho
+@en
+HCMC grade 9 (2008-2026 papers): digits and bases, GCD and primes, sorting, trying all cases, simple DP, grids, big numbers.
+> Learn chapters Basics to Numbers first, then DP and Grid flood fill.
+@vi
+HSG 9 TP.HCM (đề 2008-2026): chữ số, hệ cơ số, ƯCLN, số nguyên tố, sắp xếp, vét cạn, QHĐ đơn giản, lưới, số lớn.
+> Học các chương từ C++ cơ bản đến Số học trước, rồi QHĐ và loang trên lưới.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  // 2008: steps to reach 6174
+  int n = 3524, steps = 1;
+  for (; n != 6174; steps++) {
+    string u = to_string(n);
+    u = string(4-u.size(), '0') + u;
+    sort(u.begin(), u.end());
+    string d(u.rbegin(), u.rend());
+    n = stoi(d) - stoi(u);
+  }
+  cout << steps;
+}
+@out
+4
+== Grade 12, city | HSG 12 thành phố
+k: grade 12 city exam hcmc specialised lop 12 thanh pho
+@en
+Grade 10-11 specialised topics: number theory, DP, greedy, binary search, stacks and queues, graphs, segment and Fenwick trees.
+> City papers also pick the national team: practise the graph and tree chapters.
+@vi
+Chuyên đề chuyên Tin lớp 10-11: số học, QHĐ, tham lam, chặt nhị phân, stack, queue, đồ thị, cây phân đoạn, Fenwick.
+> Đề thành phố còn để chọn đội tuyển quốc gia: luyện kĩ đồ thị và cấu trúc cây.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  // segments with sum divisible by 3
+  int a[] = {4, 5, 0, -2, -3, 1};
+  long long c[3] = {1}, s = 0, n = 0;
+  for (int x : a) {
+    s = ((s + x) % 3 + 3) % 3;
+    n += c[s]++;
+  }
+  cout << n;
+}
+@out
+6
+== National exam | HSG quốc gia
+k: national voi exam olympiad quoc gia doi tuyen
+@en
+National team level adds: strong components, flow and matching, LCA, lazy segment trees, hashing, digit and bitmask DP, geometry.
+> Three hours a day, hard subtasks: take every partial mark, then optimise.
+@vi
+Mức quốc gia thêm: liên thông mạnh, luồng, cặp ghép, LCA, cây phân đoạn lazy, băm, QHĐ chữ số, bit, hình học.
+> Bài khó chia subtask: lấy hết điểm thành phần rồi mới tối ưu.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  // largest xor of two numbers
+  vector<int> a = {3, 10, 5, 25, 2};
+  int best = 0, mask = 0;
+  for (int b = 30; b >= 0; b--) {
+    mask |= 1 << b;
+    set<int> p;
+    for (int x : a)
+      p.insert(x & mask);
+    int t = best | 1 << b;
+    for (int x : p)
+      if (p.count(x ^ t)) {
+        best = t; break;
+      }
+  }
+  cout << best;
+}
+@out
+28

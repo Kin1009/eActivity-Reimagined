@@ -9,16 +9,47 @@
 
 #define INSERT_CODE(at, num, pc) \
     ((code ? memmove(code + at + num, code + at, pc - at) : 0), pc += num)
-#define REL(at, to) (to - at - 2)
+// (CG100+: a jump's distance has two bytes, high first: with one a longer pattern was "too complex")
+#define REL(at, to) ((to) - (at) - 3)
 #define EMIT(at, byte) (code ? (code[at] = byte) : (at))
 #define EMIT_CHECKED(at, byte) (_emit_checked(at, code, byte, &err))
+#define EMIT_JUMP(at, op, to) (_emit_jump(at, code, op, REL(at, to), &err))
 #define PC (prog->bytelen)
+#define PC_MAX 20000    // (CG100+: what a jump can reach, and a count of counts of counts ends)
 
 static void _emit_checked(int at, char *code, int val, bool *err) {
     *err |= val != (int8_t)val;
     if (code) {
         code[at] = val;
     }
+}
+
+static void _emit_jump(int at, char *code, int op, int val, bool *err) {
+    *err |= val != (int16_t)val;
+    if (code) {
+        code[at] = op;
+        code[at + 1] = val >> 8;
+        code[at + 2] = val;
+    }
+}
+
+// (CG100+: x{n} x{n,} x{n,m} x{,m}, as Python's. Its last character's place, NULL: these are no counts, only characters. hi -1: no end)
+static const char *_counts(const char *re, int *lo, int *hi) {
+    int v[2] = { 0, -1 }, i = 0;
+    bool any = false;
+    for (re++; *re != '}'; re++) {
+        if (*re >= '0' && *re <= '9') {
+            v[i] = (v[i] < 0 ? 0 : v[i] > PC_MAX ? PC_MAX : v[i]) * 10 + *re - '0';
+            any = true;
+        } else if (*re == ',' && i == 0) {
+            i = 1;
+        } else {
+            return NULL;
+        }
+    }
+    *lo = v[0];
+    *hi = i ? v[1] : v[0];
+    return any || i ? re : NULL;
 }
 
 static const char *_compilecode(const char *re, ByteProg *prog, int sizecode)
@@ -45,6 +76,7 @@ static const char *_compilecode(const char *re, ByteProg *prog, int sizecode)
             }
             MP_FALLTHROUGH
         default:
+        character:
             term = PC;
             EMIT(PC++, Char);
             EMIT(PC++, *re);
@@ -114,56 +146,68 @@ static const char *_compilecode(const char *re, ByteProg *prog, int sizecode)
             break;
         }
         case '?':
-            if (PC == term) return NULL; // nothing to repeat
-            INSERT_CODE(term, 2, PC);
-            if (re[1] == '?') {
-                EMIT(term, RSplit);
-                re++;
-            } else {
-                EMIT(term, Split);
-            }
-            EMIT_CHECKED(term + 1, REL(term, PC));
-            prog->len++;
-            term = PC;
-            break;
         case '*':
-            if (PC == term) return NULL; // nothing to repeat
-            INSERT_CODE(term, 2, PC);
-            EMIT(PC, Jmp);
-            EMIT_CHECKED(PC + 1, REL(PC, term));
-            PC += 2;
-            if (re[1] == '?') {
-                EMIT(term, RSplit);
-                re++;
-            } else {
-                EMIT(term, Split);
-            }
-            EMIT_CHECKED(term + 1, REL(term, PC));
-            prog->len += 2;
-            term = PC;
-            break;
         case '+':
-            if (PC == term) return NULL; // nothing to repeat
-            if (re[1] == '?') {
-                EMIT(PC, Split);
-                re++;
-            } else {
-                EMIT(PC, RSplit);
+        case '{': {
+            // (CG100+: all of them are lo to hi times: the code of what is repeated is copied, a Split before each that may be left out)
+            int lo = *re == '+', hi = *re == '?' ? 1 : -1;
+            if (*re == '{') {
+                const char *last = _counts(re, &lo, &hi);
+                if (!last) goto character;
+                if (hi >= 0 && hi < lo) return NULL;
+                re = last;
             }
-            EMIT_CHECKED(PC + 1, REL(PC, term));
-            PC += 2;
-            prog->len++;
+            if (PC == term) return NULL; // nothing to repeat
+            int skip = Split, again = RSplit, len = PC - term;
+            if (re[1] == '?') {
+                skip = RSplit;
+                again = Split;
+                re++;
+            }
+            int from = term;    // the code to copy
+            if (lo == 0 && hi == 0) {
+                PC = term;
+            } else if (lo == 0 && hi < 0) {
+                INSERT_CODE(term, 3, PC);
+                EMIT_JUMP(PC, Jmp, term);
+                PC += 3;
+                EMIT_JUMP(term, skip, PC);
+            } else {
+                int more = hi < 0 ? 0 : hi - lo, first = PC;
+                if (lo == 0) {
+                    INSERT_CODE(term, 3, PC);
+                    first = term;
+                    from = term + 3;
+                    more--;
+                }
+                if (len * (lo + more) > PC_MAX || lo + more > PC_MAX) return NULL;
+                for (int i = 1; i < lo; i++, PC += len) {
+                    if (code) memcpy(code + PC, code + from, len);
+                }
+                if (lo) first = PC;
+                if (hi < 0) {
+                    EMIT_JUMP(PC, again, PC - len);
+                    PC += 3;
+                }
+                for (int i = 0; i < more; i++, PC += len + 3) {
+                    if (code) memcpy(code + PC + 3, code + from, len);
+                }
+                for (int at = first; hi >= 0 && at < PC; at += len + 3) {
+                    EMIT_JUMP(at, skip, PC);
+                }
+            }
+            if (PC > PC_MAX) return NULL;
             term = PC;
             break;
+        }
         case '|':
             if (alt_label) {
-                EMIT_CHECKED(alt_label, REL(alt_label, PC) + 1);
+                EMIT_JUMP(alt_label, Jmp, PC);
             }
-            INSERT_CODE(start, 2, PC);
-            EMIT(PC++, Jmp);
-            alt_label = PC++;
-            EMIT(start, Split);
-            EMIT_CHECKED(start + 1, REL(start, PC));
+            INSERT_CODE(start, 3, PC);
+            alt_label = PC;
+            PC += 3;
+            EMIT_JUMP(start, Split, PC);
             prog->len += 2;
             term = PC;
             break;
@@ -181,7 +225,7 @@ static const char *_compilecode(const char *re, ByteProg *prog, int sizecode)
     }
 
     if (alt_label) {
-        EMIT_CHECKED(alt_label, REL(alt_label, PC) + 1);
+        EMIT_JUMP(alt_label, Jmp, PC);
     }
     return err ? NULL : re;
 }
@@ -208,10 +252,12 @@ int re1_5_compilecode(ByteProg *prog, const char *re)
     // for anchored operation ("match"), this code will be just skipped.
     // TODO: Implement search in much more efficient manner
     prog->insts[prog->bytelen++] = RSplit;
-    prog->insts[prog->bytelen++] = 3;
+    prog->insts[prog->bytelen++] = 0;
+    prog->insts[prog->bytelen++] = 4;
     prog->insts[prog->bytelen++] = Any;
     prog->insts[prog->bytelen++] = Jmp;
-    prog->insts[prog->bytelen++] = -5;
+    prog->insts[prog->bytelen++] = -1;
+    prog->insts[prog->bytelen++] = -7;
     prog->len += 3;
 
     prog->insts[prog->bytelen++] = Save;

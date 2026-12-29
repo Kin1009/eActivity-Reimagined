@@ -25,8 +25,10 @@
 #include "apps.h"
 #include "settings.h"
 #include "osfont.h"
+#include "lang.h"
 #include "math2d.h"
 #include "theme.h"
+#include "lines.h"
 #include "vars.h"
 #include "eval.h"
 #include "gt.h"
@@ -65,6 +67,14 @@ static uint16_t getpx(int x, int y)
     return (x >= 0 && x < FR_W && y >= 0 && y < FR_H) ? gint_vram[DWIDTH * (FR_Y + y) + FR_X + x] : 0;
 }
 static void bar(int x0, int y0, int x1, int y1, uint16_t c) { drect(FR_X + x0, FR_Y + y0, FR_X + x1, FR_Y + y1, c); }
+/* V200CARET: the cursor of the two lines typed here, 3 x 22, before a character w wide: it blinks and glides as every other */
+static void typed_cursor(int x, int y, int w)
+{
+    m2_blink_mark(x, y, x + 2, y + 21);
+    bar(x, y, x + 2, y + 21, OS_BLACK);
+    m2_blink_drawn();
+    m2_blink_char(w);
+}
 static int put(int x, int y, osfont_t f, uint16_t c, char const *s) { return os_text(FR_X + x, FR_Y + y, f, c, s) - FR_X; }
 /* V200LANG: what the user wrote (a text, a point's name): never in another language */
 static int put_own(int x, int y, osfont_t f, uint16_t c, char const *s) { return os_text_raw(FR_X + x, FR_Y + y, f, c, s) - FR_X; }
@@ -527,14 +537,24 @@ static int mx = OX, my = OY;          /* the pointer's tip */
 #define RAISE (os_extras ? 40 : 14)
 static int yoff;                /* the measurement box has the keys: the drawing 14 px higher (cgemu) */
 /* (a hair over, so that a half always goes the OS's way) */
+/* V200CRASH: a place on the screen as a whole number. A point can lie anywhere (a huge number typed, a damaged file): far
+   outside it is far outside, not a number that overflows in the sums made with it */
+static int ifl(double v) { return v > 1e6 ? 1000000 : v < -1e6 ? -1000000 : isnan(v) ? -1000000 : (int)floor(v); }
 static void w2s(double x, double y, double *sx, double *sy) { *sx = OX + (x - vcx) * vs + 1e-7; *sy = OY - (y - vcy) * vs - yoff + 1e-7; }
 static double s2wx(double sx) { return vcx + (sx - OX) / vs; }
 static double s2wy(double sy) { return vcy - (sy + yoff - OY) / vs; }
 
 //--- Drawing ----------------------------------------------------------------------------------------
 
+/* V200SMOOTH: Graph Lines Smooth: a line as thin as Casio's, a selected one 3 wide */
+static bool smooth_seg(double x0, double y0, double x1, double y1, int w, uint16_t c)
+{
+    int const b[4] = { 0, TOP, FR_W - 1, FR_H - 1 };
+    return ln_line(b, x0, y0, x1, y1, c, w ? GT_THIN + LN_WIDE : GT_THIN);
+}
 static void seg_px(int x0, int y0, int x1, int y1, uint16_t c)
 {
+    if(smooth_seg(x0, y0, x1, y1, 0, c)) return;
     int dx = abs(x1 - x0), dy = -abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, e = dx + dy;
     while(1) {
         px(x0, y0, c);
@@ -567,8 +587,8 @@ static bool line_ends(gob_t const *o, int *xa, int *ya, int *xb, int *yb)
     if(dx == 0 && dy == 0) return false;
     double t0 = (o->k == GK_SEG || o->k == GK_VEC || o->k == GK_RAY) ? 0 : -1e9, t1 = (o->k == GK_SEG || o->k == GK_VEC) ? 1 : 1e9;
     if(!clip(sx0, sy0, dx, dy, &t0, &t1)) return false;
-    *xa = (int)floor(sx0 + t0 * dx + 0.5); *ya = (int)floor(sy0 + t0 * dy + 0.5);
-    *xb = (int)floor(sx0 + t1 * dx + 0.5); *yb = (int)floor(sy0 + t1 * dy + 0.5);
+    *xa = ifl(sx0 + t0 * dx + 0.5); *ya = ifl(sy0 + t0 * dy + 0.5);
+    *xb = ifl(sx0 + t1 * dx + 0.5); *yb = ifl(sy0 + t1 * dy + 0.5);
     return true;
 }
 
@@ -587,6 +607,7 @@ static void seg_both(int x0, int y0, int x1, int y1, uint16_t c)
 
 static void thick_seg(int x0, int y0, int x1, int y1, int w, uint16_t c)
 {
+    if(smooth_seg(x0, y0, x1, y1, w, c)) return;
     if(w == 1) {
         /* (cgemu) a selected line: four lines a pixel apart across it (from 1 above or left to 2 below or
            right), three if it is level or upright */
@@ -623,15 +644,17 @@ static int n5;                  /* an attached angle: always 6 */
 static void round_px(double cx, double cy, double r, double a0, double a1, bool whole, int w, uint16_t c)
 {
     if(r <= 0 || r > 20000) return;
-    if(whole) { circle_px((int)floor(cx + .5), (int)floor(cy + .5), (int)floor(r + .5), w, c); return; }
+    { int const b[4] = { 0, TOP, FR_W - 1, FR_H - 1 };
+      if(ln_arc(b, cx, cy, r, whole ? 0 : a0, whole ? 2 * M_PI : a1, c, w ? GT_THIN + LN_WIDE : GT_THIN)) return; }
+    if(whole) { circle_px(ifl(cx + .5), ifl(cy + .5), ifl(r + .5), w, c); return; }
     /* (V101GEOM3, cgemu: 3 arcs, every pixel) an arc: straight pieces, one for each whole 5 degrees */
     double span = a1 - a0;
-    int m = n5 ? n5 : (int)(span * 36 / M_PI + 1e-6);
+    int m = n5 ? n5 : fabs(span) < 100 ? (int)(span * 36 / M_PI + 1e-6) : 0;
     if(m < 1) m = 1;
     int lx = 0, ly = 0;
     for(int i = 0; i <= m; i++) {
         double a = a0 + span * i / m;
-        int x = (int)floor(cx + r * cos(a) + 0.5), y = (int)floor(cy - r * sin(a) + 0.5);
+        int x = ifl(cx + r * cos(a) + 0.5), y = ifl(cy - r * sin(a) + 0.5);
         if(i) { if(w) thick_seg(lx, ly, x, y, 1, c); else seg_px(lx, ly, x, y, c); }
         lx = x; ly = y;
     }
@@ -836,7 +859,7 @@ static int mkind = -1;          /* the measurement box's kind: an index into the
 /* the selection as the measurement box reads it: its kinds (nk), the one shown (*m, an index in *ki) */
 static int m_now(int *s, int *ns, int *k, int *nk, int *ki)
 {
-    int def, n = sel_list(s, MSEL);
+    int def = 0, n = sel_list(s, MSEL);     /* (V200CRASH: 0 with nothing selected too) */
     if(n > MSEL) n = 0;
     bool fig;
     *nk = n ? m_kinds(s, n, k, &def) : 0;
@@ -859,7 +882,6 @@ static double pt_line_d(gob_t const *o, double x, double y)
     if(seg_like(o->k) && t > 1) t = 1;
     return dist(x, y, o->x + t * dx, o->y + t * dy);
 }
-static double ln_angle(gob_t const *o) { return atan2(o->y2 - o->y, o->x2 - o->x); }
 
 /* the angle between two line objects (radians): at a shared end, the one between them; else 0..pi/2 */
 static double two_angle(gob_t const *o, gob_t const *p)
@@ -1314,26 +1336,26 @@ static void grid_axes(void)
         for(double x = x0; x <= s2wx(FR_W) + sp; x += sp) {
             double sx, sy;
             w2s(x, 0, &sx, &sy);
-            int X = (int)floor(sx + 0.5);
+            int X = ifl(sx + 0.5);
             if(gr == 2) for(int y = TOP; y < FR_H; y++) px(X, y, 0xc618);
-            else for(double y = y0; y <= s2wy(TOP) + sp; y += sp) { w2s(x, y, &sx, &sy); px(X, (int)floor(sy + 0.5), 0x8410); }
+            else for(double y = y0; y <= s2wy(TOP) + sp; y += sp) { w2s(x, y, &sx, &sy); px(X, ifl(sy + 0.5), 0x8410); }
         }
         if(gr == 2) for(double y = y0; y <= s2wy(TOP) + sp; y += sp) {
             double sx, sy;
             w2s(0, y, &sx, &sy);
-            int Y = (int)floor(sy + 0.5);
+            int Y = ifl(sy + 0.5);
             for(int x = 0; x < FR_W; x++) px(x, Y, 0xc618);
         }
     }
     if(ax != 1) {
         double sx, sy;
         w2s(0, 0, &sx, &sy);
-        int X = (int)floor(sx + 0.5), Y = (int)floor(sy + 0.5);
+        int X = ifl(sx + 0.5), Y = ifl(sy + 0.5);
         for(int x = 0; x < FR_W; x++) px(x, Y, OS_BLACK);
         for(int y = TOP; y < FR_H; y++) px(X, y, OS_BLACK);
         if(ax == 2 && sp > 0 && sp * vs >= 4) {
-            for(double x = floor(s2wx(0) / sp) * sp; x <= s2wx(FR_W); x += sp) { w2s(x, 0, &sx, &sy); px((int)floor(sx + .5), Y - 1, OS_BLACK); px((int)floor(sx + .5), Y + 1, OS_BLACK); }
-            for(double y = floor(s2wy(FR_H) / sp) * sp; y <= s2wy(TOP); y += sp) { w2s(0, y, &sx, &sy); px(X - 1, (int)floor(sy + .5), OS_BLACK); px(X + 1, (int)floor(sy + .5), OS_BLACK); }
+            for(double x = floor(s2wx(0) / sp) * sp; x <= s2wx(FR_W); x += sp) { w2s(x, 0, &sx, &sy); px(ifl(sx + .5), Y - 1, OS_BLACK); px(ifl(sx + .5), Y + 1, OS_BLACK); }
+            for(double y = floor(s2wy(FR_H) / sp) * sp; y <= s2wy(TOP); y += sp) { w2s(0, y, &sx, &sy); px(X - 1, ifl(sy + .5), OS_BLACK); px(X + 1, ifl(sy + .5), OS_BLACK); }
         }
     }
 }
@@ -1342,7 +1364,7 @@ static void spt_xy(double x, double y, int *X, int *Y)
 {
     double sx, sy;
     w2s(x, y, &sx, &sy);
-    *X = (int)floor(sx + 0.5); *Y = (int)floor(sy + 0.5);
+    *X = ifl(sx + 0.5); *Y = ifl(sy + 0.5);
 }
 static void spt(gob_t const *o, int *x, int *y) { spt_xy(o->x, o->y, x, y); }
 
@@ -1384,7 +1406,7 @@ static void ticks(int x0, int y0, int x1, int y1, int n)
     dx /= l; dy /= l;
     for(int k = 0; k < n; k++) {
         double o = (k - (n - 1) / 2.0) * 6, cx = (x0 + x1) / 2.0 + o * dx, cy = (y0 + y1) / 2.0 + o * dy;
-        seg_px((int)floor(cx - 9 * dy + .5), (int)floor(cy + 9 * dx + .5), (int)floor(cx + 9 * dy + .5), (int)floor(cy - 9 * dx + .5), OS_BLACK);
+        seg_px(ifl(cx - 9 * dy + .5), ifl(cy + 9 * dx + .5), ifl(cx + 9 * dy + .5), ifl(cy - 9 * dx + .5), OS_BLACK);
     }
 }
 
@@ -1450,21 +1472,21 @@ static void ang_draw(gob_t const *o, int style, uint16_t c)
 {
     double cx, cy, a0, a1;
     ang_place(o, &cx, &cy, &a0, &a1);
-    int w = style >= 2, X = (int)floor(cx + .5), Y = (int)floor(cy + .5);
+    int w = style >= 2, X = ifl(cx + .5), Y = ifl(cy + .5);
     if((style & 1) && qlev == 2) c = YELLOW;
     if(style == 1) {
         double m = (a0 + a1) / 2;
-        handle((int)floor(cx + ANG_R * cos(m) + .5), (int)floor(cy - ANG_R * sin(m) + .5), style);
+        handle(ifl(cx + ANG_R * cos(m) + .5), ifl(cy - ANG_R * sin(m) + .5), style);
     }
     for(int i = 0; i < 2; i++) {
         double a = i ? a1 : a0;
-        int x = (int)floor(cx + ANG_ARM * cos(a) + .5), y = (int)floor(cy - ANG_ARM * sin(a) + .5);
+        int x = ifl(cx + ANG_ARM * cos(a) + .5), y = ifl(cy - ANG_ARM * sin(a) + .5);
         if(w) thick_seg(X, Y, x, y, 1, c); else seg_px(X, Y, x, y, c);
     }
     n5 = 6; round_px(cx, cy, ANG_R, a0, a1, false, w, c); n5 = 0;
     if(w) {                 /* (cgemu) a selected one's mark inverts the arc */
         double m = (a0 + a1) / 2;
-        handle((int)floor(cx + ANG_R * cos(m) + .5), (int)floor(cy - ANG_R * sin(m) + .5), style);
+        handle(ifl(cx + ANG_R * cos(m) + .5), ifl(cy - ANG_R * sin(m) + .5), style);
     }
 }
 static void ang_text(gob_t const *o)
@@ -1474,7 +1496,7 @@ static void ang_text(gob_t const *o)
     txt_string(o, s);
     ang_place(o, &cx, &cy, &a0, &a1);
     double m = (a0 + a1) / 2;
-    int w = os_text_width(OSF_MENU, s), x = (int)floor(cx + ANG_L * cos(m)) - (w + 1) / 2 + 2, y = (int)floor(cy - ANG_L * sin(m)) - 22;
+    int w = os_text_width(OSF_MENU, s), x = ifl(cx + ANG_L * cos(m)) - (w + 1) / 2 + 2, y = ifl(cy - ANG_L * sin(m)) - 22;
     bar(x, y, x + w - 1, y + TXT_H - 1, OS_WHITE);
     put(x, y + 3, OSF_MENU, OS_BLACK, s);
 }
@@ -1495,20 +1517,28 @@ static void draw_curve(gob_t const *o, int style)      /* 0 plain, 1 under the p
             bool ok;
             double x = q * (FR_W - 1) / 4.0, y = fval(o, vcx + (x - OX) / vs, &ok), sx, sy;
             w2s(0, y, &sx, &sy);
-            if(ok && fabs(sy) < 30000) handle((int)(x + .5), (int)floor(sy + .5), style);
+            if(ok && fabs(sy) < 30000) handle((int)(x + .5), ifl(sy + .5), style);
         }
         if(hmode == 2) return;
+        bool smooth = ln_begin(0, TOP, FR_W - 1, FR_H - 1, w ? OS_BLACK : c, w ? GT_THIN + LN_WIDE : GT_THIN);
+        double before = 0;
         for(int x = 0; x < FR_W; x++) {
             bool ok;
             double y = fval(o, s2wx(x), &ok), sx, sy;
             w2s(0, y, &sx, &sy);
+            if(smooth) {
+                if(!ok || fabs(sy) >= 30000 || (had && fabs(sy - before) >= FR_H)) { ln_lift(); had = false; }
+                if(ok && fabs(sy) < 30000) { ln_to(x, sy); before = sy; had = true; }
+                continue;
+            }
             if(ok && fabs(sy) < 30000) {
-                int Y = (int)floor(sy + .5);
+                int Y = ifl(sy + .5);
                 if(had && abs(Y - ly) < FR_H) { if(w) thick_seg(x - 1, ly, x, Y, 1, c); else seg_px(x - 1, ly, x, Y, c); }
                 ly = Y; had = true;
             }
             else had = false;
         }
+        if(smooth) ln_end();
         return;
     }
     if(ln_kind(o->k)) {
@@ -1525,8 +1555,8 @@ static void draw_curve(gob_t const *o, int style)      /* 0 plain, 1 under the p
             w2s(o->x, o->y, &sx0, &sy0); w2s(o->x2, o->y2, &sx1, &sy1);
             double l = hypot(sx1 - sx0, sy1 - sy0), ux = (sx1 - sx0) / l, uy = (sy1 - sy0) / l;
             for(int s = -6; s <= 6 && l > 0; s += 12) {     /* (V101GEOM3, cgemu) 12 px back and 6 to each side */
-                int ex = (int)floor(sx1 - 12 * ux - s * uy + .5), ey = (int)floor(sy1 - 12 * uy + s * ux + .5);
-                int tx = (int)floor(sx1 + .5), ty = (int)floor(sy1 + .5);
+                int ex = ifl(sx1 - 12 * ux - s * uy + .5), ey = ifl(sy1 - 12 * uy + s * ux + .5);
+                int tx = ifl(sx1 + .5), ty = ifl(sy1 + .5);
                 if(w) thick_seg(tx, ty, ex, ey, 1, c); else seg_px(tx, ty, ex, ey, c);
             }
         }
@@ -1539,14 +1569,14 @@ static void draw_curve(gob_t const *o, int style)      /* 0 plain, 1 under the p
         w2s(o->x, o->y, &cx, &cy);
         if(hmode != 2) round_px(cx, cy, o->r * vs, o->x2, o->y2, o->k == GK_CIRC, w, c);
         if(o->k == GK_CIRC && hmode != 1) {
-            int r = (int)(o->r * vs * 0.7071 + 0.5), X = (int)floor(cx + .5), Y = (int)floor(cy + .5);
+            int r = ifl(o->r * vs * 0.7071 + 0.5), X = ifl(cx + .5), Y = ifl(cy + .5);
             if(style == 3) style = 4;
             handle(X - r, Y - r, style); handle(X + r, Y - r, style); handle(X - r, Y + r, style); handle(X + r, Y + r, style);
         }
         else if(hmode != 1)             /* (V101GEOM3, cgemu) an arc's: a third of the way from each end */
             for(int i = 1; i <= 2; i++) {
                 double a = o->x2 + (o->y2 - o->x2) * i / 3;
-                handle((int)floor(cx + o->r * vs * cos(a) + .5), (int)floor(cy - o->r * vs * sin(a) + .5), style);
+                handle(ifl(cx + o->r * vs * cos(a) + .5), ifl(cy - o->r * vs * sin(a) + .5), style);
             }
     }
     else if(o->k == GK_POLY && hmode != 2) {
@@ -1601,8 +1631,8 @@ static void draw_label(int i)
         char t[36];
         label_text(o, t);
         double sx, sy;
-        if(ln_kind(o->k)) { w2s((o->x + o->x2) / 2, (o->y + o->y2) / 2, &sx, &sy); put_own((int)floor(sx + .5) + ((o->x2 - o->x) * (o->y2 - o->y) > 1e-12 ? -os_text_raw_width(OSF_MENU, t) : 3), (int)floor(sy + .5) - 15, OSF_MENU, OS_BLACK, t); }     /* (cgemu) on its upper side */
-        else if(rd_kind(o->k)) { w2s(o->x, o->y + o->r, &sx, &sy); put_own((int)floor(sx + .5) - os_text_raw_width(OSF_MENU, t) / 2, (int)floor(sy + .5) + 1, OSF_MENU, OS_BLACK, t); }
+        if(ln_kind(o->k)) { w2s((o->x + o->x2) / 2, (o->y + o->y2) / 2, &sx, &sy); put_own(ifl(sx + .5) + ((o->x2 - o->x) * (o->y2 - o->y) > 1e-12 ? -os_text_raw_width(OSF_MENU, t) : 3), ifl(sy + .5) - 15, OSF_MENU, OS_BLACK, t); }     /* (cgemu) on its upper side */
+        else if(rd_kind(o->k)) { w2s(o->x, o->y + o->r, &sx, &sy); put_own(ifl(sx + .5) - os_text_raw_width(OSF_MENU, t) / 2, ifl(sy + .5) + 1, OSF_MENU, OS_BLACK, t); }
         return;
     }
     spt(o, &x, &y);
@@ -2030,7 +2060,7 @@ static void rubber(void)
         double sx, sy;
         if(pick[k] >= 0) w2s(G->o[pick[k]].x, G->o[pick[k]].y, &sx, &sy);
         else w2s(pkx[k], pky[k], &sx, &sy);
-        x[k] = (int)floor(sx + .5); y[k] = (int)floor(sy + .5);
+        x[k] = ifl(sx + .5); y[k] = ifl(sy + .5);
         if(pick[k] < 0) cross(x[k], y[k]);
     }
     if(tool == T_ZBOX) return;
@@ -2063,8 +2093,8 @@ static void box_figure(void)
     static uint8_t const tk[4] = { 0, 0x05, 0x66, 0x55 };   /* tick marks per side, 2 bits each */
     double sx0, sy0, sx1, sy1;
     w2s(pkx[0], pky[0], &sx0, &sy0); w2s(pkx[1], pky[1], &sx1, &sy1);
-    int x0 = (int)floor(fmin(sx0, sx1) + .5), x1 = (int)floor(fmax(sx0, sx1) + .5);
-    int y0 = (int)floor(fmin(sy0, sy1) + .5), y1 = (int)floor(fmax(sy0, sy1) + .5);
+    int x0 = ifl(fmin(sx0, sx1) + .5), x1 = ifl(fmax(sx0, sx1) + .5);
+    int y0 = ifl(fmin(sy0, sy1) + .5), y1 = ifl(fmax(sy0, sy1) + .5);
     if(x0 == x1 || y0 == y1) { x0 = 30; x1 = 353; y0 = 54; y1 = 185; }
     int w = x1 - x0, h = y1 - y0, n = 4;
     double f[8];
@@ -2953,8 +2983,8 @@ static void ed_draw(void)
     bar(0, TOP, FR_W - 1, FR_H - 1, OS_WHITE);
     put(0, 24, OSF_MATH, BLUE, "Edit Animations");
     bool sb = ed_n > 7;
-    for(int r = 0; r < 7 && ed_top + r < ed_n; r++) {
-        int i = ed_top + r, y = 48 + 24 * r, k = ed_k[i];
+    for(int i = ed_top, y = 48; i < ed_n && page_row(y, 24, 48, TO_PAGE); i++, y += 24, page_row_end()) {
+        int k = ed_k[i];
         bool lit = i == ed_sel && !ed_typing;
         char t[40];
         ed_text(i, t);
@@ -2967,7 +2997,7 @@ static void ed_draw(void)
             else if(k == ER_T0 || k == ER_T1) bits32(A - 15, y + 4, ed_pen, 15, 16, OS_WHITE);
             else bits32(A - 17, y + 3, ed_more, 17, 18, OS_WHITE);
         }
-        if(ed_typing && i == ed_sel) { int x = 18 * (10 + ed_cur); bar(x, y, x + 2, y + 21, OS_BLACK); }     /* (cgemu: 3 x 22, blinking) */
+        if(ed_typing && i == ed_sel) typed_cursor(18 * (10 + ed_cur), y, 18);     /* (cgemu: 3 x 22, blinking) */
     }
     if(sb) sbar(47, 169, ed_top, 7, ed_n);
 }
@@ -3016,8 +3046,7 @@ static void edit_anims(void)
             continue;
         }
         if(key == K_BACK) break;
-        if(key == K_UP) ed_sel = ed_sel ? ed_sel - 1 : ed_n - 1;
-        else if(key == K_DOWN) ed_sel = ed_sel < ed_n - 1 ? ed_sel + 1 : 0;
+        if(key == K_UP || key == K_DOWN) ed_sel = list_step(key, ed_sel, ed_n);
         else if(k == ER_TIMES && (key == K_OK || key == K_EXE || (c >= '0' && c <= '9')))
             ed_value("Times(0=\x01)", "[0~20]:", 0, 20, key == K_OK || key == K_EXE ? -1 : key, &G->A.times, 1);
         else if(k == ER_STEPS && (key == K_OK || key == K_EXE || (c >= '0' && c <= '9')))
@@ -3104,7 +3133,8 @@ static void tab_compute(void)
     tv_rows = tv ? n : 0;
     if(!tv) return;
     an_save();
-    for(int k = 0; k < n; k++) {
+    work_begin();                           /* V200STOP */
+    for(int k = 0; k < n && !work_stop(); k++) {
         an_step(k, n);
         for(int c = 0; c < nc; c++) {
             gcol_t *g = &G->A.col[c];
@@ -3115,7 +3145,9 @@ static void tab_compute(void)
             ang_force = -1;
         }
     }
+    int how = work_end();
     an_restore();
+    if(how) { free(tv); tv = NULL; tv_rows = 0; work_break(how, NULL); }        /* (back to the figure) */
 }
 
 /* the OS's table cells: s right-aligned in k cells of 12 px from x (each character centred in its cell) */
@@ -3143,12 +3175,12 @@ static void tab_draw(void)
         if(lit) bar(x0, 24, x0 + 108, 42, OS_BLACK);
         put(x0 + 54 - (os_text_width(OSF_MENU, h) + 1) / 2, 25, OSF_MENU, lit ? OS_WHITE : OS_BLACK, h);
     }
-    for(int c = 0; c <= vis; c++) bar(18 + 114 * c, 48, 20 + 114 * c, 210, OS_BLACK);
-    for(int r = 0; r < 7 && ttop + r < tv_rows; r++)
+    for(int c = 0; c <= vis; c++) bar(18 + 114 * c, 48, 20 + 114 * c, at_bottom(210), OS_BLACK);
+    for(int r = ttop, y = 48; r < tv_rows && page_row(y, 24, 48, TO_PAGE); r++, y += 24, page_row_end())
         for(int c = 0; c < vis; c++) {
             char t[32];
-            cell6(tv[(ttop + r) * nc + tleft + c], t);
-            cells12(39 + 114 * c, 49 + 24 * r, 6, OS_BLACK, t);
+            cell6(tv[r * nc + tleft + c], t);
+            cells12(39 + 114 * c, y + 1, 6, OS_BLACK, t);
         }
     if(tv_rows > 7) sbar(48, 167, ttop, 7, tv_rows);
 }
@@ -3481,6 +3513,7 @@ static void kind_icon(int x, int y, int icon, bool lit)
    right and below (cgemu, OS 02.20) */
 static void round_frame(int L, int T, int Rr, int B)
 {
+    theme_shadow_rect(FR_X + L, FR_Y + T, FR_X + Rr, FR_Y + B);
     static int8_t const top[8][4] = { { 6, -8, 0, 0 }, { 4, -6, 0, 0 }, { 3, 6, -8, -5 }, { 2, 4, -6, -4 },
         { 1, 3, -5, -3 }, { 1, 2, -4, -3 }, { 0, 2, -4, -2 }, { 0, 1, -3, -1 } };
     static int8_t const bot[9][4] = { { 0, 2, -4, 0 }, { 1, 2, -4, 0 }, { 1, 3, -5, -1 }, { 2, 4, -6, -1 },
@@ -3695,7 +3728,9 @@ static void mbox_draw(void)
             X = put(X, y0 + 4, OSF_MATH, m == M_EXPR && (tk[0] == '(' || tk[0] == ')') ? BLUE : OS_BLACK, box_text(tk, ts, sizeof ts));
             i += l;
         }
-        if(!in_popup) bar(x, y0 + 4, x + 2, y0 + 25, OS_BLACK);
+        char next[4] = "", nt[8];
+        memcpy(next, mtx + mcur, mtx[mcur] ? tok_len(mtx + mcur) : 0);
+        if(!in_popup) typed_cursor(x, y0 + 4, *next ? os_text_width(OSF_MATH, box_text(next, nt, sizeof nt)) : 18);
     }
     else {
         char t[96];
@@ -3944,8 +3979,8 @@ static void mbox_key(int k)
     if(os_extras && b_measure_key(k)) return;
     if(mmenu >= 0) {
         int n = mmenu_n();
-        if(k == K_UP) mmenu = (mmenu + n - 1) % n;
-        else if(k == K_DOWN) mmenu = (mmenu + 1) % n;
+        if(k == K_UP) mmenu = list_step(k, mmenu, n);
+        else if(k == K_DOWN) mmenu = list_step(k, mmenu, n);
         else if(k == K_OK || k == K_EXE) { int i = mmenu; mmenu = -1; mmenu_pick(s, ns, m, i); }
         else if(k == K_BACK || k == K_AC) mmenu = -1;
         return;
@@ -4028,7 +4063,7 @@ static void grasp_box(int *x0, int *y0, int *x1, int *y1)
         }
         if(o->k == GK_POLY || o->k == GK_FUNC || o->k == GK_ANG) continue;
         for(int k = 0; k < m; k++) {
-            int X, Y, R = pt_kind(o->k) ? 3 : (int)(r * vs + .5);
+            int X, Y, R = pt_kind(o->k) ? 3 : ifl(r * vs + .5);
             spt_xy(xs[k], ys[k], &X, &Y);
             if(X - R < *x0) *x0 = X - R;
             if(X + R > *x1) *x1 = X + R;
@@ -4174,8 +4209,12 @@ static void canvas_key(int k)
     case K_DEL: delete_sel(); break;
     case K_ALPHA: os_alpha_off(); if(tool) set_tool(T_NONE); select_figure(); qlev = 0; break;
     case K_MUL: case K_UNDO: case K_REDO: undo(); break;
-    case K_PLUS: zoom(2, MIDX, MIDY); break;
-    case K_MINUS: zoom(0.5, MIDX, MIDY); break;
+    case K_PLUS: case K_MINUS: {
+        double was = vs;
+        zoom(k == K_PLUS ? 2 : 0.5, MIDX, MIDY);
+        if(vs != was) key_hold_on();            /* V200HOLD */
+        break;
+    }
     case K_FORMAT: zoom_fit(); break;
     case K_DOT: set_tool(T_SCROLL); break;
     case K_0: key_help(); break;
@@ -4350,7 +4389,51 @@ static bool geom_load(void)     /* the drawing and the files, the first time (fa
 /* V110GEOM: Geometry's pictures are unpacked when it first opens (packed_assets.c; the sim has them) */
 __attribute__((weak)) int assets_unpack_lazy(void) { return 1; }
 
-os_next_t geom_run(void)
+/* V101GEOM3's blink, a second each. V200POWER: the whole screen was drawn and sent every second; now it is drawn once
+   more, and the box where the two pictures differ goes back and forth. A key, or -1: no room for that, draw again */
+static int blink_wait(void)
+{
+    int k = key_wait_timeout(1000), x0 = DWIDTH, x1 = -1, y0 = DHEIGHT, y1 = -1;
+    if(k >= 0) return k;
+    qlev = 3 - qlev;
+    size_t n = (size_t)DWIDTH * DHEIGHT * sizeof *gint_vram;
+    uint16_t *was = malloc(n), *box = NULL;
+    if(!was) return -1;
+    memcpy(was, gint_vram, n);
+    draw_screen();
+    for(int y = 0; y < DHEIGHT; y++) {
+        uint16_t const *a = was + DWIDTH * y, *b = gint_vram + DWIDTH * y;
+        if(!memcmp(a, b, DWIDTH * sizeof *a)) continue;
+        int l = 0, r = DWIDTH - 1;
+        while(a[l] == b[l]) l++;
+        while(a[r] == b[r]) r--;
+        if(l < x0) x0 = l;
+        if(r > x1) x1 = r;
+        if(y < y0) y0 = y;
+        y1 = y;
+    }
+    int w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if(y1 >= 0) box = malloc((size_t)w * h * sizeof *box);
+    for(int r = 0; box && r < h; r++) memcpy(box + w * r, was + DWIDTH * (y0 + r) + x0, w * sizeof *box);
+    free(was);
+    if(y1 >= 0) cg_update_rect(x0, y0, x1, y1);
+    if(y1 >= 0 && !box) { while((k = key_wait_timeout(1000)) < 0) { qlev = 3 - qlev; draw_screen(); dupdate(); } return k; }
+    while((k = key_wait_timeout(1000)) < 0) {
+        qlev = 3 - qlev;
+        if(!box) continue;
+        for(int r = 0; r < h; r++)
+            for(int c = 0; c < w; c++) {
+                uint16_t *p = &gint_vram[DWIDTH * (y0 + r) + x0 + c], t = *p;
+                *p = box[w * r + c];
+                box[w * r + c] = t;
+            }
+        cg_update_rect(x0, y0, x1, y1);
+    }
+    free(box);
+    return k;
+}
+
+os_next_t geom_main(void)
 {
     key_wait_release();
     assets_unpack_lazy();
@@ -4379,8 +4462,8 @@ os_next_t geom_run(void)
         int k;
         /* (cgemu, V101GEOM3) what is under the pointer blinks: yellow for a second, black for a second */
         if(hv >= 0 && qlev && !grasp && (!tool || tool == T_REFL || tool == T_TRS || tool == T_TAN)) {
-            k = key_wait_timeout(1000);
-            if(k < 0) { qlev = 3 - qlev; continue; }
+            k = blink_wait();
+            if(k < 0) continue;
             if(qlev == 1) qlev = 2;
         }
         else k = key_wait();

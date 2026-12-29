@@ -437,6 +437,7 @@ static size_t mpn_mul(mpz_dig_t *idig, mpz_dig_t *jdig, size_t jlen, mpz_dig_t *
     size_t ilen = 0;
 
     for (; klen > 0; --klen, ++idig, ++kdig) {
+        mpy129_work(jlen >> 4);     // (CG100+: AC)
         mpz_dig_t *id = idig;
         mpz_dbl_dig_t carry = 0;
 
@@ -525,6 +526,7 @@ static void mpn_div(mpz_dig_t *num_dig, size_t *num_len, const mpz_dig_t *den_di
 
     // keep going while we have enough digits to divide
     while (*num_len > den_len) {
+        mpy129_work(den_len >> 3);  // (CG100+: AC)
         mpz_dbl_dig_t quo = ((mpz_dbl_dig_t)*num_dig << DIG_SIZE) | num_dig[-1];
 
         // get approximate quotient
@@ -1711,6 +1713,7 @@ size_t mpz_as_str_inpl(const mpz_t *i, unsigned int base, const char *prefix, ch
     char *last_comma = str;
     bool done;
     do {
+        mpy129_work(ilen >> 3);     // (CG100+: AC)
         mpz_dig_t *d = dig + ilen;
         mpz_dbl_dig_t a = 0;
 

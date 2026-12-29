@@ -1,0 +1,211 @@
+# Functions, arrays | Hàm, mảng, chuỗi
+== Functions | Hàm
+k: function parameter return reference ham tham so
+@en
+A function is a named block with inputs that may return a value. A parameter with & changes the caller's variable.
+> Write one piece once: is_prime, gcd, digit sum.
+@vi
+Hàm là khối lệnh có tên, nhận tham số và có thể trả về giá trị. Tham số có & làm đổi biến của nơi gọi.
+> Viết một lần, dùng nhiều lần: kiểm tra nguyên tố, ƯCLN, tổng chữ số.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int digits(long long x) {
+  int s = 0;
+  while (x) { s += x % 10; x /= 10; }
+  return s;
+}
+void swp(int &a, int &b) {
+  int t = a; a = b; b = t;
+}
+int main() {
+  int p = 1, q = 2;
+  swp(p, q);
+  cout << digits(9875) << ' ' << p;
+}
+@out
+29 2
+== Recursion | Đệ quy
+k: recursion recursive base case de quy hanoi
+@en
+A function that calls itself on a smaller problem, with a base case that stops it.
+> Trees, backtracking, divide and conquer. Depth above about 10^5 may crash.
+@vi
+Hàm tự gọi lại mình với bài toán nhỏ hơn, có trường hợp cơ sở để dừng.
+> Cây, quay lui, chia để trị. Đệ quy sâu quá khoảng 10^5 có thể tràn ngăn xếp.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+void hanoi(int n, char a, char c,
+           char b, int &moves) {
+  if (n == 0) return;
+  hanoi(n - 1, a, b, c, moves);
+  moves++;          // disk n: a to c
+  hanoi(n - 1, b, c, a, moves);
+}
+int main() {
+  int m = 0;
+  hanoi(5, 'A', 'C', 'B', m);
+  cout << m;
+}
+@out
+31
+== Files | Nhập xuất tệp
+k: file freopen fstream inp out tap tin doc ghi
+@en
+freopen sends cin and cout to files. HSG tasks name them, for example BAI1.INP and BAI1.OUT.
+> Use the exact names in the question. A wrong name scores 0.
+@vi
+freopen chuyển cin, cout sang tệp. Đề HSG cho tên tệp, ví dụ BAI1.INP và BAI1.OUT.
+> Đặt đúng tên tệp như đề. Sai tên là 0 điểm.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  ios::sync_with_stdio(false);
+  cin.tie(nullptr);
+  if (fopen("BAI1.INP", "r")) {
+    freopen("BAI1.INP", "r", stdin);
+    freopen("BAI1.OUT", "w", stdout);
+  }
+  int a, b;
+  cin >> a >> b;
+  cout << a * b;
+}
+@in
+6 7
+@out
+42
+== 1D arrays | Mảng một chiều
+k: array vector max sum count mang mot chieu
+@en
+Many values under one name, a[0] to a[n-1]. vector is an array that can grow.
+> One pass finds the sum, largest, how many match.
+@vi
+Nhiều giá trị chung một tên, từ a[0] đến a[n-1]. vector là mảng co giãn được.
+> Duyệt một lượt là có tổng, max, số phần tử thỏa điều kiện.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int n;
+  cin >> n;
+  vector<int> a(n);
+  for (int &x : a) cin >> x;
+  cout << accumulate(a.begin(),
+          a.end(), 0LL) << ' '
+       << *max_element(a.begin(),
+          a.end()) << ' '
+       << count(a.begin(),
+          a.end(), 2);
+}
+@in
+5
+2 9 2 4 1
+@out
+18 9 2
+== Strings | Chuỗi kí tự
+k: string char ascii length reverse palindrome chuoi xau ki tu doi xung
+@en
+string holds text. s[i] is a char with an ASCII code: 'A' = 65, 'a' = 97, '0' = 48. getline reads a whole line.
+> Counting letters, palindromes, digits of huge numbers.
+@vi
+string chứa văn bản. s[i] là kí tự có mã ASCII: 'A' = 65, 'a' = 97, '0' = 48. getline đọc cả dòng.
+> Đếm chữ cái, xâu đối xứng, chữ số của số rất lớn.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  string s;
+  getline(cin, s);
+  int cnt[26] = {0};
+  for (char c : s)
+    if (isalpha(c))
+      cnt[tolower(c) - 'a']++;
+  string r(s.rbegin(), s.rend());
+  cout << s.size() << ' ' << cnt[0]
+       << ' ' << (r == s);
+}
+@in
+aba aba
+@out
+7 4 1
+== String functions | Hàm xử lí chuỗi
+k: substr find insert erase stoi to string stringstream words ham xu li xau tu
+@en
+substr(i, len), find(t), insert, erase, stoi and to_string. stringstream splits a line into words.
+> Splitting words, searching inside text, turning text into numbers.
+@vi
+substr(i, len), find(t), insert, erase, stoi và to_string. stringstream tách một dòng thành các từ.
+> Tách từ, tìm xâu con, đổi văn bản thành số.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  string s = "hoc tin hoc 12", w;
+  stringstream in(s);
+  int words = 0;
+  while (in >> w) words++;
+  cout << words << ' '
+       << s.find("tin") << ' '
+       << s.substr(4, 3) << ' '
+       << stoi(w) + 1;
+}
+@out
+4 4 tin 13
+== 2D arrays | Mảng hai chiều
+k: matrix 2d grid row column mang hai chieu ma tran
+@en
+a[i][j] is row i, column j. Two nested loops visit every cell.
+> Tables, boards, pictures, maps.
+@vi
+a[i][j] là hàng i, cột j. Hai vòng lặp lồng nhau duyệt mọi ô.
+> Bảng số, bàn cờ, ảnh, bản đồ.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int m, n;
+  cin >> m >> n;
+  vector<vector<int>> a(m,
+      vector<int>(n));
+  for (auto &row : a)
+    for (int &x : row) cin >> x;
+  for (int i = 0; i < m; i++) {
+    int s = 0;
+    for (int j = 0; j < n; j++)
+      s += a[i][j];
+    cout << s << ' ';
+  }
+}
+@in
+2 3
+1 2 3
+4 5 6
+@out
+6 15
+== Grid walking | Duyệt trên lưới
+k: grid neighbours spiral diagonal directions luoi o ke duong cheo
+@en
+Keep the four (or eight) moves in arrays dx, dy and check the new cell is inside the grid.
+> Neighbours of a cell, spiral order, paths on a board. A diagonal has i - j or i + j constant.
+@vi
+Lưu 4 (hoặc 8) hướng đi vào mảng dx, dy và kiểm tra ô mới còn nằm trong lưới.
+> Ô kề, duyệt xoắn ốc, đường đi trên bàn cờ. Cùng đường chéo thì i - j hoặc i + j không đổi.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int m = 3, n = 4, i = 0, j = 0;
+  int dx[] = {-1, 1, 0, 0};
+  int dy[] = {0, 0, -1, 1};
+  int near = 0;
+  for (int d = 0; d < 4; d++) {
+    int x = i + dx[d], y = j + dy[d];
+    if (x >= 0 && x < m &&
+        y >= 0 && y < n) near++;
+  }
+  cout << near;
+}
+@out
+2

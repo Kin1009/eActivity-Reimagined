@@ -1,11 +1,14 @@
-/* CG100+ (+ mode): exact whole-number arithmetic with no size limit.
+/* CG100+ (+ mode, Unlimited Integers): exact whole numbers, up to BI_DIGITS digits.
 
    bi_line() re-reads the ASCII form of a line (see m2_to_ascii) by eval.c's
-   priorities and works it out with fractions of whole numbers of any size.
-   Anything else in the line (pi, sin, a root that does not come out, lists)
-   makes it give up, and Calculate keeps Casio's own result.
+   priorities and works it out with fractions of whole numbers of that size.
+   Anything else in the line (pi, sin, a root, a list) makes it give up, and
+   Calculate keeps Casio's own result.
    Numbers are base 10^9 limbs, least significant first. They live in a pool
-   on the heap: a number is 1.2 KB, too much for the calculator's stack. */
+   on the heap: a number is 1.2 KB, too much for the calculator's stack.
+
+   From Kin1009's pull request (cg100-plus #149), cut down to whole numbers;
+   added here: AC, products without 64-bit divisions, an Ans past 10^308. */
 #include "bigint.h"
 #include "eval.h"
 
@@ -16,20 +19,49 @@
 #include <stdio.h>
 
 #define BASE 1000000000u
-#define MAXLIMBS (BI_DIGITS / 9)
+#define MAXLIMBS (BI_DIGITS / 9 + 4)     /* (4 more on the way to a result) */
 
 typedef struct { int neg, n; uint32_t d[MAXLIMBS + 1]; } big_t;
 typedef struct { big_t *n, *d; } rat_t;         /* n/d, d > 0, in lowest terms */
 
-bool bi_too_long;
+bool bi_too_long, bi_stopped;
 static char const *p;
 static int fail;
-static bool saw_dec;
+/* V200STOP: AC (os.h work_stop): tick() asks. A stopped line gives no number */
+extern uint8_t work_on __attribute__((weak));
+bool work_look(void) __attribute__((weak));
+#ifndef __sh__
+#define STOPPED() (work_look && work_on && work_look())
+#else
+#define STOPPED() (work_on && work_look())
+#endif
+
+/* c / 10^9, the rest in *r. c below 10^18 + 10^10. The calculator has no 64-bit division: this is one product
+   (h x 2^61/10^9 / 2^31 is at most 2 too small) */
+static inline uint32_t split(uint64_t c, uint32_t *r)
+{
+    uint32_t q = (uint32_t)((uint64_t)(uint32_t)(c >> 30) * 2305843009u >> 31);
+    uint32_t m = (uint32_t)c - q * BASE;
+    while(m >= BASE) { m -= BASE; q++; }
+    *r = m;
+    return q;
+}
+
+/* AC: looked at every so many limbs */
+static int work;
+static void tick(int limbs)
+{
+    if((work += limbs) < 4000) return;
+    work = 0;
+    if(STOPPED()) fail = 1, bi_stopped = true;
+}
 
 //--- The pool ---------------------------------------------------------------------
 
 #define POOL 160
 static big_t *pool;
+static uint32_t *wk;                    /* behind the pool: rows for mul() and divide() */
+#define WK (2 * MAXLIMBS + 4)
 static int top;
 
 static big_t *tmp(void)
@@ -122,7 +154,7 @@ static void add(big_t *r, big_t const *a, big_t const *b, int bneg)
 
 static void mul(big_t *r, big_t const *a, big_t const *b)
 {
-    static uint32_t t[2 * MAXLIMBS + 2];
+    uint32_t *t = wk;
     int an = a->n, bn = b->n, neg = a->neg != b->neg;
     if(an + bn > MAXLIMBS + 1) { if(an && bn) too_long(); return; }
     memset(t, 0, sizeof t[0] * (an + bn + 1));
@@ -130,11 +162,11 @@ static void mul(big_t *r, big_t const *a, big_t const *b)
         uint64_t c = 0;
         for(int j = 0; j < bn; j++) {
             c += (uint64_t)a->d[i] * b->d[j] + t[i + j];
-            uint64_t q = c / BASE;
-            t[i + j] = (uint32_t)(c - q * BASE); c = q;
+            c = split(c, &t[i + j]);
         }
         t[i + bn] = (uint32_t)c;
     }
+    tick(an * bn + 8);
     r->n = an + bn;
     memcpy(r->d, t, sizeof t[0] * r->n);
     r->neg = neg;
@@ -147,40 +179,41 @@ static void mul_small(big_t *a, uint32_t k)
     uint64_t c = 0;
     for(int i = 0; i < a->n; i++) {
         c += (uint64_t)a->d[i] * k;
-        uint64_t q = c / BASE;
-        a->d[i] = (uint32_t)(c - q * BASE); c = q;
+        c = split(c, &a->d[i]);
     }
-    while(c) {
-        if(a->n >= MAXLIMBS) { too_long(); return; }
-        a->d[a->n++] = c % BASE; c /= BASE;
-    }
+    if(c && a->n >= MAXLIMBS) { too_long(); return; }
+    if(c) a->d[a->n++] = (uint32_t)c;
     trim(a);
+    tick(a->n + 8);
 }
 
-/* a / small divisor; returns the remainder */
+/* d[0..n) / by (below 10^9), in place; returns the rest. As split(): by's reciprocal once, then a product a limb
+   (at most 3 too small) */
+static uint32_t div_limbs(uint32_t *d, int n, uint32_t by)
+{
+    int b = 31 - __builtin_clz(by);
+    uint32_t inv = (uint32_t)((1ull << (31 + b)) / by), r = 0;
+    while(--n >= 0) {
+        uint64_t c = (uint64_t)r * BASE + d[n];
+        uint32_t q = (uint32_t)((uint64_t)(uint32_t)(c >> b) * inv >> 31);
+        r = (uint32_t)c - q * by;
+        while(r >= by) { r -= by; q++; }
+        d[n] = q;
+    }
+    return r;
+}
 static uint32_t div_small(big_t *a, uint32_t d)
 {
-    uint64_t r = 0;
-    for(int i = a->n - 1; i >= 0; i--) {
-        r = r * BASE + a->d[i];
-        uint64_t q = r / d;
-        a->d[i] = (uint32_t)q;
-        r -= q * d;
-    }
+    uint32_t r = div_limbs(a->d, a->n, d);
+    tick(a->n + 8);
     trim(a);
-    return (uint32_t)r;
-}
-static uint32_t mod_small(big_t const *a, uint32_t d)
-{
-    uint64_t r = 0;
-    for(int i = a->n - 1; i >= 0; i--) r = (r * BASE + a->d[i]) % d;
-    return (uint32_t)r;
+    return r;
 }
 
 /* |a| = q |b| + m, 0 <= m < |b| (Knuth's algorithm D). q or m may be NULL, or a or b */
 static void divide(big_t *q, big_t *m, big_t const *a, big_t const *b)
 {
-    static uint32_t u[2 * MAXLIMBS + 3], v[MAXLIMBS + 1], w[2 * MAXLIMBS + 2];
+    uint32_t *u = wk, *v = u + WK, *w = v + WK;
     if(b->n == 0) { fail = 1; return; }
     int n = b->n, k = a->n - n;
     if(cmp_abs(a, b) < 0) {
@@ -190,10 +223,10 @@ static void divide(big_t *q, big_t *m, big_t const *a, big_t const *b)
     }
     uint32_t f = BASE / (b->d[n - 1] + 1);              /* v's first limb at least BASE/2 */
     uint64_t c = 0;
-    for(int i = 0; i < a->n; i++) { c += (uint64_t)a->d[i] * f; u[i] = c % BASE; c /= BASE; }
+    for(int i = 0; i < a->n; i++) { c += (uint64_t)a->d[i] * f; c = split(c, &u[i]); }
     u[a->n] = (uint32_t)c;
     c = 0;
-    for(int i = 0; i < n; i++) { c += (uint64_t)b->d[i] * f; v[i] = c % BASE; c /= BASE; }
+    for(int i = 0; i < n; i++) { c += (uint64_t)b->d[i] * f; c = split(c, &v[i]); }
     for(int j = k; j >= 0; j--) {
         uint64_t t = (uint64_t)u[j + n] * BASE + u[j + n - 1];
         uint64_t qh = t / v[n - 1], rh = t - qh * v[n - 1];
@@ -202,14 +235,14 @@ static void divide(big_t *q, big_t *m, big_t const *a, big_t const *b)
             if(rh >= BASE) break;
         }
         uint64_t carry = 0;
-        int64_t bor = 0;
+        int32_t bor = 0;
         for(int i = 0; i < n; i++) {
             carry += qh * v[i];
-            uint64_t cq = carry / BASE;
-            int64_t s = (int64_t)u[i + j] - (int64_t)(carry - cq * BASE) + bor;
+            uint32_t lo;
+            carry = split(carry, &lo);
+            int32_t s = (int32_t)u[i + j] - (int32_t)lo + bor;
             bor = s < 0 ? -1 : 0;
-            u[i + j] = (uint32_t)(s < 0 ? s + BASE : s);
-            carry = cq;
+            u[i + j] = (uint32_t)(s < 0 ? s + (int32_t)BASE : s);
         }
         int64_t s = (int64_t)u[j + n] - (int64_t)carry + bor;
         u[j + n] = (uint32_t)(s < 0 ? s + BASE : s);
@@ -225,9 +258,10 @@ static void divide(big_t *q, big_t *m, big_t const *a, big_t const *b)
         }
         w[j] = (uint32_t)qh;
     }
+    tick((k + 3) * (n + 4));
     if(m) {
-        uint64_t r = 0;
-        for(int i = n - 1; i >= 0; i--) { r = r * BASE + u[i]; m->d[i] = (uint32_t)(r / f); r %= f; }
+        memcpy(m->d, u, sizeof u[0] * n);
+        div_limbs(m->d, n, f);
         m->n = n; m->neg = 0;
         trim(m);
     }
@@ -283,45 +317,6 @@ static void ipow(big_t *r, big_t const *a, uint32_t n)
     }
     copy(r, acc);
     top = at;
-}
-
-/* log10 |a| */
-static double lg(big_t const *a)
-{
-    if(!a->n) return -1e9;
-    double m = 0;
-    for(int i = a->n - 1; i >= 0 && i >= a->n - 3; i--) m = m * 1e9 + a->d[i];
-    return log10(m) + 9.0 * (a->n > 3 ? a->n - 3 : 0);
-}
-
-/* r = the k-th root of a >= 0, if it comes out (Newton from above) */
-static bool root(big_t *r, big_t const *a, uint32_t k)
-{
-    if(k == 1 || a->n == 0 || is_one(a)) { copy(r, a); return true; }
-    if(k == 0 || a->neg) return false;
-    double l = lg(a) / k;
-    if(l < 0.3) return false;                           /* (below 2) */
-    int at = top, e = (int)l - 14;
-    big_t *x = tmp(), *t = tmp(), *y = tmp();
-    if(e < 0) e = 0;
-    set_u(x, (uint64_t)(pow(10, l - e) * (1 + 1e-9)) + 2);
-    for(; e >= 9; e -= 9) mul_small(x, BASE);
-    for(; e > 0; e--) mul_small(x, 10);
-    while(!fail) {                                      /* y = ((k-1) x + a / x^(k-1)) / k, down to the root */
-        ipow(t, x, k - 1);
-        divide(t, NULL, a, t);
-        copy(y, x);
-        mul_small(y, k - 1);
-        add(y, y, t, 0);
-        div_small(y, k);
-        if(cmp_abs(y, x) >= 0) break;
-        copy(x, y);
-    }
-    if(!fail) ipow(t, x, k);
-    bool ok = !fail && cmp_abs(t, a) == 0;
-    copy(r, x);
-    top = at;
-    return ok;
 }
 
 //--- Fractions --------------------------------------------------------------------
@@ -383,97 +378,44 @@ static void rdiv(rat_t r, rat_t a, rat_t b)
     top = at;
 }
 
-/* r ^ (n/d): whole powers, and roots that come out */
+/* r ^ e, e whole */
 static void rpow(rat_t r, rat_t e)
 {
-    uint32_t n, d;
+    uint32_t n;
     int neg = e.n->neg;
     e.n->neg = 0;
-    if(!to_u32(e.d, &d)) { fail = 1; return; }
+    if(!whole(e)) { fail = 1; return; }                 /* (a root) */
     if(!to_u32(e.n, &n)) {
         /* (a power past 10^9 comes out only for 0, 1 and -1) */
-        if(whole(r) && r.n->n == 1 && r.n->d[0] == 1 && d == 1) n = e.n->d[0] & 1;
-        else { if(d == 1 && !neg && r.n->n) too_long(); fail = 1; return; }
+        if(whole(r) && r.n->n == 1 && r.n->d[0] == 1) n = e.n->d[0] & 1;
+        else { if(!neg && r.n->n) too_long(); fail = 1; return; }
     }
     if(!r.n->n && !n) { fail = 1; return; }             /* 0^0 */
-    if(d > 1) {
-        bool odd = (d & 1) && r.n->neg;                 /* (the cube root of -8) */
-        if(odd) r.n->neg = 0;
-        if(!root(r.n, r.n, d) || !root(r.d, r.d, d)) { fail = 1; return; }
-        if(odd) r.n->neg = 1;
-    }
     ipow(r.n, r.n, n);
     if(!whole(r)) ipow(r.d, r.d, n);
     if(neg && !fail) rinv(r);
 }
 
-/* towards zero (down with floor_) */
-static void rint_(rat_t r, bool floor_)
-{
-    if(whole(r)) return;
-    int neg = r.n->neg;
-    divide(r.n, NULL, r.n, r.d);                        /* (in lowest terms: it never comes out) */
-    set_u(r.d, 1);
-    if(neg && floor_) {
-        int at = top;
-        big_t *one = tmp();
-        set_u(one, 1);
-        r.n->neg = 0;
-        add_abs(r.n, r.n, one);
-        top = at;
-    }
-    r.n->neg = r.n->n ? neg : 0;
-}
-
 //--- Ans and the memories ---------------------------------------------------------
 
-/* The long value behind ev_ans (29) and ev_vars[0..28]: it counts while the double is the one it was kept with */
-typedef struct { uint32_t *d; int nn, nd, neg; double at; } kept_t;
-static kept_t kept[30];
-static kept_t last;                     /* the last line's value */
-static int last_var;
+/* The long number behind ev_ans: it counts while ev_ans is the double it was kept with */
+static struct { uint32_t *d; int n, neg; double at; } kept;
 
-static void kept_free(kept_t *k) { free(k->d); memset(k, 0, sizeof *k); }
-static bool kept_set(kept_t *k, big_t const *n, big_t const *d, double at)
-{
-    kept_free(k);
-    k->d = malloc(sizeof(uint32_t) * (n->n + d->n));
-    if(!k->d) return false;
-    memcpy(k->d, n->d, sizeof(uint32_t) * n->n);
-    memcpy(k->d + n->n, d->d, sizeof(uint32_t) * d->n);
-    k->nn = n->n; k->nd = d->n; k->neg = n->neg; k->at = at;
-    return true;
-}
-static value_t const *slot(int i) { return i == 29 ? &ev_ans : &ev_vars[i]; }
+void bi_drop(void) { free(kept.d); kept.d = NULL; }
 
-/* Ans and the memories as they were before the evaluator worked the line out: it has stored its own answer
-   by the time bi_line runs, and "Ans x 2" there would read that */
-static value_t before[30];
-static bool before_set;
-void bi_before(void)
+static void memory(rat_t r, value_t const *v)
 {
-    for(int i = 0; i < 30; i++) before[i] = *slot(i);
-    before_set = true;
-}
-
-static void memory(rat_t r, int i)
-{
-    value_t const *v = before_set ? &before[i] : slot(i);
-    kept_t const *k = &kept[i];
     if(v->kind || v->im != 0) { fail = 1; return; }
-    if(k->d && k->at == v->d) {
-        memcpy(r.n->d, k->d, sizeof(uint32_t) * k->nn);
-        memcpy(r.d->d, k->d + k->nn, sizeof(uint32_t) * k->nd);
-        r.n->n = k->nn; r.d->n = k->nd; r.n->neg = k->neg;
-        return;
+    if(v == &ev_ans && kept.d && kept.at == v->d) {
+        memcpy(r.n->d, kept.d, sizeof kept.d[0] * kept.n);
+        r.n->n = kept.n; r.n->neg = kept.neg;
     }
-    if(v->exact && v->n == 0) return;                   /* 0 */
-    if(v->exact && v->n == 1 && v->t[0].s == 1 && !v->t[0].pi) {
+    else if(v->exact && v->n == 0) ;                    /* 0 */
+    else if(v->exact && v->n == 1 && v->t[0].s == 1 && !v->t[0].pi) {
         set_i(r.n, v->t[0].p);
         set_u(r.d, (uint64_t)v->t[0].q);
-        return;
     }
-    fail = 1;                                           /* (a decimal: its last digits are not known) */
+    else fail = 1;                                      /* (a decimal: its last digits are not known) */
 }
 
 //--- The line ---------------------------------------------------------------------
@@ -487,7 +429,7 @@ static void number(rat_t r)
     int places = -1;
     uint32_t a = 0, k = 1;
     for(; (*p >= '0' && *p <= '9') || *p == '.'; p++) {
-        if(*p == '.') { if(places >= 0) { fail = 1; return; } places = 0; saw_dec = true; continue; }
+        if(*p == '.') { if(places >= 0) { fail = 1; return; } places = 0; continue; }
         any = true;
         a = a * 10 + (*p - '0'); k *= 10;
         if(places >= 0) places++;
@@ -586,9 +528,8 @@ static void choose(rat_t r, rat_t a, rat_t b, bool comb)
     }
 }
 
-static struct { char const *name; int fn, nargs; } const fns[] = {
-    { "GCD(", 1, 2 }, { "LCM(", 2, 2 }, { "MOD(", 3, 2 }, { "MOD_Exp(", 4, 3 }, { "abs(", 5, 1 }, { "Int(", 6, 1 },
-    { "Intg(", 7, 1 }, { "Frac(", 8, 1 }, { "sqrt(", 9, 1 }, { "root(", 10, 2 }, { "mixed(", 11, 3 },
+static struct { char name[10]; uint8_t fn, nargs; } const fns[] = {
+    { "GCD(", 1, 2 }, { "LCM(", 2, 2 }, { "MOD(", 3, 2 }, { "MOD_Exp(", 4, 3 }, { "abs(", 5, 1 },
 };
 
 static void call(rat_t r, int fn, rat_t *a)
@@ -607,26 +548,6 @@ static void call(rat_t r, int fn, rat_t *a)
     case 3: rmdr(r, a[0], a[1]); break;
     case 4: mod_exp(r, a[0], a[1], a[2]); break;
     case 5: rcopy(r, a[0]); r.n->neg = 0; break;
-    case 6: case 7: rcopy(r, a[0]); rint_(r, fn == 7); break;
-    case 8: {
-        rat_t t = rtmp();
-        rcopy(t, a[0]);
-        rint_(t, false);
-        radd(r, a[0], t, true);
-        break; }
-    case 9: case 10: {
-        rat_t e = rtmp();
-        if(fn == 9) set_u(e.n, 2);
-        else rcopy(e, a[0]);
-        rcopy(r, a[fn == 10]);
-        rinv(e);
-        if(!fail) rpow(r, e);
-        break; }
-    case 11: {                                          /* a b/c */
-        int neg = a[0].n->neg;
-        rdiv(r, a[1], a[2]);
-        if(!fail) radd(r, a[0], r, neg);
-        break; }
     }
     top = at;
 }
@@ -648,11 +569,11 @@ static void primary(rat_t r)
         if(!fail) call(r, fns[i].fn, a);
         return;
     }
-    if(!strncmp(p, "Ans", 3)) { p += 3; memory(r, 29); return; }
+    if(!strncmp(p, "Ans", 3)) { p += 3; memory(r, &ev_ans); return; }
     /* a memory (eval.c var_index). A function's name read as memories, "FCD(", stops at its first comma */
-    if(*p >= 'A' && *p <= 'Z') { memory(r, *p++ - 'A'); return; }
-    if(!strncmp(p, "theta", 5)) { p += 5; memory(r, 27); return; }
-    if(*p == 'x' || *p == 'r') { memory(r, *p++ == 'x' ? 26 : 28); return; }
+    if(*p >= 'A' && *p <= 'Z') { memory(r, &ev_vars[*p++ - 'A']); return; }
+    if(!strncmp(p, "theta", 5)) { p += 5; memory(r, &ev_vars[27]); return; }
+    if(*p == 'x' || *p == 'r') { memory(r, &ev_vars[*p++ == 'x' ? 26 : 28]); return; }
     number(r);
 }
 
@@ -753,6 +674,16 @@ static void expr(rat_t r)
 
 //--- The result -------------------------------------------------------------------
 
+static bool begin(void)
+{
+    if(!pool) pool = malloc(POOL * sizeof *pool + 3 * WK * sizeof *wk);
+    wk = (uint32_t *)(pool + POOL);
+    top = work = 0;
+    fail = 0;
+    bi_too_long = bi_stopped = false;
+    return pool != NULL;
+}
+
 /* Casio's negative sign 0x87, then the digits */
 static char *text(big_t const *a)
 {
@@ -760,156 +691,103 @@ static char *text(big_t const *a)
     if(!s) return NULL;
     int k = 0;
     if(a->neg) s[k++] = (char)0x87;
-    if(a->n == 0) { s[k++] = '0'; s[k] = 0; return s; }
-    k += sprintf(s + k, "%u", (unsigned)a->d[a->n - 1]);
+    k += sprintf(s + k, "%u", a->n ? (unsigned)a->d[a->n - 1] : 0);
     for(int i = a->n - 2; i >= 0; i--) k += sprintf(s + k, "%09u", (unsigned)a->d[i]);
     return s;
 }
 
-static bool begin(void)
+/* infinity past 10^308: the evaluator's own answer to anything else with it is then Math ERROR */
+static double dbl(big_t const *a)
 {
-    if(!pool) pool = malloc(POOL * sizeof *pool);
-    top = 0;
-    fail = 0;
-    bi_too_long = false;
-    saw_dec = false;
-    return pool != NULL;
-}
-static void end(void) { free(pool); pool = NULL; }
-
-void bi_free(bi_out_t *o)
-{
-    free(o->num); free(o->den);
-    o->num = o->den = NULL;
-}
-
-/* m (ten digits) x 10^(x-9), as numfmt.c writes it */
-static void sci_text(int neg, uint64_t m, int x, char *out, int size)
-{
-    char t[12], e[12];
-    snprintf(t, sizeof t, "%09u", (unsigned)(m % 1000000000u));
-    int l = 9;
-    while(l > 0 && t[l - 1] == '0') l--;
-    t[l] = 0;
-    snprintf(out, size, "%s%u%s%s\xe6\xfc\xe6%s", neg ? "\x87" : "", (unsigned)(m / 1000000000u), l ? "." : "", t, x < 0 ? "\xfe" : "\xfd");
-    snprintf(e, sizeof e, "%02d", x < 0 ? -x : x);
-    int k = (int)strlen(out);
-    for(char const *q = e; *q && k + 3 <= size; q++) { out[k++] = (char)0xE5; out[k++] = (char)(0xC0 + *q - '0'); out[k] = 0; }
-}
-void bi_sci(char const *digits, char *out, int size)
-{
-    int neg = *digits < '0' || *digits > '9';
-    digits += neg;
-    uint64_t m = 0;
-    int x = (int)strlen(digits) - 1;
-    for(int i = 0; i < 11; i++) m = m * 10 + (i <= x ? digits[i] - '0' : 0);
-    m = (m + 5) / 10;
-    if(m >= 10000000000ULL) { m /= 10; x++; }
-    sci_text(neg, m, x, out, size);
-}
-
-/* the double nearest to 10 and more digits of n/d; its ten digits and power in sci */
-static double value(big_t const *n, big_t const *d, char *sci, int size)
-{
-    sci[0] = 0;
-    if(!n->n) { snprintf(sci, size, "0"); return 0; }
-    double small = -1;
-    if(is_one(d) && n->n <= 2) small = (n->n > 1 ? n->d[1] * 1e9 : 0) + n->d[0];      /* (exact below 2^53) */
-    /* q = n x 10^k / d with 18 digits or so */
-    int at = top, k = 18 - (int)floor(lg(n) - lg(d)), e = -k;
-    big_t *a = tmp(), *b = tmp();
-    copy(a, n); copy(b, d);
-    a->neg = 0;
-    big_t *up = k > 0 ? a : b;
-    for(int i = k < 0 ? -k : k; i > 0 && !fail; i -= 9) {
-        static uint32_t const ten[9] = { 1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000 };
-        mul_small(up, i >= 9 ? BASE : ten[i]);
-    }
-    if(!fail) divide(a, NULL, a, b);
-    top = at;
-    if(fail) {                                          /* (too long to scale: by logarithms) */
-        fail = 0; bi_too_long = false;
-        double l = lg(n) - lg(d), f = floor(l);
-        set_u(a, (uint64_t)(pow(10, l - f) * 1e12)); e = (int)f - 12;
-    }
-    uint64_t m = 0;
-    for(int i = a->n - 1; i >= 0; i--) m = m * BASE + a->d[i];
-    double v = (double)m;
-    int x = e;
-    while(m >= 100000000000ULL) { m /= 10; x++; }       /* 11 digits, then rounded to 10 */
-    m = (m + 5) / 10; x++;
-    if(m >= 10000000000ULL) { m /= 10; x++; }
-    x += 9;
-    sci_text(n->neg, m, x, sci, size);
-    if(small >= 0) v = small;
-    else if(x > 299) v = 1e300;
-    else if(x < -299) v = 0;
-    else v = e < -300 ? v * 1e-200 * pow(10, e + 200) : v * pow(10, e);
-    return n->neg ? -v : v;
+    if(a->n > 34) return a->neg ? -INFINITY : INFINITY;
+    double v = 0;
+    int low = a->n > 3 ? a->n - 3 : 0;
+    for(int i = a->n - 1; i >= low; i--) v = v * 1e9 + a->d[i];
+    if(low) v *= pow(10, 9 * low);
+    return a->neg ? -v : v;
 }
 
 bool bi_line(char const *ascii, bi_out_t *o)
 {
-    if(!begin()) { before_set = false; return false; }
+    memset(o, 0, sizeof *o);
+    if(!begin()) return false;
     p = ascii;
     rat_t r = rtmp();
     expr(r);
-    int var = -1;
-    if(!fail && *p == '`' && p[1] == '>') {             /* the store */
-        p += 2;
-        if(*p >= 'A' && *p <= 'Z' && !p[1]) var = *p++ - 'A';
-        else if(!strcmp(p, "theta")) { var = 27; p += 5; }
-        else if((*p == 'x' || *p == 'r') && !p[1]) var = *p++ == 'x' ? 26 : 28;
-    }
     bool ok = !fail && !*p;
-    before_set = false;
-    if(ok) {
-        bi_out_t t = { .var = var, .decimal = saw_dec };
-        t.num = text(r.n);
-        t.den = whole(r) ? NULL : text(r.d);
-        ok = t.num && (t.den || whole(r));
-        if(ok) {
-            t.digits = (int)strlen(t.num) - r.n->neg;
-            t.d = value(r.n, r.d, t.sci, sizeof t.sci);
-            ok = kept_set(&last, r.n, r.d, t.d);
-            last_var = var;
-        }
-        if(ok) *o = t;
-        else bi_free(&t);
+    if(ok && whole(r)) {
+        o->num = text(r.n);
+        o->d = dbl(r.n);
+        ok = o->num != NULL;
+        if(ok) o->digits = (int)strlen(o->num) - r.n->neg;
+        if(o->digits > BI_DIGITS) { bi_free(o); bi_too_long = true; ok = false; }
     }
-    end();
+    else if(ok) {                                       /* 27 decimals of it */
+        for(int i = 0; i < 3; i++) mul_small(r.n, BASE);
+        if(!fail) { int neg = r.n->neg; divide(r.n, NULL, r.n, r.d); r.n->neg = neg; }
+        o->d = dbl(r.n) * 1e-27;
+        ok = !fail && fabs(o->d) > 1e-9 && fabs(o->d) < 1e100;
+    }
+    free(pool);
+    pool = NULL;
     return ok;
 }
 
-static void keep_at(int i)
-{
-    kept_t *k = &kept[i];
-    kept_free(k);
-    k->d = malloc(sizeof(uint32_t) * (last.nn + last.nd));
-    if(!k->d) return;
-    memcpy(k->d, last.d, sizeof(uint32_t) * (last.nn + last.nd));
-    k->nn = last.nn; k->nd = last.nd; k->neg = last.neg;
-    k->at = slot(i)->d;
-}
-void bi_keep(void)
-{
-    if(!last.d) return;
-    keep_at(29);
-    if(last_var >= 0) keep_at(last_var);
-}
-void bi_drop(void) { kept_free(&kept[29]); }
+void bi_free(bi_out_t *o) { free(o->num); o->num = NULL; }
 
-void bi_set_ans(char const *digits)
+static int digits_of(char const **s)
 {
-    if(!begin()) return;
-    p = digits;
-    rat_t r = rtmp();
-    term(r);                    /* a whole number, or num/den */
-    if(!fail && !*p && kept_set(&last, r.n, r.d, 0)) { last_var = -1; keep_at(29); }
-    end();
+    if(**s < '0' || **s > '9') ++*s;                    /* the sign */
+    return (int)strlen(*s);
 }
 
-//--- Prime factors ----------------------------------------------------------------
+void bi_set_ans(char const *s)
+{
+    bi_drop();
+    char const *t = s;
+    int len = digits_of(&t), n = (len + 8) / 9;
+    if(!len || n > MAXLIMBS || !(kept.d = malloc(n * sizeof kept.d[0]))) return;
+    kept.n = n;
+    kept.neg = t != s;
+    kept.at = ev_ans.d;
+    memset(kept.d, 0, n * sizeof kept.d[0]);
+    for(int i = len - 1; i >= 0; i--, t++) kept.d[i / 9] = kept.d[i / 9] * 10 + (*t - '0');
+}
+
+/* the ten digits and the power, as numfmt.c writes them */
+void bi_sci(char const *s, char *out, int size)
+{
+    char const *t = s;
+    int x = digits_of(&t) - 1, l = 9;
+    uint64_t m = 0;
+    for(int i = 0; i < 11; i++) m = m * 10 + (i <= x ? t[i] - '0' : 0);
+    m = (m + 5) / 10;
+    if(m >= 10000000000ULL) { m /= 10; x++; }
+    char f[12], e[12];
+    snprintf(f, sizeof f, "%09u", (unsigned)(m % BASE));
+    while(l > 0 && f[l - 1] == '0') l--;
+    f[l] = 0;
+    snprintf(out, size, "%s%u%s%s\xe6\xfc\xe6\xfd", t != s ? "\x87" : "", (unsigned)(m / BASE), l ? "." : "", f);
+    snprintf(e, sizeof e, "%02d", x);
+    int k = (int)strlen(out);
+    for(char const *q = e; *q && k + 3 <= size; q++) { out[k++] = (char)0xE5; out[k++] = (char)(0xC0 + *q - '0'); out[k] = 0; }
+}
+
+//--- Prime factors (FORMAT > Prime Factorization on a number past Casio's 999999999) ---
+
+/* a mod f (below 10^9), a stays as it is: div_limbs() without the quotient */
+static uint32_t mod_small(big_t const *a, uint32_t by)
+{
+    int b = 31 - __builtin_clz(by);
+    uint32_t inv = (uint32_t)((1ull << (31 + b)) / by), r = 0;
+    for(int i = a->n; --i >= 0; ) {
+        uint64_t c = (uint64_t)r * BASE + a->d[i];
+        r = (uint32_t)c - (uint32_t)((uint64_t)(uint32_t)(c >> b) * inv >> 31) * by;
+        while(r >= by) r -= by;
+    }
+    tick(a->n + 8);
+    return r;
+}
 
 /* arithmetic mod an odd m < 2^63, in Montgomery's form (no 128-bit type on the calculator) */
 static uint64_t mg_m, mg_i, mg_r2;      /* m, -1/m mod 2^64, 2^128 mod m */
@@ -957,8 +835,18 @@ static bool prime64(uint64_t n)
     }
     return true;
 }
-static uint64_t gcd_u64(uint64_t a, uint64_t b) { while(b) { uint64_t t = a % b; a = b; b = t; } return a; }
-/* a factor of the composite n (Pollard's rho, Brent's form) */
+/* Stein's: shifts and subtractions, as there is no 64-bit division. b is odd */
+static uint64_t gcd_odd(uint64_t a, uint64_t b)
+{
+    if(!a) return b;
+    while(1) {
+        while(!(a & 1)) a >>= 1;
+        if(a == b) return a;
+        if(a < b) { uint64_t t = a; a = b; b = t; }
+        a -= b;
+    }
+}
+/* a factor of the odd composite n (Pollard's rho, Brent's form); 0: AC */
 static uint64_t rho(uint64_t n)
 {
     mg_set(n);
@@ -967,19 +855,22 @@ static uint64_t rho(uint64_t n)
         for(int r = 1; g == 1; r *= 2) {
             x = y;
             for(int i = 0; i < r; i++) { y = mg_mul(y, y) + c; if(y >= n) y -= n; }
+            tick(4 * r);
             for(int k = 0; k < r && g == 1; k += 64) {
                 ys = y;
                 for(int i = 0; i < 64 && i < r - k; i++) {
                     y = mg_mul(y, y) + c; if(y >= n) y -= n;
                     q = mg_mul(q, x > y ? x - y : y - x);
                 }
-                g = gcd_u64(q, n);
+                g = gcd_odd(q, n);
+                tick(1000);
+                if(fail) return 0;
             }
         }
         if(g == n)
             do {
                 ys = mg_mul(ys, ys) + c; if(ys >= n) ys -= n;
-                g = gcd_u64(x > ys ? x - ys : ys - x, n);
+                g = gcd_odd(x > ys ? x - ys : ys - x, n);
             } while(g == 1);
         if(g != n) return g;
     }
@@ -1029,11 +920,12 @@ static void put(out_t *o, char const *f, int k)
     }
     o->s[o->n] = 0;
 }
-static void put_u64(out_t *o, uint64_t f, int k)
+static void put_big(out_t *o, big_t const *a, int k)
 {
-    char t[24];
-    snprintf(t, sizeof t, "%llu", (unsigned long long)f);
-    put(o, t, k);
+    char *t = text(a);
+    if(t) put(o, t, k);
+    else fail = 1;
+    free(t);
 }
 
 #define TRIAL 60000                     /* the trial divisors: what is left of a shorter number is split below */
@@ -1041,48 +933,54 @@ static void put_u64(out_t *o, uint64_t f, int k)
 char *bi_factors(char const *digits, bool *rest)
 {
     *rest = false;
-    if(!begin()) return NULL;
-    p = digits;
-    rat_t r = rtmp();
-    unary(r);
-    big_t *a = r.n;
-    if(fail || *p || !whole(r) || a->neg || a->n == 0 || is_one(a)) { end(); return NULL; }
+    int len = (int)strlen(digits);
+    if(len > BI_DIGITS || (int)strspn(digits, "0123456789") != len || !begin()) return NULL;
+    big_t *a = tmp(), *t = tmp();
+    a->n = (len + 8) / 9;
+    memset(a->d, 0, a->n * sizeof a->d[0]);
+    for(int i = len - 1; i >= 0; i--, digits++) a->d[i / 9] = a->d[i / 9] * 10 + (*digits - '0');
+    trim(a);
+    if(!a->n || is_one(a)) fail = 1;
     out_t o = { 0 };
     for(uint32_t f = 2; f < TRIAL && !is_one(a) && !fail; f += f == 2 ? 1 : 2) {
         if(f > 7 && (f % 3 == 0 || f % 5 == 0 || f % 7 == 0)) continue;
-        if(a->n == 1 && (uint64_t)f * f > a->d[0]) break;               /* what is left is prime */
+        if(a->n == 1 && f * f > a->d[0]) break;                 /* what is left is prime */
         int k = 0;
-        while(mod_small(a, f) == 0) { div_small(a, f); k++; }
-        if(k) put_u64(&o, f, k);
+        while(!fail && mod_small(a, f) == 0) { div_small(a, f); k++; }
+        if(k) { set_u(t, f); put_big(&o, t, k); }
     }
-    if(!is_one(a) && a->n <= 2) {                       /* below 10^18: all of it, smallest first */
+    uint64_t all = 1ull << 63;
+    if(a->n < 3 || (a->n == 3 && a->d[2] < 10)) {
+        all = 0;
+        for(int i = a->n - 1; i >= 0; i--) all = all * BASE + a->d[i];
+    }
+    if(!is_one(a) && !(all >> 63) && !fail) {           /* below 2^63: all of it, smallest first */
         uint64_t st[16], pr[16];
         int ns = 0, np = 0;
-        st[ns++] = a->d[0] + (a->n > 1 ? (uint64_t)a->d[1] * BASE : 0);
-        while(ns) {
+        st[ns++] = all;
+        while(ns && !fail) {
             uint64_t v = st[--ns];
             if(v < (uint64_t)TRIAL * TRIAL || prime64(v)) { pr[np++] = v; continue; }
             uint64_t g = rho(v);
-            st[ns++] = g; st[ns++] = v / g;
+            if(g) { st[ns++] = g; st[ns++] = v / g; }
         }
         for(int i = 1; i < np; i++)
-            for(int j = i; j > 0 && pr[j] < pr[j - 1]; j--) { uint64_t t = pr[j]; pr[j] = pr[j - 1]; pr[j - 1] = t; }
+            for(int j = i; j > 0 && pr[j] < pr[j - 1]; j--) { uint64_t u = pr[j]; pr[j] = pr[j - 1]; pr[j - 1] = u; }
         for(int i = 0; i < np; ) {
             int k = 1;
             while(i + k < np && pr[i + k] == pr[i]) k++;
-            put_u64(&o, pr[i], k);
+            set_u(t, pr[i]);
+            put_big(&o, t, k);
             i += k;
         }
     }
     else if(!is_one(a) && !fail) {
         *rest = a->n > 12 || !prime_big(a);             /* (the test of a longer number takes too long) */
-        char *t = text(a);
-        if(t) put(&o, t, 1);
-        else fail = 1;
-        free(t);
+        if(!fail) put_big(&o, a, 1);
     }
     bool bad = fail;
-    end();
+    free(pool);
+    pool = NULL;
     if(bad) { free(o.s); return NULL; }
     return o.s;
 }

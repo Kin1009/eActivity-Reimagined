@@ -140,8 +140,8 @@ static void line_row(int kind, int i, char *s)
         }
     }
     else if(kind == KIND_LIST) {
-        if(i == VARS_ANS) strcpy(s, "List Ans: ");
-        else snprintf(s, LINE_MAX, "List %d: ", i + 1);
+        if(i == VARS_ANS) strcpy(s, LANG_RAW("List Ans: "));
+        else snprintf(s, LINE_MAX, LANG_RAW("List %d: "), i + 1);    /* (the OS has it so in every language) */
         if(vars_list_len(i)) {
             append(s, "{");
             elements(s, vars_list_data(i), vars_list_len(i));
@@ -171,7 +171,7 @@ static void line_row(int kind, int i, char *s)
         while(k < at) {
             last = k;
             unsigned char c = s[k];
-            k += (c == 0x7F || (c >= 0xE5 && c <= 0xE7)) ? 2 : 1;
+            k += (c == 0x7F || (c >= 0xE5 && c <= 0xE9)) ? 2 : 1;
         }
         s[at = last] = 0;
     }
@@ -222,35 +222,6 @@ static void insert(cursor_t *c, int kind, int i)
 
 //--- The list -----------------------------------------------------------------------
 
-/* popup.c's badges stop at E. F-S, cut from the real Alpha list: rows 2-19
-   of the 24 x 22 badge, bit 23 the left column, set = black on a plain row */
-static uint32_t const more_badges[14][18] = {
-    {0x003c00,0x00ff00,0x03ffc0,0x0700e0,0x0700e0,0x0f3ff0,0x0f3ff0,0x1f3ff8,0x1f01f8,0x1f01f8,0x1f3ff8,0x0f3ff0,0x0f3ff0,0x073fe0,0x073fe0,0x03ffc0,0x00ff00,0x003c00},   /* F */
-    {0x003c00,0x00ff00,0x03ffc0,0x07c1e0,0x0780e0,0x0f1cf0,0x0f3ff0,0x1f3ff8,0x1f30f8,0x1f30f8,0x1f3cf8,0x0f3cf0,0x0f1cf0,0x0780e0,0x07c1e0,0x03ffc0,0x00ff00,0x003c00},   /* G */
-    {0x003c00,0x00ff00,0x03ffc0,0x073ce0,0x073ce0,0x0f3cf0,0x0f3cf0,0x1f3cf8,0x1f00f8,0x1f00f8,0x1f3cf8,0x0f3cf0,0x0f3cf0,0x073ce0,0x073ce0,0x03ffc0,0x00ff00,0x003c00},   /* H */
-    {0x003c00,0x00ff00,0x03ffc0,0x0781e0,0x0781e0,0x0fe7f0,0x0fe7f0,0x1fe7f8,0x1fe7f8,0x1fe7f8,0x1fe7f8,0x0fe7f0,0x0fe7f0,0x0781e0,0x0781e0,0x03ffc0,0x00ff00,0x003c00},   /* I */
-    {0x003c00,0x00ff00,0x03ffc0,0x07f9e0,0x07f9e0,0x0ff9f0,0x0ff9f0,0x1ff9f8,0x1ff9f8,0x1ff9f8,0x1ff9f8,0x0ff9f0,0x0f31f0,0x0703e0,0x0787e0,0x03ffc0,0x00ff00,0x003c00},   /* J */
-    {0x003c00,0x00ff00,0x03ffc0,0x073ce0,0x0738e0,0x0f39f0,0x0f31f0,0x1f23f8,0x1f07f8,0x1f03f8,0x1f11f8,0x0f39f0,0x0f38f0,0x073ce0,0x073ce0,0x03ffc0,0x00ff00,0x003c00},   /* K */
-    {0x003c00,0x00ff00,0x03ffc0,0x073fe0,0x073fe0,0x0f3ff0,0x0f3ff0,0x1f3ff8,0x1f3ff8,0x1f3ff8,0x1f3ff8,0x0f3ff0,0x0f3ff0,0x0700e0,0x0700e0,0x03ffc0,0x00ff00,0x003c00},   /* L */
-    {0x003c00,0x00ff00,0x03ffc0,0x067e60,0x067e60,0x0e3c70,0x0e3c70,0x1e1878,0x1e0078,0x1e4278,0x1e4278,0x0e6670,0x0e6670,0x066660,0x067e60,0x03ffc0,0x00ff00,0x003c00},   /* M */
-    {0x003c00,0x00ff00,0x03ffc0,0x073ce0,0x071ce0,0x0f1cf0,0x0f0cf0,0x1f0cf8,0x1f24f8,0x1f24f8,0x1f30f8,0x0f30f0,0x0f38f0,0x0738e0,0x073ce0,0x03ffc0,0x00ff00,0x003c00},   /* N */
-    {0x003c00,0x00ff00,0x03ffc0,0x0781e0,0x0700e0,0x0e3c70,0x0e7e70,0x1e7e78,0x1e7e78,0x1e7e78,0x1e7e78,0x0e7e70,0x0e3c70,0x0700e0,0x0781e0,0x03ffc0,0x00ff00,0x003c00},   /* O */
-    {0x003c00,0x00ff00,0x03ffc0,0x0701e0,0x0700e0,0x0f3c70,0x0f3e70,0x1f3e78,0x1f3c78,0x1f00f8,0x1f01f8,0x0f3ff0,0x0f3ff0,0x073fe0,0x073fe0,0x03ffc0,0x00ff00,0x003c00},   /* P */
-    {0x003c00,0x00ff00,0x03ffc0,0x0781e0,0x0700e0,0x0e3c70,0x0e7e70,0x1e7e78,0x1e7e78,0x1e7278,0x1e7278,0x0e3870,0x0f00f0,0x078460,0x07fe60,0x03ffc0,0x00ff00,0x003c00},   /* Q */
-    {0x003c00,0x00ff00,0x03ffc0,0x0701e0,0x0700e0,0x0f3c70,0x0f3e70,0x1f3e78,0x1f3c78,0x1f00f8,0x1f01f8,0x0f3cf0,0x0f3cf0,0x073e60,0x073e60,0x03ffc0,0x00ff00,0x003c00},   /* R */
-    {0x003c00,0x00ff00,0x03ffc0,0x07c1e0,0x0780e0,0x0f1cf0,0x0f3ff0,0x1f1ff8,0x1f83f8,0x1fc1f8,0x1ff8f8,0x0ffcf0,0x0f38f0,0x0701e0,0x0783e0,0x03ffc0,0x00ff00,0x003c00},   /* S */
-};
-
-static void row_badge(int y, int i, bool sel)
-{
-    if(i < 15) { popup_badge(40, y - 2, i, sel); return; }
-    if(popup_num_dx()) return;
-    for(int r = 0; r < 18; r++)
-        for(int x = 0; x < 24; x++)
-            if(more_badges[i - 15][r] >> (23 - x) & 1)
-                gint_vram[DWIDTH * (OS_Y + y + r) + OS_X + 40 + x] = sel ? OS_WHITE : OS_BLACK;
-}
-
 enum { KIND_TOP = -1 };     /* the five kinds themselves */
 bool varmenu_letters;
 static char const *const kind_names[5] = { "Alpha", "Function", "Vector", "Matrix", "List" };
@@ -282,7 +253,7 @@ static void list_draw(int kind, int sel, int top, void (*behind)(void))
         bool s = i == sel;
         popup_row(y, s, i + 1 != sel && k < 4, false);
         if(k == 0 && !s) popup_row(y - 25, false, true, false);    /* the line above */
-        row_badge(y, i, s);
+        popup_badge(40, y - 2, i, s);
         uint16_t fg = s ? OS_WHITE : OS_BLACK;
         char text[LINE_MAX + 4], value[96] = "";
         if(kind == KIND_TOP) {
@@ -306,12 +277,6 @@ static void list_draw(int kind, int sel, int top, void (*behind)(void))
     dupdate();
 }
 
-/* The option letter keys: A-L as they are, then M-S (typed after ALPHA) */
-static int const letter_keys[19] = {
-    K_XTT, K_FRAC, K_SQRT, K_POW, K_SQUARE, K_EXP, K_COMMA, K_SIN, K_COS, K_TAN, K_LPAR, K_RPAR,
-    K_7, K_8, K_9, K_4, K_5, K_6, K_MUL,
-};
-
 enum { LIST_BACK = -1, LIST_LEAVE = -2 };
 
 /* One level of the menu with row sel lit: the row picked, or LIST_* */
@@ -329,19 +294,14 @@ static int list_run(int kind, int sel, void (*behind)(void))
         again = true;
         int k = key_wait();
         if(k == K_ALPHA) { alpha = !alpha; continue; }
-        if(k == K_UP) sel = (sel + n - 1) % n;
-        else if(k == K_DOWN) sel = (sel + 1) % n;
+        if(k == K_UP) sel = list_step(k, sel, n);
+        else if(k == K_DOWN) sel = list_step(k, sel, n);
         else if(k == K_OK || k == K_EXE || (k == K_RIGHT && kind == KIND_TOP)) picked = sel;
         else if(k == K_BACK || k == K_LEFT) picked = LIST_BACK;
         else if(k == K_AC || k == K_VARIABLE) picked = LIST_LEAVE;      /* V110AUDITMATHS (measured): VARIABLE leaves it, TOOLS does nothing */
         else {
-            static int const digit[10] = { K_1, K_2, K_3, K_4, K_5, K_6, K_7, K_8, K_9, K_0 };
-            int i = -1;
-            for(int l = 0; !alpha && l < 10; l++)
-                if(digit[l] == k) i = l;
-            for(int l = 0; l < (alpha ? 19 : 12); l++)
-                if(letter_keys[l] == k) i = 10 + l;
-            if(i >= 0 && i < n) picked = i;
+            int i = popup_pick(k, n, alpha);
+            if(i >= 0) picked = i;
         }
         alpha = false;
     }

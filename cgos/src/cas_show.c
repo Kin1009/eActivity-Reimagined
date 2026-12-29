@@ -70,7 +70,7 @@ static cx ln_joined(cx a)
         in[i] = in[i] && c_cmp(rest[i], rest[first]) == 0;
         if(!in[i]) continue;
         cnt++;
-        c_rational(coef[i], &p, &q);
+        if(!c_rational(coef[i], &p, &q) || !q) return 0;
         int64_t x = D, y = q;
         while(y) { int64_t m = x % y; x = y; y = m; }
         if(D / x > 1000 / q) return 0;
@@ -80,11 +80,12 @@ static cx ln_joined(cx a)
     for(int i = 0; i < n; i++) {
         if(!in[i]) continue;
         c_rational(coef[i], &p, &q);
-        K[i] = p * (D / q);
+        if(__builtin_mul_overflow(p, D / q, &K[i])) return 0;
         int64_t x = g, y = K[i] < 0 ? -K[i] : K[i];
         while(y) { int64_t m = x % y; x = y; y = m; }
         g = x;
     }
+    if(!g) return 0;                /* V200CRASH: every coefficient 0: it divided by it */
     int64_t P = 1, Q = 1;
     for(int i = 0; i < n; i++) {
         if(!in[i]) continue;
@@ -104,6 +105,7 @@ static cx ln_joined(cx a)
 }
 
 extern bool cas_show_lower;
+bool cas_row_lower;                     /* CRITCALCFIX (cas.h) */
 static void put_sym(int s)
 {
     static char const *const names[S_F0 - 26] = {
@@ -117,7 +119,8 @@ static void put_sym(int s)
     }
     if(s >= S_F0) { str(cas_slot_name[s - S_F0] ? cas_slot_name[s - S_F0] : "?"); return; }
     /* UX4: the Formula Solver: G typed for g is shown as g (X stays: x is a letter of its own) */
-    if(s < 26) { char t[2] = { (char)((cas_show_lower && s != 'X' - 'A' ? 'a' : 'A') + s), 0 }; str(t); }
+    if(s < 26 && cas_row_lower) { char t[2] = { cas_letter(s), 0 }; str(t); }
+    else if(s < 26) { char t[2] = { (char)((cas_show_lower && s != 'X' - 'A' ? 'a' : 'A') + s), 0 }; str(t); }
     else str(names[s - 26]);
 }
 bool cas_show_lower;
@@ -138,7 +141,7 @@ static int degree(cx t, int s)
 {
     int64_t n;
     if(is_sym(t, s)) return 1;
-    if(c_type(t) == C_POW && is_sym(c_arg(t, 0), s) && c_integer(c_arg(t, 1), &n)) return (int)n;
+    if(c_type(t) == C_POW && is_sym(c_arg(t, 0), s) && c_integer(c_arg(t, 1), &n)) return n > 1000000 ? 1000000 : n < -1000000 ? -1000000 : (int)n;    /* (only its order: V200CRASH) */
     if(c_type(t) == C_MUL) {
         int d = 0;
         for(int i = 0; i < c_n(t); i++) d += degree(c_arg(t, i), s);
@@ -171,7 +174,7 @@ static int split(cx t, int *sign, int64_t *p, int64_t *q, cx *f, int max)
         for(; i < c_n(t) && n < max; i++) f[n++] = c_arg(t, i);
     }
     else f[n++] = t;
-    if(*p < 0) { *sign = -1; *p = -*p; }
+    if(*p < 0) { *sign = -1; *p = (int64_t)-(uint64_t)*p; }
     return n;
 }
 
@@ -259,7 +262,7 @@ static void put_pow(cx b, cx e)
             return;
         }
     }
-    bool in = cas_edx && cas_edx() && c_type(b) == C_FN && c_type(c_arg(b, 0)) != C_SYM && (c_kind(b) == F_SIN || c_kind(b) == F_COS || c_kind(b) == F_TAN);
+    bool in = ((cas_edx && cas_edx()) || (cas_gcse && cas_gcse())) && c_type(b) == C_FN && c_type(c_arg(b, 0)) != C_SYM && (c_kind(b) == F_SIN || c_kind(b) == F_COS || c_kind(b) == F_TAN);
     if(plain_base(b) && !in) show(b);
     else { str("("); show(b); str(")"); }
     m2_insert_template(C, IT_POW);
@@ -406,7 +409,7 @@ static void put_product_rt(int64_t k, cx *f, int n, recip_t const *rt, int nrt)
     int64_t rad = 1;
     for(int i = 0; i < n; i++)
         if(c_type(f[i]) == C_POW && c_rational(c_arg(f[i], 0), &bp, &bq) && c_rational(c_arg(f[i], 1), &p, &q)
-           && p == 1 && q == 2 && bq == 1 && rad < 1000000) { rad *= bp; f[i] = 0; }
+           && p == 1 && q == 2 && bq == 1 && rad < 1000000 && !__builtin_mul_overflow(rad, bp, &p)) { rad = p; f[i] = 0; }
     if(rad > 1) { m2_insert_sqrt(C); put_int(rad); m2_right(C); }
     /* and so are cube roots and on, when there are two or more: 2x the cube root of 15, not of 3 times of 5 */
     for(int ix = 3; ix <= 6 && !cas_show_asis; ix++) {

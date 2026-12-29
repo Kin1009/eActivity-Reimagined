@@ -4,6 +4,10 @@
    optimised so too. Nothing before that reads a literal of theirs; this file and inflate.c are not among them. (In the simulator and the giac build the text is as is.) */
 #include "inflate.h"
 #include "coldstr.h"
+#include "parts.h"
+#ifdef CG_COLD
+#include "../../lib/codemap.h"
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -24,6 +28,7 @@ int cold_unpack(void)
 #endif
 }
 
+uint8_t late_quiet;
 #if defined CG_COLD || defined CG_LATE_TEST
 static late_t const *there, *at_work;       /* of the packs that share the area: the one in it, the one whose code runs */
 #ifdef CG_LATE_TEST
@@ -31,6 +36,7 @@ void late_unpack(late_t const *p, late_t const *over);      /* (tests/latetest.p
 #else
 static void late_unpack(late_t const *p, late_t const *over)
 {
+    if(!p->z) { part_need(p); return; }         /* (a part: its file, parts.h) */
     if(over) *over->done = 0;
     *p->done = zinflate_late(p->ram, p->len, p->z, p->zlen) == p->len;      /* (coldlink.py checked the stream) */
     /* code: out of the data cache to the memory, then what the instruction cache has of the pack before it is dropped */
@@ -42,6 +48,7 @@ static void late_unpack(late_t const *p, late_t const *over)
 }
 uint8_t *late_copy(late_t const *p)
 {
+    if(!p->z) return NULL;                  /* (a part is opened, not copied) */
     int n = p->code - p->ram;               /* the constants only; the decoder stops up to a whole match before its end */
     if(n < p->len) n += 258;
     if(n > p->len) n = p->len;
@@ -56,17 +63,19 @@ static void late_put(late_t const *p)
     if(p->share) there = p;
     if(!*p->done) late_unpack(p, over);
 }
-late_t const *late_enter(late_t const *p)
+late_in_t late_enter(late_t const *p)
 {
-    late_t const *was = at_work;
-    if(!p) return was;
+    late_in_t in = { at_work, NULL };
+    if(!p) return in;
     if(p->share) at_work = p;
     late_put(p);
-    return was;
+    if(part_uses(p, 1)) in.part = p;
+    return in;
 }
-void late_leave(late_t const **was)
+void late_leave(late_in_t *in)
 {
-    at_work = *was;
+    if(in->part) part_uses(in->part, -1);
+    at_work = in->was;
     if(at_work) late_put(at_work);
 }
 char const *late_text(char const *s)
@@ -77,4 +86,27 @@ char const *late_text(char const *s)
     strncpy(t[k], s, sizeof t[0] - 1);
     return t[k];
 }
+#endif
+
+#ifdef CG_COLD
+void late_step(void)
+{
+    extern late_t const *const late_list[];
+    static int at;
+    late_t const *p = late_list[at++];
+    if(!p) late_quiet = 1;
+    else if(!*p->done) late_unpack(p, NULL);
+}
+void *packed_ram(uint32_t size)
+{
+    extern uint8_t const cold_z[], packed_end[];
+    uint32_t a = ((uint32_t)cold_z + 31) & ~31u, phys = cg_codemap_phys();
+    if(!phys || !late_quiet || ((uint32_t)packed_end & ~31u) - a < size) return NULL;
+    uint32_t p = a - 0x00300000 + phys;
+    for(uint32_t l = p | 0x80000000u; l < (p | 0x80000000u) + size; l += 32) __asm__ volatile("ocbp @%0" :: "r"(l) : "memory");
+    return (void *)(p | 0xa0000000u);
+}
+#else
+void late_step(void) { late_quiet = 1; }
+void *packed_ram(uint32_t size) { (void)size; return NULL; }
 #endif

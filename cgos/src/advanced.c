@@ -14,20 +14,19 @@ bool cg_advanced(void)
 }
 
 /* ADVANCED ENTRIES: each thing the Advanced tube adds goes here, one line, in the order the
-   Level setting should name them. The code that adds it asks cg_advanced(). Empty today. */
+   Level setting should name them. The code that adds it asks cg_advanced(). The first is giac's: not everybody has it */
 static adv_entry_t const adv_entries[] = {
-#if defined(CG_GIAC) && CG_GIAC
     { "giac commands" },        /* GIAC1: Catalog > Algebra > giac Command, giac(...) in Calculate (cas_cmd.c) */
-#endif
-    { NULL },       /* (the end; keeps the array from being empty) */
+    { NULL },
 };
+static adv_entry_t const *all(void) { return adv_entries + !giac_on(); }
 
 #ifdef M2_HOST
 /* tests/set2test.py: SIM_ADVTEST=1 lists one entry, to see the Level setting's line */
 static adv_entry_t const adv_test[] = { { "Test entry" }, { NULL } };
-static adv_entry_t const *list(void) { return getenv("SIM_ADVTEST") ? adv_test : adv_entries; }
+static adv_entry_t const *list(void) { return getenv("SIM_ADVTEST") ? adv_test : all(); }
 #else
-static adv_entry_t const *list(void) { return adv_entries; }
+static adv_entry_t const *list(void) { return all(); }
 #endif
 
 int adv_count(void)

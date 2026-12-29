@@ -1,6 +1,8 @@
 /* the setup forms of x_solve_stats.h's types (inside x_eqx.c's sforms[]) */
 #define VQ "None|P(A)|P(B)|P(C)|P(A or B)|P(A or B or C)|P(A given B)|P(B given A)|P(A given not B)|P(B given not A)" \
-    "|P(A given C)|P(C given A)|P(A given not C)|P(C given not A)|P(B given C)|P(C given B)|P(B given not C)|P(C given not B)"
+    "|P(A given C)|P(C given A)|P(A given not C)|P(C given not A)|P(B given C)|P(C given B)|P(B given not C)|P(C given not B)" \
+    "|P(not A)|P(not B)|P(not C)|P(not (A or B))|P(not (A or B or C))|P(not A given B)|P(not B given A)|P(not A given not B)|P(not B given not A)" \
+    "|P(not A given C)|P(not C given A)|P(not A given not C)|P(not C given not A)|P(not B given C)|P(not C given B)|P(not B given not C)|P(not C given not B)"
 #define NOREG "(no region)"
     [XS_VENN] = { "Venn Diagram", "Venn Diagram", 15, (field_t const[]){
         { "Only A=", F_EXPR, D_NONE, 1, "Each region as printed: a\nnumber, or its letter (p). Two\ncircles: leave C empty", NOREG },

@@ -231,7 +231,7 @@ mp_obj_t mp_obj_int_binary_op(mp_binary_op_t op, mp_obj_t lhs_in, mp_obj_t rhs_i
             case MP_BINARY_OP_INPLACE_FLOOR_DIVIDE: {
                 if (mpz_is_zero(zrhs)) {
                 zero_division_error:
-                    mp_raise_msg(&mp_type_ZeroDivisionError, MP_ERROR_TEXT("divide by zero"));
+                    mp_raise_msg(&mp_type_ZeroDivisionError, MP_ERROR_TEXT("division by zero"));
                 }
                 mpz_t rem;
                 mpz_init_zero(&rem);
@@ -351,7 +351,7 @@ mp_obj_t mp_obj_int_pow3(mp_obj_t base, mp_obj_t exponent,  mp_obj_t modulus) {
     if (!mp_obj_is_int(base) || !mp_obj_is_int(exponent) || !mp_obj_is_int(modulus)) {
         mp_raise_TypeError(MP_ERROR_TEXT("pow() with 3 arguments requires integers"));
     } else if (modulus == MP_OBJ_NEW_SMALL_INT(0)) {
-        mp_raise_ValueError(MP_ERROR_TEXT("divide by zero"));
+        mp_raise_ValueError(MP_ERROR_TEXT("division by zero"));
     } else {
         mp_obj_int_t *res_p = mp_obj_int_new_mpz();
 

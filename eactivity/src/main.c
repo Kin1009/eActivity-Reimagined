@@ -11,6 +11,9 @@
 #include "homesearch.h"
 #include "mytheme.h"
 #include "country.h"
+#include "memroom.h"
+#include "stall.h"
+#include "parts.h"
 
 bool os_full_screen;
 int os_backlight;
@@ -26,14 +29,26 @@ int home_place(void) { return 0; }       /* (keywait.c: HOME's lit tile over a l
 /* ... and HOME's search and New Theme's preview, which only HOME and System open */
 int home_open_app(int a) { (void)a; return 0; }
 void home_preview(void) { }
+/* ... and the Self-test, which System opens and which starts CG100+ again (selftest.h): never on in here */
+#include "selftest.h"
+#include "coldstr.h"
+static int32_t test_done = 1;
+late_t const late_test = { .done = &test_done };
+/* ... and Python 1.29, whose memory parts.c would give back */
+static int32_t py_done;
+late_t const late_pyplus = { .done = &py_done };
+int st_key(int ms) { (void)ms; return K_AC; }
+bool st_page(void) { return false; }
 
 int main(void)
 {
     cg_remote = false;
     if(!cg_init())
         return 1;
+    mem_start();                /* a malloc that would fail closes idle parts (memroom.c) */
     cg_tick_ms(OS_TICK_MS);
     elog_start();
+    stall_start();
     calc_load_settings();
     lang_start(settings_fresh);
     country_start(settings_fresh);  /* CATALOG in the country's order */
@@ -43,7 +58,7 @@ int main(void)
     assets_unpack_rest();       /* the apps' pictures: no HOME to wait for */
     if(backlight_init() && os_backlight > 0) backlight_set(os_backlight);
     batt_start();
-    usb_start();
+    link_watch(true);           /* the cable as it is now (usblink.c) */
     os_resume_app();            /* (reads the variables; what it says is for CG100+) */
     os_cur_app = OS_IN_EACT;    /* turned off here and started again: CG100+ comes back here */
     /* EACT is a separate add-in: CGOS owns its password lock, not this app. */

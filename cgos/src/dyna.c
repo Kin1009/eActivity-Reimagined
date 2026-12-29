@@ -84,7 +84,7 @@ static void formula(int f, char *t, int size)
     if(g->type == GT_EQ) snprintf(t, size, "Eq%d:%s", f + 1, a);
     else snprintf(t, size, g->type == GT_PARAM ? "%s%d=%s,%s" : "%s%d=%s", nm[g->type % 3], f + 1, a, b);
 }
-static int clen(char const *s) { uint8_t c = (uint8_t)*s; return (c == 0xE5 || c == 0xE6 || c == 0xE7 || c == 0x7F || c == 0xF7 || c == 0xF9) && s[1] ? 2 : 1; }
+static int clen(char const *s) { uint8_t c = (uint8_t)*s; return (c == 0xE5 || c == 0xE6 || c == 0xE7 || c == 0x7F || c == 0xF7 || c == 0xF9 || c == 0xE9) && s[1] ? 2 : 1; }
 
 /* (measured: no Norm1 and no list mark in it) */
 void dyna_status(void)
@@ -129,10 +129,9 @@ static void draw_setup(void)
     if(at < 0) top = 0;
     if(at >= 0 && at < top) top = at;
     if(at > top + ROWS - 1) top = at - ROWS + 1;
-    for(int k = 0; k < ROWS && top + k < n; k++) {
-        int i = top + k, y = 72 + 24 * k;
+    for(int i = top, y = 72; i < n && page_row(y, 24, 72, TO_TABS); i++, y += 24, page_row_end()) {
         bool lit = i + 1 == row;
-        if(i == nlet) { conic_pill(at_right(290), y, 89, "Execute", lit); break; }
+        if(i == nlet) { conic_pill(at_right(290), y, 89, "Execute", lit); page_row_end(); break; }
         uint16_t fg = lit ? OS_WHITE : OS_BLACK;
         if(lit) { bar(y); conic_mask(CM_PENCIL, at_right(362) - 362, y - 72, OS_WHITE); }
         snprintf(t, sizeof t, "%c=", m2_shown_letter('A' + let[i]));
@@ -276,11 +275,15 @@ static void curves(double v, bool locus)
 }
 
 static int turn;
-static void frame(int k)
+/* false: AC while the curves were worked out (V200STOP): a short tap too */
+static int frame_how;
+static bool frame(int k)
 {
     double v = value_at(k);
     memcpy(gint_vram, page, PAGE);
+    work_begin();
     curves(v, false);
+    if((frame_how = work_end())) return false;
     draw_label();
     if(gt_set.showeq) {
         char n[24], t[32];
@@ -289,6 +292,7 @@ static void frame(int k)
         gt_readout(4, at_bottom(198), RED, t);
     }
     if(!speed) gt_status_prompt("Use [\xe6\x90]/[\xe6\x91]keys.");
+    return true;
 }
 static void busy(void) { busy_draw(turn++); }
 
@@ -302,7 +306,7 @@ static bool wait_until(uint32_t t)
         if(left <= 0) return false;
         int k = key_wait_timeout(left > 200 ? 200 : left);
         if(stop_key(k)) { conic_go_home = k == K_HOME; return true; }
-        if(k < 0 && (int)(t - cg_ms()) > 0) { busy(); dupdate(); }
+        if(k < 0 && (int)(t - cg_ms()) > 0) { busy(); cg_update_rect(FR_X + at_right(354), FR_Y, FR_X + at_right(383), FR_Y + 22); }     /* V200POWER: the icon alone */
     }
 }
 
@@ -314,25 +318,21 @@ static void apply_settings(void)
 
 static void (*under)(void);
 static int steps, nfn;
-static bool stopped;
 /* Locus: every step's curve, under the grid and the axes (measured) */
 static void draw_locus(void)
 {
     uint32_t last = cg_ms();
     gt_nfn = nfn;
-    for(int k = 0; k < steps && !gt_syntax_hit && !stopped; k++) {
+    for(int k = 0; k < steps && !gt_syntax_hit && !work_stop(); k++) {
         curves(value_at(k), true);
-        if(cg_ms() - last < 250) continue;
+        if(cg_ms() - last < 250 || work_halted()) continue;
         memcpy(page, gint_vram, PAGE);
         under();
         popup_progress("One Moment Please", 1000 * (k + 1) / steps);
+        work_icon_keep();
         dupdate();
         memcpy(gint_vram, page, PAGE);
         last = cg_ms();
-#ifndef M2_HOST
-        keys_update();
-        stopped = key_down(K_AC) || os_off_asked();
-#endif
     }
     gt_nfn = 0;
 }
@@ -344,22 +344,29 @@ static void play(void)
     /* the page: the window alone, with Locus's curves */
     int n = steps;
     nfn = gt_nfn;
-    stopped = gt_syntax_hit = false;
+    gt_syntax_hit = false;
     gt_status_draw = dyna_status;
     if(set_v[SI_LOCUS]) gt_under_draw = draw_locus;
     gt_nfn = 0;
+    work_begin();
     gt_draw_bare();
     gt_nfn = nfn;
     gt_under_draw = NULL;
     gt_status_draw = NULL;
-    if(stopped) return;
+    int how = work_end();
+    if(how) { work_break(how, behind_error); return; }      /* (measured: over "One Moment Please", then Setup) */
     memcpy(page, gint_vram, PAGE);
     make_label();
     int k = 0, way = 1, trips = 0;
     uint32_t due = cg_ms();
     turn = 0;
+    bool shown = false;
     while(1) {
-        frame(k);
+        if(!frame(k)) {             /* (measured: "Break" before the first graph shows, only the way back once they play) */
+            if(!shown) work_break(frame_how, behind_error);
+            return;
+        }
+        shown = true;
         if(gt_syntax_hit) { popup_message("Syntax ERROR", NULL, behind_error); return; }
         if(!speed) {
             dupdate();
@@ -422,8 +429,8 @@ static void setup_tab(void)
         if(value && ((os_extras && field_popup_key(k)) || popup_value_key(k) > 0)) { edit_value(k); continue; }
         keypad_mod_clear();
         if(k == K_HOME) conic_go_home = true;
-        else if(k == K_UP) sel = (sel + n - 1) % n;
-        else if(k == K_DOWN) sel = (sel + 1) % n;
+        else if(k == K_UP) sel = list_step(k, sel, n);
+        else if(k == K_DOWN) sel = list_step(k, sel, n);
         else if(k == K_BACK || k == K_PREVTAB) gt_dyna_tab = 0;
         else if(k == K_NEXTTAB) execute();
         else if(k == K_RIGHT && !sel) pick_letter();       /* V110AUDITGRAPH (measured) */

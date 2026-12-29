@@ -218,6 +218,13 @@ static int cost(int item)
 
 //--- dates -------------------------------------------------------------------------------------
 
+/* CRITDATAFIX: printf's %.2f sends an exact half to the even digit (1157.625 to 1157.62), and a half worked out may sit a
+   few units of the last place under it: every amount on screen is rounded here first, so that all of them agree */
+double fin_round(double v, int places)
+{
+    double k = pow(10, places), a = floor(fabs(v) * k * (1 + 1e-13) + 0.5) / k;
+    return v < 0 ? -a : a;
+}
 int32_t fin_day(fdate_t d)
 {
     int y = d.y - (d.m < 3), m = (d.m + 9) % 12;

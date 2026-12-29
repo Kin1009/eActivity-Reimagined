@@ -25,6 +25,7 @@
 #include "settings.h"
 #include "osfont.h"
 #include "theme.h"
+#include "lines.h"
 #include "math2d.h"
 
 #include <math.h>
@@ -310,12 +311,39 @@ static void t_range(int f, double *lo, double *hi, double *pitch)
 /* (measured: drawing a parametric parabola turns the window's T from 0 .. 2π to -π .. π, for good) */
 void conic_window_for(int f)
 {
-    if((f == 24 || f == 25) && win[6] == 0 && fabs(win[7] - 2 * M_PI) < 1e-9) { win[6] = -M_PI; win[7] = M_PI; }
+    gt_t_follow(win + 6);
+    double pi = ev_angle == ANGLE_DEG ? 180 : ev_angle == ANGLE_GRA ? 200 : M_PI;
+    if((f == 24 || f == 25) && win[6] == 0 && fabs(win[7] - 2 * pi) < 1e-9) { win[6] = -pi; win[7] = pi; }
 }
 
+/* V200SMOOTH: the form being drawn, as gt.h's gt_ln_curve and gt_ln_param ask for it */
+static struct { int f, s; geo_t g; double const *c; } cu;
+static bool cu_y(double col, double *row) { double y; y_of(&cu.g, cu.s, gt_frac_x(col), &y); *row = frow(y); return true; }
+static bool cu_x(double row, double *col) { double x; x_of(&cu.g, cu.s, gt_frac_y(row), &x); *col = fcol(x); return true; }
+static bool cu_t(double t, double *x, double *y)
+{
+    if(!t_point(cu.f, &cu.g, cu.c, t, x, y)) return false;
+    *x = fcol(*x); *y = frow(*y);
+    return fabs(*x) < 1e9 && fabs(*y) < 1e9;
+}
+static int cu_side(double t) { return t_side(cu.f, cu.c, t); }
 static void curve(int f, double const *c, uint16_t col, int style)
 {
     geo_t g = geo_of(f, c);
+    if(ln_smooth() && !gt_set.plot_type) {
+        cu.f = f; cu.c = c; cu.g = g;
+        int w = draw_way(f);
+        double a, b, p;
+        t_range(f, &a, &b, &p);
+        if(w != DR_Y && w != DR_X) {
+            if(!(p > 0) || b < a || gt_ln_param(cu_t, cu_side, a, b, p, col, style)) return;
+        }
+        else {
+            bool done = true;
+            for(cu.s = 0; cu.s < branches(f); cu.s++) done = done && gt_ln_curve(w == DR_Y ? cu_y : cu_x, w == DR_X, col, style);
+            if(done) return;
+        }
+    }
     seg_col = col; seg_style = style;
     int way = draw_way(f);
     if(way == DR_Y) {
@@ -415,6 +443,10 @@ static double modify_old[4];
 
 static void line_draw(kline_t const *l, uint16_t c)
 {
+    int const b[4] = { PX0, PY0, PX1, PY1 };        /* V200SMOOTH */
+    double u = PX0 - 1, v = PX1 + 1;
+    if(l->vert ? ln_line(b, fcol(l->x), PY0 - 1, fcol(l->x), PY1 + 1, c, GT_NORMAL)
+       : ln_line(b, u, frow(l->y + l->m * (gt_frac_x(u) - l->x)), v, frow(l->y + l->m * (gt_frac_x(v) - l->x)), c, GT_NORMAL)) return;
     if(l->vert) { int x = col_of(fcol(l->x)); gt_curve_line(x, PY0, x, PY1, c); return; }
     double x0 = gt_col_x(PX0), x1 = gt_col_x(PX1);
     int r0 = row_of(frow(l->y + l->m * (x0 - l->x))), r1 = row_of(frow(l->y + l->m * (x1 - l->x)));
@@ -544,7 +576,8 @@ static void coords_beside(double x, double y)
     point_text(x, y, t, sizeof t);
     int cx = gt_sx(x), cy = gt_sy(y);
     int w = os_text_width(OSF_SMALL, t);
-    gt_graph_label(gt_beside(cx, 9, w), cy + 2, t);          /* (measured: always at the right, cut off at the edge) */
+    (void)w;
+    gt_point_label(cx, cy, t);          /* (measured: always at the right, cut off at the edge) */
 }
 
 static void name_right(char const *what)
@@ -1019,7 +1052,7 @@ void conic_graph_tab(void)
     while(!conic_go_home) {
         gt_graph_screen();
         dupdate();
-        int k = key_wait();
+        int k = work_left() ? K_BACK : key_wait();        /* V200STOP */
         if(k == K_HOME) { conic_go_home = true; break; }
         if(k == K_BACK || k == K_PREVTAB) break;
         if(k == K_TOOLS) {

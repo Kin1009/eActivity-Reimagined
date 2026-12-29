@@ -8,6 +8,7 @@
 #include "os.h"
 #include "keepscr.h"
 #include "elog.h"
+#include "offstyle.h"
 #include <string.h>
 
 #define KEEP_ADDR 0x8C7F4000u
@@ -93,6 +94,7 @@ typedef struct {
     uint16_t d[(KEEP_SIZE - 16) / 2];
 } keep_t;
 
+void *keep_spare(int size) { return elog_ram() && size <= (int)KEEP_SIZE ? (void *)(KEEP_ADDR | 0x20000000u) : NULL; }
 static keep_t *room(void) { return elog_ram() ? (keep_t *)(KEEP_ADDR | 0x20000000u) : NULL; }
 
 void keep_forget(void)
@@ -125,6 +127,7 @@ bool keep_show(int *place)
     for(uint32_t i = 0; i < n; i++) s = (s << 1 | s >> 31) ^ k->d[i];
     if(s + k->place != k->sum || !keep_unpack(k->d, (int)n, gint_vram, DWIDTH, DHEIGHT)) return false;
     *place = (int)k->place;
+    if(start_anim_on()) start_play(gint_vram);     /* V200ANIM: out of the black */
     __real_dupdate();                   /* (in the theme's colours already) */
     return true;
 }

@@ -79,9 +79,14 @@ uint16_t const *db_img(int id, int *w, int *h)
     uint16_t *px = malloc(2 * W * H);
     if(!idx || !px) { free(idx); free(px); return NULL; }
     if(zinflate_packed(idx, n, pics[id].lz, pics[id].size) != n) { free(idx); free(px); return NULL; }
-    for(int y = 0; y < H; y++) for(int x = 0; x < W; x++) {
-        int v = idx[y * stride + x / per] >> (8 - bpp - bpp * (x % per)) & ((1 << bpp) - 1);
-        px[y * W + x] = pics[id].pal[v];
+    uint16_t const *pal = pics[id].pal;         /* (V103PERF: a byte of the row at a time: it was two divisions a pixel) */
+    uint16_t *o = px;
+    for(int y = 0; y < H; y++) {
+        uint8_t const *s = idx + y * stride;
+        for(int x = W; x > 0; x -= per) {
+            uint32_t b = (uint32_t)*s++ << 24;
+            for(int k = x < per ? x : per; k > 0; k--, b <<= bpp) *o++ = pal[b >> (32 - bpp)];
+        }
     }
     free(idx);
     unpacked[id] = px;

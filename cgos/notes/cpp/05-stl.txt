@@ -1,0 +1,190 @@
+# STL library | Thư viện STL
+== vector | vector
+k: stl vector push back erase unique mang dong
+@en
+An array that grows: push_back, pop_back, size, back. erase(unique(...)) after sort removes repeats.
+> The default list. Adding at the end is O(1), inserting in the middle O(n).
+@vi
+Mảng co giãn: push_back, pop_back, size, back. erase(unique(...)) sau sort để bỏ trùng.
+> Danh sách hay dùng nhất. Thêm cuối O(1), chèn giữa O(n).
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  vector<int> v = {5, 2, 5, 1};
+  v.push_back(2);
+  sort(v.begin(), v.end());
+  v.erase(unique(v.begin(), v.end()),
+          v.end());
+  for (int x : v) cout << x;
+  cout << ' ' << v.size();
+}
+@out
+125 3
+== pair, struct | pair, struct
+k: pair struct tuple record cau truc ban ghi
+@en
+pair holds two values and compares first, then second. struct groups any fields you name.
+> A score with a name, a point, an edge with its weight.
+@vi
+pair chứa hai giá trị, so sánh first trước rồi đến second. struct gom các trường tùy đặt tên.
+> Điểm kèm tên, điểm trên mặt phẳng, cạnh kèm trọng số.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+struct Edge { int u, v, w; };
+int main() {
+  pair<int, int> a = {2, 9};
+  pair<int, int> b = {3, 1};
+  Edge e = {1, 2, 7};
+  cout << (a < b) << ' ' << e.w;
+}
+@out
+1 7
+== stack | Ngăn xếp
+k: stack lifo brackets ngan xep dau ngoac
+@en
+Last in, first out: push, top, pop.
+> Matching brackets, undo, turning recursion into a loop.
+@vi
+Vào sau ra trước: push, top, pop.
+> Kiểm tra dấu ngoặc, hoàn tác, khử đệ quy.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  string s = "([()])";
+  stack<char> st;
+  bool ok = true;
+  for (char c : s) {
+    if (c == '(' || c == '[')
+      st.push(c);
+    else if (st.empty() ||
+             st.top() !=
+             (c == ')' ? '(' : '['))
+      ok = false;
+    else st.pop();
+  }
+  cout << (ok && st.empty());
+}
+@out
+1
+== queue, deque | Hàng đợi
+k: queue deque fifo hang doi hai dau
+@en
+queue is first in, first out: push, front, pop. deque adds and removes at both ends.
+> Breadth first search, waiting lines, sliding windows.
+@vi
+queue vào trước ra trước: push, front, pop. deque thêm, bớt ở cả hai đầu.
+> Duyệt theo chiều rộng, xếp hàng, cửa sổ trượt.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  queue<int> q;
+  deque<int> d;
+  for (int i = 1; i <= 3; i++)
+    q.push(i);
+  cout << q.front();
+  q.pop();
+  cout << q.front() << ' ';
+  d.push_back(2);
+  d.push_front(1);
+  cout << d.front() << d.back();
+}
+@out
+12 12
+== priority_queue | Hàng đợi ưu tiên
+k: priority queue heap largest smallest hang doi uu tien dong
+@en
+A heap: push and pop in O(log n), top is the largest. greater<> makes the smallest come first.
+> Always taking the best item: merging ropes, Dijkstra, the k largest.
+@vi
+Đống: thêm, lấy trong O(log n), top là lớn nhất. greater<> để nhỏ nhất đứng đầu.
+> Luôn lấy phần tử tốt nhất: nối dây, Dijkstra, k số lớn nhất.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  // join ropes, cost = new length
+  priority_queue<long long,
+    vector<long long>, greater<>> q;
+  for (int x : {4, 3, 2, 6})
+    q.push(x);
+  long long cost = 0;
+  while (q.size() > 1) {
+    long long a = q.top(); q.pop();
+    long long b = q.top(); q.pop();
+    cost += a + b;
+    q.push(a + b);
+  }
+  cout << cost;
+}
+@out
+29
+== set, multiset | set, multiset
+k: set multiset sorted unique tap hop
+@en
+A sorted collection: insert, erase, find, count in O(log n). set keeps each value once, multiset keeps repeats.
+> The smallest or largest while things are added and removed.
+@vi
+Tập luôn sắp xếp: insert, erase, find, count trong O(log n). set giữ mỗi giá trị một lần, multiset giữ cả trùng.
+> Lấy min, max khi phần tử thêm bớt liên tục.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  set<int> s = {5, 1, 5, 9};
+  multiset<int> m = {5, 1, 5, 9};
+  s.erase(1);
+  m.erase(m.find(5));   // one copy
+  cout << s.size() << ' '
+       << *s.begin()
+       << ' ' << m.count(5) << ' '
+       << *s.lower_bound(6);
+}
+@out
+2 5 1 9
+== map | map, unordered_map
+k: map unordered map dictionary count frequency hash anh xa dem tan suat bang bam
+@en
+map stores key and value pairs, sorted by key, O(log n). unordered_map is a hash table, O(1) on average.
+> Counting words or large values.
+@vi
+map lưu cặp khóa - giá trị, sắp theo khóa, O(log n). unordered_map là bảng băm, trung bình O(1).
+> Đếm số lần xuất hiện của từ hoặc số lớn.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  map<string, int> c;
+  for (string w : {"b", "a", "b"})
+    c[w]++;
+  for (auto &[w, n] : c)
+    cout << w << n << ' ';
+}
+@out
+a1 b2 
+== STL algorithms | Thuật toán STL
+k: next permutation reverse count if accumulate hoan vi
+@en
+reverse, rotate, count_if, accumulate, max_element, next_permutation and __gcd work on any range.
+> Trying every order of up to 10 items with next_permutation.
+@vi
+reverse, rotate, count_if, accumulate, max_element, next_permutation và __gcd dùng cho mọi dãy.
+> Thử mọi thứ tự của tối đa 10 phần tử bằng next_permutation.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  string s = "123";
+  int n = 0;
+  do n++;
+  while (next_permutation(s.begin(),
+                          s.end()));
+  reverse(s.begin(), s.end());
+  cout << n << ' ' << s << ' '
+       << __gcd(12, 18);
+}
+@out
+6 321 6

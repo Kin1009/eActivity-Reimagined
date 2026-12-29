@@ -58,6 +58,7 @@ static cx rebuild(cx a, cx const *v)
 /* every copy of the subtree u in a becomes w */
 static cx replace(cx a, cx u, cx w)
 {
+    if(cas_error) return a;                 /* (after an error a is no tree to walk: it may point to itself) */
     if(!c_cmp(a, u)) return w;
     int n = c_n(a);
     if(!n) return a;
@@ -453,8 +454,7 @@ static cx by_partial_fractions(cx f, int s)
             for(int j = deg[i] - 1; j >= 0; j--) {
                 cx v[PFD + 1];
                 int o = 0;
-                v[o++] = content;
-                for(int m = 0; m < nf; m++) {
+                for(int m = 0; m < nf; m++) {       /* (the number in front is in basis_den: CRITCALCFIX: here too it divided twice) */
                     int e = mult[m] - (m == i ? k : 0);
                     if(e) v[o++] = c_powi(fac[m], e);
                 }
@@ -511,7 +511,7 @@ static cx by_partial_fractions(cx f, int s)
             c++;
             continue;
         }
-        if(!c_is(M[c][dd], 0)) dec[ndec++] = c_div(M[c][dd], basis_den[c]);
+        if(!c_is(M[c][dd], 0)) dec[ndec++] = c_mul(c_div(M[c][dd], content), c_powi(fac[cfac[c]], -cpow[c]));
     }
     if(pf_only) {
         wlog = me;
@@ -521,7 +521,7 @@ static cx by_partial_fractions(cx f, int s)
     }
     for(int c = 0; c < dd; c++) {
         if(c_is(M[c][dd], 0)) continue;
-        cx term = c_div(M[c][dd], basis_den[c]);
+        cx term = c_mul(c_div(M[c][dd], content), c_powi(fac[cfac[c]], -cpow[c]));
         if(cx_s[c]) {
             /* B s/(p s^2 + q s + r): (B/2p)(2ps + q)/(..) - (Bq/2p)/(..) */
             cx t[3];
@@ -535,7 +535,6 @@ static cx by_partial_fractions(cx f, int s)
             }
             continue;
         }
-        (void)cpow;
         cx g = integ(term, s);
         if(!g) { wlog = me; return 0; }
         parts[np++] = g;
@@ -665,7 +664,7 @@ static cx integ(cx f, int s)
                     char t[80], nm[3] = "\x90";
                     int n = 0;
                     if(s == S_THETA) strcpy(nm, "\xe6\x47");
-                    else if(s < 26) nm[0] = (char)('A' + s);
+                    else if(s < 26) nm[0] = cas_letter(s);
                     else if(s == S_R) nm[0] = 'r';
                     for(char const *p = trig_std; *p && n < (int)sizeof t - 3; p++) {
                         if(*p == '@') for(char const *q = nm; *q && n < (int)sizeof t - 3; q++) t[n++] = *q;

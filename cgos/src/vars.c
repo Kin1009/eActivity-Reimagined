@@ -24,7 +24,8 @@
 enum { T_ALPHA = 1, T_LIST, T_VCT, T_MAT, T_FN, T_META, T_HIST,     /* T_HIST (HIST1): Calculate's history, as calc.c packs it */
        T_APP, T_EXACT, T_SYMANS,
        T_BATLOG,
-       T_TLOG };        /* V200SNAP: the timing record (tlog.c): with the diary, as it */     /* BATLOG1: the battery diary (batlog.c); never makes the file count as changed */                                  /* SAVE1 */
+       T_TLOG,
+       T_CAS };         /* V210CASUI: the CAS app's lines and letters, as calc.c packs them (cas_save) */        /* V200SNAP: the timing record (tlog.c): with the diary, as it */     /* BATLOG1: the battery diary (batlog.c); never makes the file count as changed */                                  /* SAVE1 */
 int cas_ans_export(uint8_t *out, int size);         /* cas.c: the symbolic Ans (SAVE1) */
 void cas_ans_import(uint8_t const *d, int n);
 #define VERSION 2
@@ -403,6 +404,16 @@ static void line_form(expr_t const *e, char *out, int size)
             for(int k = 0; k < 3; k++) { if(k) cat(out, size, "\xBB"); line_form(sl[k], out, size); }
         else if(it->kind == IT_POW && it->a->n == 1 && it->a->it[0].kind == IT_CHAR && it->a->it[0].code == '2')
             cat(out, size, "\xE5\xC2");
+        else if(it->kind == IT_GRID) {          /* (Memory's view of an answer: [[1,2][3,4]]) */
+            int cols = it->code & 0xff;
+            cat(out, size, "[");
+            for(int k = 0; cols && k < it->a->n; k++) {
+                if(!(k % cols)) cat(out, size, "[");
+                if(it->a->it[k].a) line_form(it->a->it[k].a, out, size);
+                cat(out, size, k % cols == cols - 1 ? "]" : ",");
+            }
+            cat(out, size, "]");
+        }
         else if(it->kind == IT_POWB) {
             line_form(it->a, out, size);
             cat(out, size, "^");
@@ -431,6 +442,11 @@ static void fn_text(int f, int part, char *out, int size, bool ascii)
     m2_free(e);
 }
 
+void vars_expr_text(expr_t const *e, char *out, int size)
+{
+    out[0] = 0;
+    if(e) line_form(e, out, size);
+}
 void vars_fn_text(int f, int part, char *out, int size) { fn_text(f, part, out, size, false); }
 void vars_fn_ascii(int f, int part, char *out, int size) { fn_text(f, part, out, size, true); }
 
@@ -519,24 +535,32 @@ static bool take_extra(int tag, int idx, uint8_t const *d, uint32_t len);
 
 /* HIST1: Calculate's history, one record that calc.c packs and reads (hist_save / hist_load there) */
 #define HIST_MAX 65536
-static uint8_t *hist_blob;
-static uint32_t hist_len;
-void vars_set_hist(uint8_t const *d, uint32_t len)
+static uint8_t *hist_blob[2];       /* Calculate's, the CAS app's */
+static uint32_t hist_len[2];
+static void set_blob(int w, uint8_t const *d, uint32_t len)
 {
-    free(hist_blob);
-    hist_blob = NULL;
-    hist_len = 0;
+    free(hist_blob[w]);
+    hist_blob[w] = NULL;
+    hist_len[w] = 0;
     if(!d || !len || len > HIST_MAX) return;
-    hist_blob = malloc(len);
-    if(!hist_blob) return;
-    memcpy(hist_blob, d, len);
-    hist_len = len;
+    hist_blob[w] = malloc(len);
+    if(!hist_blob[w]) return;
+    memcpy(hist_blob[w], d, len);
+    hist_len[w] = len;
 }
+void vars_set_hist(uint8_t const *d, uint32_t len) { set_blob(0, d, len); }
+void vars_set_cas(uint8_t const *d, uint32_t len) { set_blob(1, d, len); }
 uint8_t const *vars_hist(uint32_t *len)
 {
     vars_init();
-    *len = hist_len;
-    return hist_blob;
+    *len = hist_len[0];
+    return hist_blob[0];
+}
+uint8_t const *vars_cas(uint32_t *len)
+{
+    vars_init();
+    *len = hist_len[1];
+    return hist_blob[1];
 }
 
 static uint32_t resume_at;      /* where image() put META's app to open again */
@@ -581,7 +605,7 @@ static void image(buf_t *b)
             w16(h + 6, x->len1); w16(h + 8, x->len2);
             record(b, T_FN, f, h, FN_HEAD, x->data, x->len1 + x->len2);
         }
-    if(hist_blob && hist_len) record(b, T_HIST, 0, hist_blob, hist_len, NULL, 0);
+    for(int w = 0; w < 2; w++) if(hist_blob[w] && hist_len[w]) record(b, w ? T_CAS : T_HIST, 0, hist_blob[w], hist_len[w], NULL, 0);
     image_extra(b);
 }
 
@@ -627,7 +651,7 @@ static void take(int tag, int idx, uint8_t const *d, uint32_t len)
         free(fns[idx]);
         fns[idx] = x;
     }
-    else if(tag == T_HIST && idx == 0 && len <= HIST_MAX) vars_set_hist(d, len);
+    else if((tag == T_HIST || tag == T_CAS) && idx == 0 && len <= HIST_MAX) set_blob(tag == T_CAS, d, len);
 }
 
 /* V200SNAP: name's bytes into the store. False: nothing there, or not whole: *why says so (NULL: no file) */
@@ -807,6 +831,7 @@ void vars_reset_all(void)
     for(int m = 0; m < 27; m++) { free(mats[m]); mats[m] = NULL; free(vcts[m]); vcts[m] = NULL; }
     for(int f = 0; f < VARS_FUNCS; f++) vars_clear_fn(f);
     vars_set_hist(NULL, 0);
+    vars_set_cas(NULL, 0);
     vars_clear_apps();
     exact_clear();
     vars_save_if_dirty();

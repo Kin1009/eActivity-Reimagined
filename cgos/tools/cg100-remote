@@ -15,17 +15,18 @@ r"""Drive an add-in running on the fx-CG100 over USB (add-ins built on
     cg100-remote get=CG100P.VAR[:to]   copy a file from the calculator (here, or to a path)
     cg100-remote rm=OLD.TXT            remove a file from the calculator
     cg100-remote log                   print CG100+'s error log, how long switching off,
-                                       on and saving took, and its battery log
+                                       on and saving took, who had the USB cable, and its battery log
     cg100-remote restart               restart the running add-in from storage (MPM 1.1-cg
                                        relaunches it), e.g. after put of its own .g3a
     cg100-remote bl=5                  backlight 0 (off) .. 34 (OS max); bl=os = the OS setting
     cg100-remote keys                  list the key names
 
 Steps run left to right. The add-in must be running and the calculator
-plugged in (no USB popup appears while an add-in owns the link). A folder's
-file is get=Capt/Capt01.bmp. CG100+ keeps a link nobody uses closed for up to
-5 minutes after it saves: this waits for it; plugging the cable in again
-opens it at once.
+plugged in; in CG100+ 2.0 set HOME > Link > When plugged in to Remote once
+(it asks for USB Flash or OS Update otherwise, and a computer sees nothing
+before that). A folder's file is get=Capt/Capt01.bmp. CG100+ keeps a link
+nobody uses closed for up to 5 minutes after it saves: this waits for it;
+plugging the cable in again opens it at once.
 """
 import array
 import datetime
@@ -94,7 +95,7 @@ class Link:
         if self.dev is None:
             if os.environ.get("CG_QUIET_RETRY"):
                 raise SystemExit(1)
-            fail("no add-in link found. Is the calculator plugged in with an add-in running?")
+            fail("no add-in link found. Is the calculator plugged in with an add-in running? CG100+: HOME > Link > When plugged in > Remote")
         try:
             if self.dev.is_kernel_driver_active(self.intf):
                 self.dev.detach_kernel_driver(self.intf)
@@ -228,7 +229,7 @@ class Link:
         self.send("fs", req.encode("latin1"))
         r = self.text_reply(5000)
         if r != "fs":
-            fail("this CG100+ can't do that over the cable (it needs 1.1.0)" if r != "fs ?" else "bad name: " + req)
+            fail("this CG100+ can't do that over the cable (it needs 2.0.0)" if r != "fs ?" else "bad name: " + req)
         self.reopen(old)
         self.send("fsr")
         while True:
@@ -280,6 +281,15 @@ class Link:
             return ""
         return "" if r == "tlog none" else dated(r.rstrip())
 
+    def usblog(self):
+        """Who had the USB cable, and when, as text ("" from a CG100+ without it)"""
+        self.send("usblog")
+        try:
+            r = self.text_reply(3000)
+        except SystemExit:
+            return ""
+        return "" if r == "usblog none" else r.rstrip()
+
     def log(self):
         """The error log (CG100P.LOG), the timings and the battery log, as text"""
         r = self.get("CG100P.LOG")
@@ -288,6 +298,9 @@ class Link:
         t = self.tlog()
         if t:
             out += ["", "Timings (the last 50 of each):", t]
+        u = self.usblog()
+        if u:
+            out += ["", "USB cable (since CG100+ started):", u]
         out += ["", "Battery log:"]
         if not b:
             return "\n".join(out + ["(none)"])

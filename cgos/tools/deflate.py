@@ -2,9 +2,23 @@
 7-Zip's deflate encoder is 5 to 10 % smaller than zlib -9 and unpacks the same way (inflate.c), at the same speed.
 Without 7z the stream is zlib's own: it works the same, the add-in is about 10 KB bigger."""
 import os, shutil, struct, subprocess, sys, tempfile, zlib
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../tools'))
+try: import cgcache
+except ImportError: cgcache = None              # (this file alone, copied somewhere: tests/v200qpicstest.py)
+
+def kept(kind, raw, make):
+    """what was packed before, in any checkout, is taken again (tools/cgcache.py): 7-Zip takes seconds for each"""
+    if not cgcache: return make(raw)
+    exe = shutil.which('7z') or shutil.which('7za')
+    return cgcache.cached(kind, [raw, cgcache.program(__file__), zlib.ZLIB_RUNTIME_VERSION.encode(), cgcache.program(exe) if exe else b''], lambda: make(raw))
 
 def pack(raw):
-    raw = bytes(raw)
+    best = kept('deflate', bytes(raw), pack_now)
+    assert zlib.decompress(best) == bytes(raw)
+    return best
+def pack64(raw): return kept('deflate64', bytes(raw), pack64_now)
+
+def pack_now(raw):
     best = zlib.compress(raw, 9)
     for strat in range(4):
         for mem in range(5, 10):
@@ -26,10 +40,9 @@ def pack(raw):
     assert zlib.decompress(best) == raw
     return best
 
-def pack64(raw):
+def pack64_now(raw):
     """for the late packs, which only our own zinflate_late unpacks: Deflate64 (matches from 64 KB back, not 32) if that is smaller,
     marked by 9 in the first byte."""
-    raw = bytes(raw)
     best = pack(raw)
     exe = shutil.which('7z') or shutil.which('7za')
     if not exe or len(raw) < 32768: return best

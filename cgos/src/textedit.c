@@ -1,11 +1,12 @@
-/* CG100+: Memory's text editor (explorer.c opens it): .txt, .md, .csv, .py and any other text of up to 64 KB.
+/* V200KINFIX: Memory's text editor (Kin1009's, pull request 149; explorer.c opens it): .txt, .md, .csv, .py and any other
+   text of up to 64 KB.
 
    - Lines wrap between words. ALPHA: letters and numbers in turn (letters when a file opens); VARIABLE: Abc (a capital
-     at a sentence's start), ABC, abc; CATALOG: the signs. EXE and OK: a new line. As in eActivity.
+     at a sentence's start), ABC, abc; CATALOG: the signs. EXE and OK: a new line.
    - SHIFT 0 marks from the cursor on: OK copies, DEL cuts; SHIFT . pastes. SHIFT BACK and SHIFT OK: Undo and Redo.
      SHIFT LEFT, RIGHT: the row's ends. As in Python.
    - A file keeps its way of ending lines (a PC's CR LF) and every byte that was not edited, letters the calculator
-     cannot show too ("?" on the screen).
+     cannot show too (an empty box on the screen).
    - Saved with TOOLS > Save, or when it is left (asked). On a pause and at power-off what is not saved goes to
      CG100P.DFT, not to the file; Memory asks about it the next time (ted_restore). */
 #include "os.h"
@@ -57,19 +58,24 @@ bool ted_is_text(char const *b, int n)
     return true;
 }
 
-/* the bytes of the character at p: a whole UTF-8 one, or 1 */
+/* the bytes of the character at p, as people see it (cudb_next: its accents and all) */
 static int len_at(int p)
 {
-    uint8_t c = (uint8_t)tb[p];
-    int n = c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc2 ? 2 : 1;
-    if(c < 0x80 || c > 0xf4 || p + n > tn) return 1;
-    for(int i = 1; i < n; i++) if(((uint8_t)tb[p + i] & 0xc0) != 0x80) return 1;
-    return n;
+    char o[4];
+    int k;
+    if(p + 1 >= tn || (uint8_t)tb[p + 1] < 0x80) return 1;
+    return cudb_next(tb + p, tn - p, o, &k);
 }
+/* the character before p. From an ASCII one on, which always starts one (a long stretch without: from 200 bytes back) */
 static int before(int p)
 {
-    for(int k = 4; k > 1; k--) if(p >= k && len_at(p - k) == k) return p - k;
-    return p > 0 ? p - 1 : 0;
+    if(p <= 1) return 0;
+    if((uint8_t)tb[p - 1] < 0x80) return p - 1;
+    int a = p - 1;
+    while(a > 0 && p - a < 200 && (uint8_t)tb[a] >= 0x80) a--;
+    while(a < p - 1 && ((uint8_t)tb[a] & 0xc0) == 0x80) a++;
+    for(int n; a + (n = len_at(a)) < p; ) a += n;
+    return a;
 }
 /* ... and what is drawn for it */
 static void shown(int p, int n, char *out)
@@ -183,18 +189,35 @@ typedef struct { int32_t at, out, in; } change_t;
 #define UNDO_BYTES 32768
 static char *undo_buf;
 static int undo_n, undo_at;
+static int undo_saved;                  /* undo_at when the text was the file's; -1: no Undo leads there */
 static void note(int at, char const *out, int nout, char const *in, int nin)
 {
-    if(!undo_buf && !(undo_buf = malloc(UNDO_BYTES))) return;
+    if(!undo_buf && !(undo_buf = malloc(UNDO_BYTES))) { undo_saved = -1; return; }
+    if(undo_saved > undo_at) undo_saved = -1;       /* (it was a Redo away) */
     int const head = (int)sizeof(change_t), need = nout + nin + 2 * head;
     undo_n = undo_at;
-    if(need > UNDO_BYTES) { undo_n = undo_at = 0; return; }
+    change_t l;
+    if(os_type_again() && !nout && undo_n >= 2 * head) {         /* V200CATBACK: a key held is one change */
+        memcpy(&l, undo_buf + undo_n - head, sizeof l);
+        if(!l.out && l.at + l.in == at && undo_n + nin <= UNDO_BYTES) {
+            char *p = undo_buf + undo_n - l.in - 2 * head;
+            memcpy(p + head + l.in, in, nin);
+            l.in += nin;
+            if(undo_saved == undo_n) undo_saved = -1;
+            memcpy(p, &l, sizeof l);
+            memcpy(p + head + l.in, &l, sizeof l);
+            undo_at = undo_n += nin;
+            return;
+        }
+    }
+    if(need > UNDO_BYTES) { undo_n = undo_at = 0; undo_saved = -1; return; }
     while(undo_n + need > UNDO_BYTES) {             /* the oldest goes */
         change_t c;
         memcpy(&c, undo_buf, sizeof c);
         int l = c.in + c.out + 2 * head;
         memmove(undo_buf, undo_buf + l, undo_n - l);
         undo_n -= l;
+        undo_saved = undo_saved >= l ? undo_saved - l : -1;
     }
     change_t c = { at, nout, nin };
     char *p = undo_buf + undo_n;
@@ -234,6 +257,7 @@ static void undo(bool redo)
     if(redo) swap_in(c.at, c.out, b + c.out, c.in);
     else swap_in(c.at, c.in, b, c.out);
     undo_at += redo ? l : -l;
+    dirty = undo_at != undo_saved;
 }
 
 //--- the screen --------------------------------------------------------------------------------
@@ -257,6 +281,7 @@ static void draw_with(bool cursor)
     drect(FR_X + 16, FR_Y, FR_X + FR_W - 1, FR_Y + 22, OS_BLACK);
     bopti_image_t const *img = shift ? &img_mod_shift : marking ? &img_mod_clip : letters ? &img_mod_alock : NULL;
     if(cursor && img) dsubimage(FR_X + 16, FR_Y, img, 0, 0, 23, 23, DIMAGE_NONE);
+    if(cursor && img == &img_mod_alock && (letter_case == 2 || (letter_case == 0 && !sentence_start()))) os_mod_small(true);
     char const *m = letters ? cases[letter_case] : "123";
     int mx = at_right(376) - os_text_width(OSF_MENU, m);
     os_text(FR_X + mx, FR_Y + 3, OSF_MENU, OS_WHITE, m);
@@ -266,7 +291,7 @@ static void draw_with(bool cursor)
     else {
         char t[sizeof title + 2];
         snprintf(t, sizeof t, "%s%s", dirty ? "*" : "", title);
-        while(os_text_raw_width(OSF_MENU, t) > mx - 50 && t[1]) t[strlen(t) - 1] = 0;
+        while(os_text_raw_width(OSF_MENU, t) > mx - 50 && t[1]) cudb_chop(t);
         os_text_raw(FR_X + 43, FR_Y + 3, OSF_MENU, OS_WHITE, t);
     }
     int m0 = !marking ? -1 : mark < cur ? mark : cur, m1 = !marking ? -1 : mark < cur ? cur : mark;
@@ -335,7 +360,7 @@ static bool take(char const *b, int n)
     crlf = lf && lf == both;
     tn = 0;
     for(int i = 0; i < n; i++) if(!(crlf && b[i] == '\r' && i + 1 < n && b[i + 1] == '\n')) tb[tn++] = b[i];
-    cur = top = undo_n = undo_at = nrow = 0;
+    cur = top = undo_n = undo_at = undo_saved = nrow = 0;
     want_x = -1;
     dirty = changed = marking = shift = false;
     letters = true;
@@ -363,6 +388,7 @@ static void forget_draft(void) { if(drafted) file_delete(DRAFT); drafted = false
 static void keep_draft(void)
 {
     int n = 0;
+    if(!dirty && changed) { forget_draft(); changed = false; }       /* (Undo has taken it all back) */
     if(!dirty || !changed) return;
     char *b = file_bytes(&n);
     int h = 5 + (int)strlen(path) + 1;
@@ -377,14 +403,20 @@ static void keep_draft(void)
     free(b);
 }
 
+/* V210DOC: ted_part: the text is a document's, and saved by it */
+static void (*part_keep)(char const *b, int n);
+static void keep_part(void) { if(dirty && changed) { changed = false; part_keep(tb, tn); } }
+
 static bool save(void)
 {
+    if(part_keep) { changed = true; keep_part(); return true; }
     int n = 0;
     char *b = file_bytes(&n);
     int r = b ? fx_save(path, b, n) : -1;
     free(b);
     if(r < 0) { popup_message3("Not saved", "Storage full, or the", "name is too long.", draw); return false; }
     dirty = changed = false;
+    undo_saved = undo_at;
     forget_draft();
     return true;
 }
@@ -424,14 +456,13 @@ static char const *sign(void)
         if(k == K_UP) at -= SIGN_W;
         if(k == K_DOWN) at += SIGN_W;
         if(at < 0 || at >= SIGNS) at = was;
-        if(k == K_LEFT) at = (at + SIGNS - 1) % SIGNS;
-        if(k == K_RIGHT) at = (at + 1) % SIGNS;
+        if(k == K_LEFT || k == K_RIGHT) at = list_step(k, at, SIGNS);
         if(k == K_OK || k == K_EXE) { key_wait_release(); return signs[at]; }
         if(k == K_BACK || k == K_AC || k == K_CATALOG || k == K_HOME) { key_wait_release(); return NULL; }
     }
 }
 
-static char key_letter(int k)
+char ted_letter(int k)
 {
     static uint8_t const keys[26] = { K_XTT, K_FRAC, K_SQRT, K_POW, K_SQUARE, K_EXP, K_COMMA, K_SIN, K_COS,
         K_TAN, K_LPAR, K_RPAR, K_7, K_8, K_9, K_4, K_5, K_6, K_MUL, K_DIV, K_1, K_2, K_3, K_PLUS, K_MINUS, K_0 };
@@ -448,10 +479,14 @@ static char const *typed(int k, bool sh)
         { K_POW, "^", NULL }, { K_SQRT, "√", NULL }, { K_EXP, "e", "ln" }, { K_SIN, "sin", NULL }, { K_COS, "cos", NULL },
         { K_TAN, "tan", NULL },
     };
+    if(sh && os_extras && (k == K_6 || k == K_MUL)) return k == K_6 ? "{" : "}";     /* CG100+ */
     for(unsigned i = 0; i < sizeof t / sizeof *t; i++) if(t[i].k == k) return sh ? t[i].shifted : t[i].plain;
     return NULL;
 }
-static void type(char const *s) { put(cur, 0, s, (int)strlen(s)); }
+static void type(char const *s) { if(put(cur, 0, s, (int)strlen(s)) && (!s[1] || ((s[0] & 0x80) && !s[2]))) os_typed(); }
+
+ted_more_t const *ted_more;
+static void type_back(char const *s, int back) { if(s) { type(s); cur -= back; want_x = -1; } }
 
 static bool is_move(int k) { return k == K_LEFT || k == K_RIGHT || k == K_UP || k == K_DOWN || k == K_PGUP || k == K_PGDOWN; }
 static void move(int k, bool sh)
@@ -470,6 +505,7 @@ static void move(int k, bool sh)
     if(to < 0) to = 0;
     if(to > nrow - 1) to = nrow - 1;
     if(to != r) cur = place(to, want_x);
+    page_on(k, to, nrow);
 }
 
 static void take_mark(bool cut)
@@ -486,7 +522,6 @@ static void take_mark(bool cut)
     if(cut) put(a, n, "", 0);
 }
 
-static int low(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 static void find(bool ask)
 {
     if(ask || !word[0]) {
@@ -494,11 +529,9 @@ static void find(bool ask)
         if(!popup_filename("Find:", w, 20, draw)) return;
         strcpy(word, w);
     }
-    int n = (int)strlen(word);
     for(int i = 1; i <= tn; i++) {              /* from after the cursor, round to it */
-        int p = (cur + i - (ask ? 1 : 0)) % (tn ? tn : 1), k = 0;
-        while(k < n && p + k < tn && low((uint8_t)tb[p + k]) == low((uint8_t)word[k])) k++;
-        if(k == n) { cur = p; want_x = -1; return; }
+        int p = (cur + i - (ask ? 1 : 0)) % (tn ? tn : 1);
+        if(((uint8_t)tb[p] & 0xc0) != 0x80 && cudb_here(tb + p, tn - p, word)) { cur = p; want_x = -1; return; }
     }
     popup_message("Not found", word, draw);
 }
@@ -524,6 +557,7 @@ static void tools(void)
 static bool leave(void)
 {
     static char const *const yn[3] = { "Yes", "No", "Cancel" };
+    if(part_keep) return true;
     if(dirty) {
         int r = popup_ask("Save this file?", yn, 3, draw);
         if(r != 0 && r != 1) return false;
@@ -537,15 +571,17 @@ static bool leave(void)
 /* the text is in: until it is left; true: HOME */
 static bool edit(void)
 {
-    vars_app_hook(keep_draft);
+    vars_app_hook(part_keep ? keep_part : keep_draft);
     key_wait_release();
-    bool home = false;
+    bool home = false, shift_was = false;
     while(1) {
         draw_with(true);
         dupdate();
         os_mod_own = true;
         int k = key_wait();
         os_mod_own = false;
+        if(os_type_again()) shift = shift_was;
+        else if(k != K_SHIFT) shift_was = shift;
         if(k == K_HOME) { os_home_clear(); if(leave()) { home = true; break; } continue; }
         if(k == K_UNDO || k == K_REDO) { shift = marking = false; undo(k == K_REDO); continue; }
         if(k == K_SHIFT) { shift = !shift; continue; }
@@ -562,28 +598,54 @@ static bool edit(void)
         if(sh) {
             if(k == K_0) { marking = true; mark = cur; continue; }
             if(k == K_DOT) { if(clip) put(cur, 0, clip, clip_n); continue; }
-            char const *s = typed(k, true);
-            if(s) type(s);
+            int back = 0;
+            char const *s = ted_more ? ted_more->key(k, true, tb, tn, cur, &back) : NULL;
+            if(!s) s = typed(k, true);
+            type_back(s, back);
             continue;
         }
         if(k == K_BACK) { if(leave()) break; continue; }
         if(k == K_TOOLS) { tools(); continue; }
         if(k == K_VARIABLE) { letter_case = (letter_case + 1) % 3; continue; }
-        if(k == K_CATALOG) { char const *s = sign(); if(s) type(s); continue; }
+        if(k == K_CATALOG) { int back = 0; char const *s = ted_more ? ted_more->pick(draw, tb, tn, cur, &back) : sign(); type_back(s, back); continue; }
+        if(k == K_FORMAT && ted_more) { ted_more->show(tb, tn); continue; }
         if(k == K_OK || k == K_EXE) { type("\n"); continue; }
         if(k == K_DEL) { int p = before(cur); if(cur) put(p, cur - p, "", 0); continue; }
         if(letters) {
-            char c[2] = { key_letter(k), 0 };
+            char c[2] = { ted_letter(k), 0 };
             if(c[0] && (letter_case == 2 || (letter_case == 0 && !sentence_start()))) c[0] += 32;
             if(k == K_DOT) c[0] = ' ';
             if(k == K_EXP10) c[0] = '"';
             if(c[0]) { type(c); continue; }
         }
-        char const *s = typed(k, false);
-        if(s) type(s);
+        int back = 0;
+        char const *s = ted_more ? ted_more->key(k, false, tb, tn, cur, &back) : NULL;
+        if(!s) s = typed(k, false);
+        type_back(s, back);
     }
-    close_text();
+    if(!part_keep) close_text();
     key_wait_release();
+    return home;
+}
+
+bool ted_part(char const *name, char **text, int *n, int at, void (*keep)(char const *b, int n))
+{
+    drafted = false;
+    if(!take(*text, *n)) { close_text(); popup_message("Not enough memory", NULL, NULL); return false; }
+    snprintf(title, sizeof title, "%s", name);
+    letter_case = ted_more && ted_more->small ? 2 : 0;
+    cur = at < 0 ? 0 : at > tn ? tn : at;
+    part_keep = keep;
+    bool home = edit();
+    part_keep = NULL;
+    tb[tn] = 0;                             /* (the editor's own block becomes the caller's) */
+    char *b = realloc(tb, tn + 1);
+    if(!b) b = tb;
+    free(*text);
+    *text = b;
+    *n = tn;
+    tb = NULL;
+    close_text();
     return home;
 }
 
@@ -642,6 +704,7 @@ bool ted_restore(void (*behind)(void))
     if(r == 0 && take(b + h, n - h)) {
         set_path(b + 5);
         dirty = drafted = true;
+        undo_saved = -1;
         free(b);
         return edit();
     }

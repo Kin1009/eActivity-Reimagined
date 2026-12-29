@@ -48,7 +48,7 @@ for name, p in P:
     fill, line, lit = [], [], []
     for i, ic in enumerate(ics):
         h, s, v = colorsys.rgb_to_hsv(*[x / 255 for x in ch(ic)])
-        amber = i == 2 and not re.match('Femboy', name) and not 25 <= h * 360 <= 65
+        amber = i == 2 and not re.match('Femboy|Gay|Trans|Lesbian|Bi|Nonbinary|Pride', name) and not 25 <= h * 360 <= 65
         if amber: h = 40 / 360                   # (System's sun and battery: Casio's amber, not green till they are lit)
         if i == 1 and 34 <= h * 360 <= 65: h = 22 / 360     # (Midnight's and Forest's orange is an amber: apart from the one above)
         top = .88 if amber else min(.88, max(.5, s * 1.3))         # (a quiet theme's icons stay quiet)
@@ -64,11 +64,15 @@ for name, p in P:
         need = 5 if name == 'High Contrast' else 3.05
         ok = lambda c: cr(c, sel) >= need and cr(c, sink) >= 1.25 and lum(c) > lum(sel)
         turn = (0, 6, -6, 12, -12, 18, -18)
-        if i == 2 and not re.match('Femboy', name): h, s = 40 / 360, .75      # (Casio's amber: its lit icons' second colour)
+        if i == 2 and not re.match('Femboy|Gay|Trans|Lesbian|Bi|Nonbinary|Pride', name): h, s = 40 / 360, .75      # (Casio's amber: its lit icons' second colour)
         if i == 1: turn = (0, 5, -5)            # (an orange, not another amber)
         top = min(.85, max(.45, s * 1.3))
         x = best(h, ok, turn, smax=top)
         if not x: x = best(h, lambda c: cr(c, sel) >= 3.05 and (cr(c, sink) >= 1.25 or up), turn, smax=.9)
+        if name.startswith('Nonbinary') and i:      # (the flag's own yellow, and a cream: a plain grey would be no colour at all)
+            x = q(ch(0xFCF434 if i == 1 else 0xE0DCB0))
+            if dark: f, l = q(ch(ic)), q(tuple(int(c * .68) for c in ch(ic)))
+        if name == 'Nonbinary Dark' and not i: l = q(ch(0xD8B0FF))      # (a purple still, not a lilac next to the white)
         fill.append(f); line.append(l or f); lit.append(x)
     rows.append((name, fill, line, lit))
 def c565(c): return '0x%04X' % ((c[0] >> 3) << 11 | (c[1] >> 2) << 5 | c[2] >> 3)

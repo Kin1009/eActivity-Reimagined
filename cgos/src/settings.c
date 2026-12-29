@@ -7,7 +7,10 @@
 #include "os.h"
 #include "eval.h"
 #include "settings.h"
+#include "parts.h"
 #include "board.h"
+#include "subject.h"
+#include "notes.h"
 #include "numfmt.h"
 #include "osfont.h"
 #include "badges.h"
@@ -20,8 +23,11 @@
 #include "lock.h"
 #include <stddef.h>
 #include <string.h>
+#include "backpic.h"
+#include <stdio.h>
 #include <stdlib.h>
 #ifdef M2_HOST
+#include <stdio.h>
 #include <stdlib.h>
 #include <stdio.h>
 #endif
@@ -32,14 +38,16 @@
     [SI_SHOWEQ] = 1, [SI_PLOTCOL] = 4, [SI_SUBNAME] = 1, [SI_AUTOCALC] = 1, [SI_PAYMENT] = 1, \
     [SI_ANIM] = 1, [SI_SPEED] = 1, [SI_3DAXES] = 1, [SI_BOX] = 1, [SI_3DLABEL] = 1, \
     [SI_ANGLEUNIT] = 1, [SI_LENUNIT] = 8, [SI_GEO_GRID] = 1, [SI_GEO_AXES] = 1, [SI_POWERMODE] = 1, [SI_LOWER] = 1, \
-    [SI_OFFANIM] = 1, [SI_BATTWARN] = 1, [SI_HOMEQ] = 1 }
+    [SI_OFFANIM] = 1, [SI_BATTWARN] = 1, [SI_HOMEQ] = 1, [SI_MENUANIM] = 1, [SI_ANIMSPEED] = 1, \
+    [SI_CARET] = 2, [SI_CARETBLINK] = 1, [SI_KEYREP] = 1, [SI_SELANIM] = 1, [SI_SMOOTHTEXT] = 1, [SI_TEXTSIZE] = 1, [SI_NOTESHOME] = 1, \
+    [SI_SUBJ ... SI_SUBJ_LAST] = SUBJ_NO, [SI_SUBJ + SJ_MATHS] = SUBJ_ON(BD_AQA) }
 uint8_t set_v[SI_COUNT] = FACTORY;
 static uint8_t const factory[SI_COUNT] = FACTORY;
 int32_t set_gridspace = 100;
 
 //--- The items -----------------------------------------------------------------------
 
-enum { T_TOG, T_LIST, T_DISP, T_FRAC, T_X10, T_FMT, T_COL, T_SKETCH, T_VALUE, T_THEME };
+enum { T_TOG, T_LIST, T_DISP, T_FRAC, T_X10, T_FMT, T_COL, T_SKETCH, T_VALUE, T_THEME, T_SUBJ };
 /* opts: the options, '\n' between them; "Long=Short" when the main list
    shows a shorter name */
 typedef struct { char const *label; char const *opts; uint8_t type; } sdef_t;
@@ -60,7 +68,7 @@ static sdef_t const defs[SI_COUNT] = {
     [SI_EXACTLOG]   = { "Exact ln and e", NULL, T_TOG },
     [SI_TABLEGRAPH] = { "Table with Graph", NULL, T_TOG },
     [SI_VWIN]       = { "Show V-Win Settings", NULL, T_TOG },
-    [SI_INEQ]       = { "Ineq Region Type", "Intersection\nUnion", T_LIST },
+    [SI_INEQ]       = { "Ineq Region Type", "Intersection=Intsect\nUnion", T_LIST },
     [SI_DERIV]      = { "Derivative", NULL, T_TOG },
     [SI_COORD]      = { "Coord", NULL, T_TOG },
     [SI_GRID]       = { "Grid", "On\nOff\nLine", T_LIST },
@@ -102,7 +110,7 @@ static sdef_t const defs[SI_COUNT] = {
     [SI_BOOTSTART]  = { "Start in CG100+", NULL, T_TOG },
     [SI_POWERMODE]  = { "Power Mode", "Battery Saver\nNormal\nFast", T_LIST },
     [SI_LOWER]      = { "Lowercase Letters", NULL, T_TOG },
-    [SI_OFFANIM]    = { "Power-off Effect", "Off\nCG100+\nCasio", T_LIST },   /* V1IMP: was "Power-off Animation", which ran into its toggle; V1PWR: a choice of three */
+    [SI_OFFANIM]    = { "Power-off Style", "Off\nCG100+\nCasio\nYour Screen\nTheme\nMinimal\nName\nYour Own", T_LIST },   /* V1IMP: was "Power-off Animation", which ran into its toggle; V1PWR: a choice of three */
     [SI_CSVSEP]     = { "Separator", "Comma\nSemi-Colon", T_LIST },
     [SI_CSVDEC]     = { "Decimal Separator", "Period\nComma", T_LIST },
     [SI_CSVSUB]     = { "Import Sub Name", NULL, T_TOG },
@@ -115,14 +123,33 @@ static sdef_t const defs[SI_COUNT] = {
     [SI_HOMEQ]      = { "Question on HOME", NULL, T_TOG },         /* V102 */
     [SI_GRAPHCOL]   = { "Colour-blind Safe", NULL, T_TOG },   /* V110FILES */
     [SI_LARGETEXT]  = { "Large Text", NULL, T_TOG },               /* V110FILES */
-    [SI_MENUANIM]   = { "Menu Animations", NULL, T_TOG },          /* V110MYTHEME */
-    [SI_BOARD]      = { "Exam Board", BOARD_LIST, T_LIST },        /* V110EDEXCEL */
+    [SI_MENUANIM]   = { "Opening Animations", "Off\nSlide\nFade\nZoom\nPush\nCRT", T_LIST },     /* V110MYTHEME, V200ANIM, V200HOMETILE */
+    [SI_SELANIM]    = { "Selector Animation", NULL, T_TOG },
+    [SI_TEXTSIZE]   = { "Text Size", "Small\n" LANG_ID(474, "Normal") "\nLarge", T_LIST },
+    [SI_MENUNUM]    = { "Menu Numbers", NULL, T_TOG },     /* V200MENUNUM */
+    [SI_HELP]       = { "CG100+ Help", NULL, T_TOG },      /* V200ONB */
+    [SI_ANIMSPEED]  = { "Animation Speed", "Fast\nNormal\nRelaxed", T_LIST },
+    [SI_OFFFX]      = { "Power-off Effect", "CRT\nFade\nShutter\nDissolve\nGlitch\nRings", T_LIST },
+    [SI_STARTANIM]  = { "Start-up", "Your Screen\nCG100+\nFade\nCRT\nYour Own", T_LIST },
+    [SI_CARET]      = { "Smooth Cursor", "Off\nSlow\nMedium\nFast", T_LIST },          /* V200CARET */
+    [SI_CARETBLINK] = { "Blink", "Casio\nFade\nPulse\nSolid", T_LIST },
+    [SI_CARETSHAPE] = { "Shape", "Casio\nThin\nBlock\nOutline\nUnderline", T_LIST },
+    [SI_BOARD]      = { "Exam Board", NULL, T_SUBJ },              /* V200SUBJ: the maths' one; My Subjects (subject.c) */
+    [SI_SUBJ ... SI_SUBJ_LAST] = { "Subject", NULL, T_VALUE },
+    [SI_SUBJASKED]  = { "Subjects answered", NULL, T_VALUE },     /* V200ONEASK: not a row (onboard.c) */
     [SI_LANG]       = { "Language", NULL, T_VALUE },             /* V200LANG: not a row (lang.c) */
     [SI_REGION]    = { "Country", NULL, T_VALUE },              /* V200COUNTRY: not a row (country.c) */
     [SI_OSSAVE]     = { "Saved by the OS", NULL, T_VALUE },
     [SI_OFFTIME]    = { "Auto Power Off", NULL, T_VALUE },         /* V200BOOT: not rows (powertime.c) */
     [SI_DIMTIME]    = { "Backlight", NULL, T_VALUE },
     [SI_CASIOTIMES] = { "Casio's times", NULL, T_VALUE },
+    [SI_OLDEXE]     = { "Old Calculations", "Copy\nWork Out Again=Redo", T_LIST },     /* V200STOP */
+    [SI_LINES]      = { "Graph Lines", "Smooth\nCasio", T_LIST },     /* V200SMOOTH */
+    [SI_CASHOME]    = { "CAS (Experimental)", NULL, T_TOG },         /* V210CAS */
+    [SI_NOTESHOME]  = { "Notes on HOME", NULL, T_TOG },              /* V210NOTES */
+    [SI_BACKPIC]    = { "Background", NULL, T_TOG },         /* BACKPIC: a row of its own (sysapp.c) */
+    [SI_BEHIND]     = { "Behind Menus", "Automatic\nCasio\nDarken\nDarken More", T_LIST },     /* V200DIM */
+    [SI_KEYREP]     = { "Key Repeat", NULL, T_TOG },     /* V200CATBACK */
 };
 
 /* Each app's list, Casio's order (OS 02.20 frames) */
@@ -131,31 +158,31 @@ static sdef_t const defs[SI_COUNT] = {
    answers are written and what is typed; giac Digits last, only in the Advanced tube of a giac build */
 static uint8_t const l_calc[] = { SI_ANGLE, SI_COMPLEX, SI_DISPLAY, SI_FRAC, SI_SIMPLIFY, SI_PIRT,
     SI_X10, SI_OPTNUM, SI_FMTKEY,
-    SI_BOARD, SI_ANSFORM, SI_BIGINT, SI_EXACTLOG, SI_REASONS, SI_LOWER, SI_GIACDIGITS };
+    SI_BOARD, SI_ANSFORM, SI_BIGINT, SI_EXACTLOG, SI_REASONS, SI_LOWER, SI_OLDEXE, SI_GIACDIGITS };
 #define CALC_CASIO 9
 static int calc_n(void) { return os_extras ? (int)sizeof l_calc - !adv_digits_shown() : CALC_CASIO; }
 static uint8_t const l_eq[] = { SI_ANGLE, SI_COMPLEX, SI_DISPLAY, SI_FRAC, SI_PIRT, SI_X10, SI_OPTNUM, SI_FMTKEY };
 static uint8_t const l_dist[] = { SI_ANGLE, SI_GRID, SI_AXES, SI_LABEL, SI_DISPLAY, SI_FRAC, SI_BACKGROUND,
-    SI_X10, SI_OPTNUM, SI_FMTKEY };
+    SI_X10, SI_OPTNUM, SI_FMTKEY, SI_LINES };
 static uint8_t const l_stat[] = { SI_ANGLE, SI_VIEWWIN, SI_Q1Q3, SI_SUBNAME, SI_LISTFILE, SI_COORD, SI_GRID,
-    SI_AXES, SI_LABEL, SI_SHOWEQ, SI_PLOTCOL, SI_SKETCH, G_TAIL };
+    SI_AXES, SI_LABEL, SI_SHOWEQ, SI_PLOTCOL, SI_SKETCH, G_TAIL, SI_LINES };
 static uint8_t const l_gt[] = { SI_ANGLE, SI_TABLEGRAPH, SI_VWIN, SI_INEQ, SI_DERIV, SI_COORD, SI_GRID, SI_AXES,
-    SI_LABEL, SI_SHOWEQ, SI_SIMUL, SI_PLOTCOL, SI_SKETCH, SI_DRAWTYPE, G_TAIL };
+    SI_LABEL, SI_SHOWEQ, SI_SIMUL, SI_PLOTCOL, SI_SKETCH, SI_DRAWTYPE, G_TAIL, SI_LINES };
 static uint8_t const l_numineq[] = { SI_ANGLE, SI_DISPLAY, SI_FRAC, SI_PIRT, SI_X10, SI_OPTNUM, SI_FMTKEY };
 static uint8_t const l_recur[] = { SI_SIGMA, SI_ANGLE, SI_TABLEGRAPH, SI_VWIN, SI_COORD, SI_GRID, SI_AXES,
-    SI_SHOWEQ, SI_SIMUL, SI_PLOTCOL, SI_SKETCH, SI_DRAWTYPE, G_TAIL };
+    SI_SHOWEQ, SI_SIMUL, SI_PLOTCOL, SI_SKETCH, SI_DRAWTYPE, G_TAIL, SI_LINES };
 static uint8_t const l_conic[] = { SI_ANGLE, SI_VWIN, SI_DERIV, SI_COORD, SI_GRID, SI_AXES, SI_LABEL, SI_SHOWEQ,
-    SI_PLOTCOL, SI_SKETCH, SI_DRAWTYPE, SI_COMPLEX, SI_DISPLAY, SI_BACKGROUND, SI_X10, SI_OPTNUM, SI_FMTKEY };
+    SI_PLOTCOL, SI_SKETCH, SI_DRAWTYPE, SI_COMPLEX, SI_DISPLAY, SI_BACKGROUND, SI_X10, SI_OPTNUM, SI_FMTKEY, SI_LINES };
 static uint8_t const l_3d[] = { SI_ANGLE, SI_VWIN, SI_3DAXES, SI_BOX, SI_3DLABEL, SI_PLOTCOL, SI_COMPLEX,
-    SI_DISPLAY, SI_FRAC, SI_X10, SI_OPTNUM, SI_FMTKEY };
+    SI_DISPLAY, SI_FRAC, SI_X10, SI_OPTNUM, SI_FMTKEY, SI_LINES };
 static uint8_t const l_dyna[] = { SI_LOOP, SI_LOCUS, SI_SPEED, SI_ANGLE, SI_VWIN, SI_GRID, SI_AXES, SI_LABEL,
-    SI_SHOWEQ, SI_PLOTCOL, SI_DRAWTYPE, SI_COMPLEX, SI_BACKGROUND, SI_X10, SI_OPTNUM, SI_FMTKEY };
+    SI_SHOWEQ, SI_PLOTCOL, SI_DRAWTYPE, SI_COMPLEX, SI_BACKGROUND, SI_X10, SI_OPTNUM, SI_FMTKEY, SI_LINES };
 static uint8_t const l_sheet[] = { SI_AUTOCALC, SI_EDITBOX, SI_CURSOR, SI_ANGLE, SI_VIEWWIN, SI_Q1Q3, SI_COORD,
-    SI_GRID, SI_AXES, SI_LABEL, SI_SHOWEQ, SI_PLOTCOL, SI_SKETCH, G_TAIL };
+    SI_GRID, SI_AXES, SI_LABEL, SI_SHOWEQ, SI_PLOTCOL, SI_SKETCH, G_TAIL, SI_LINES };
 static uint8_t const l_fin[] = { SI_PAYMENT, SI_DAYS, SI_INTEREST, SI_LABEL, SI_DISPLAY, SI_BACKGROUND,
     SI_X10, SI_OPTNUM, SI_FMTKEY };
 static uint8_t const l_geom[] = { SI_GEO_ANGLE, SI_ANGLEUNIT, SI_LENUNIT, SI_GEO_GRID, SI_GRIDSPACE,
-    SI_GEO_AXES, SI_X10, SI_OPTNUM };
+    SI_GEO_AXES, SI_X10, SI_OPTNUM, SI_LINES };
 static uint8_t const l_probsim[] = { SI_MAXSCALE, SI_ANIM, SI_OPTNUM, SI_FMTKEY };
 
 static uint8_t const l_matrix[] = { SI_ANGLE, SI_COMPLEX, SI_DISPLAY, SI_FRAC, SI_X10, SI_OPTNUM, SI_FMTKEY };     /* V110KEYS (measured) */
@@ -169,7 +196,7 @@ static struct { uint8_t const *items; uint8_t n; } const lists[SA_APPS] = {
 
 uint8_t const *settings_items(int app, int *n)
 {
-    *n = app == SA_CALC ? calc_n() : lists[app].n;
+    *n = app == SA_CALC ? calc_n() : lists[app].n - (!os_extras && lists[app].items[lists[app].n - 1] == SI_LINES);     /* (V200SMOOTH: CG100+'s own row) */
     return lists[app].items;
 }
 
@@ -192,13 +219,14 @@ static int option(char const *opts, int k, bool shrt, char *out, int size)
 static int count_opts(int item)
 {
     switch(defs[item].type) {
-    case T_TOG:    return 2;
+    case T_TOG:    return item == SI_BACKPIC ? 2 * BACK_STRENGTHS : 2;
     case T_DISP:   return SD_NORM2 + 1;
     case T_FRAC:   return 2;
     case T_X10:    return 3;
     case T_FMT:    return 2;
     case T_COL:    return POPUP_COLOURS;
     case T_SKETCH: return 5;
+    case T_SUBJ:
     case T_VALUE:  return 256;
     case T_THEME:  return theme_count;
     }
@@ -228,7 +256,10 @@ static void push(void)
    values the file has, so items added at the end of SI_* keep old files good.
    Version 0 ("CG12", 12 bytes) is still read. A damaged file is ignored. */
 #define CFG_VALUES 80
-_Static_assert(SI_COUNT <= CFG_VALUES, "CG100P.CFG is full");
+#define CFG_MORE   28       /* V200STOP, V200CARET: the values past the 80th, in a block of their own after the rest */
+#define CFG_SECOND (CFG_VALUES + CFG_MORE - 1)      /* the values in the first two parts */
+#define CFG_THIRD  11       /* BACKPIC: and the ones after these, in a third part, the same way */
+_Static_assert(SI_COUNT <= CFG_SECOND + CFG_THIRD, "CG100P.CFG is full");
 typedef struct { uint32_t magic; uint8_t angle, bigint, format_menu, complex, full, reasons, backlight, exactlog; } cfg0_t;
 typedef struct {
     uint32_t magic;
@@ -237,6 +268,14 @@ typedef struct {
     uint8_t v[CFG_VALUES];
     uint32_t sum;
 } cfg_t;
+/* The first part is the whole file of an older CG100+, which reads that much and no more: its count is never over 80, so all
+   of its settings stay when somebody goes back a version (a larger count was taken for a damaged file). n: how many values the
+   second part has. A file with only the first part, or a damaged second one: these start as they come */
+typedef struct { cfg_t c; uint8_t v[CFG_MORE - 1], n; uint32_t sum; } cfg2_t;
+/* BACKPIC: the third part, past what an older CG100+ reads or writes. Only there once one of its values is not the one it comes
+   with; then it stays, as save.c never makes a file shorter */
+typedef struct { cfg2_t f; uint8_t v[CFG_THIRD], n; uint32_t sum; } cfg3_t;
+static bool cfg_third;
 #define CFG0_MAGIC 0x43473132u      /* "CG12" */
 #define CFG_MAGIC  0x43473133u      /* "CG13" */
 #define CFG_VERSION 1
@@ -246,6 +285,20 @@ static uint32_t checksum(cfg_t const *c)
     uint32_t s = 0x5a;
     uint8_t const *b = (uint8_t const *)c;
     for(unsigned i = 0; i < offsetof(cfg_t, sum); i++) s = s * 31 + b[i];
+    return s;
+}
+
+static uint32_t checksum2(cfg2_t const *f)
+{
+    uint32_t s = 0x5a;
+    for(int i = 0; i < CFG_MORE; i++) s = s * 31 + (i < CFG_MORE - 1 ? f->v[i] : f->n);
+    return s;
+}
+
+static uint32_t checksum3(cfg3_t const *g)
+{
+    uint32_t s = 0x5a;
+    for(int i = 0; i <= CFG_THIRD; i++) s = s * 31 + (i < CFG_THIRD ? g->v[i] : g->n);
     return s;
 }
 
@@ -276,32 +329,48 @@ void settings_files_check(void) { files_dirty = true; }
    country chosen here was lost with the RAM (a battery change). So the first off after a change is Casio's own */
 void os_save_due(void)
 {
-    set_v[SI_OSSAVE] = 1;
+    set_v[SI_OSSAVE] |= 1;
     settings_files_later();
 }
 
 bool settings_unsaved(void)
 {
-    return cfg_dirty || files_dirty || hook_due || save_busy(&cfg_file) || oshook_busy();
+    return cfg_dirty || files_dirty || hook_due || subject_took || save_busy(&cfg_file) || oshook_busy();
 }
+
+bool set_full_waits;
 
 static void cfg_write(void)
 {
     pull();
+    cfg3_t g;
+    cfg2_t f;
     cfg_t c;
+    memset(&g, 0, sizeof g);
+    memset(&f, 0, sizeof f);
     memset(&c, 0, sizeof c);
     c.magic = CFG_MAGIC;
     c.version = CFG_VERSION;
-    c.count = SI_COUNT;
-    c.full = os_full_screen;
+    c.count = SI_COUNT < CFG_VALUES ? SI_COUNT : CFG_VALUES;
+    c.full = full_wanted();
     c.backlight = (uint8_t)os_backlight;
     c.gridspace = set_gridspace;
-    memcpy(c.v, set_v, SI_COUNT);
+    memcpy(c.v, set_v, c.count);
+    for(int i = CFG_VALUES; i < SI_COUNT && i < CFG_SECOND; i++) f.v[f.n++] = set_v[i];
+    for(int i = CFG_SECOND; i < SI_COUNT; i++) {
+        g.v[g.n++] = set_v[i];
+        if(set_v[i] != factory[i]) cfg_third = true;
+    }
     c.sum = checksum(&c);
-    uint8_t *p = malloc(SAVE_CAP(sizeof c));
+    f.c = c;
+    f.sum = checksum2(&f);
+    g.f = f;
+    g.sum = checksum3(&g);
+    int size = cfg_third ? sizeof g : sizeof f;
+    uint8_t *p = malloc(SAVE_CAP(sizeof g));
     if(!p) return;
-    memcpy(p, &c, sizeof c);
-    save_begin(&cfg_file, p, sizeof c);
+    memcpy(p, &g, size);
+    save_begin(&cfg_file, p, size);
 }
 
 /* One piece: one storage call at most. True while there is more */
@@ -309,6 +378,7 @@ bool settings_flush_step(void)
 {
     if(save_busy(&cfg_file)) save_step(&cfg_file);
     else if(cfg_dirty) { cfg_dirty = false; cfg_write(); }
+    else if(subject_took) subject_take_done();      /* V200SUBJ: the installer's answers are in the settings now */
     else if(files_dirty) { files_dirty = false; hook_due = true; settings_start_sync(); }
     else if(hook_due) { hook_due = false; oshook_begin(); }
     else return oshook_step();
@@ -386,6 +456,9 @@ void settings_reset_setup(void)
 
 uint8_t settings_default_angle = 0;    /* GT5: Degree for a fresh CG100+ (the simulator's SIM_RAD: Radian) */
 uint8_t settings_default_full = 1;     /* V110FIXES: Full Screen On for a new setup, no CG100P.CFG (the simulator: only SIM_FULLDEF=1) */
+uint8_t settings_default_anim = 1;     /* V200ANIM: Slide for a new CG100+ and one from before the setting */
+uint8_t settings_default_start = 1;    /* V200ONB (Sayer, 26 Dec): Start in CG100+ On for a new CG100+, no settings file yet, where it can work (the simulator: only SIM_STARTDEF=1).
+                                          A damaged file, or one from before: Off, or as it is there */
 uint8_t settings_default_lower = 1;    /* EZ3: Lowercase Letters On for a fresh CG100+ (the simulator's SIM_LOWER=0: Off) */
 
 /* V101INDEX: Answer Form Index, only with CG100+'s extras on (cas_show.c asks at each answer) */
@@ -393,6 +466,17 @@ static bool index_form_on(void) { return os_extras && set_v[SI_ANSFORM] == 1; }
 
 bool settings_fresh;
 /* V200SNAP: whole, by its sum */
+/* V200STOP: the file; its second part, if that is whole, else none of it; gives the first part's length (else what was read) */
+static int cfg_read(char const *name, cfg3_t *g)
+{
+    cfg2_t *f = &g->f;
+    int got = file_read(name, g, sizeof *g);
+    if(got > (int)sizeof *f) cfg_third = true;
+    if(got != (int)sizeof *g || g->sum != checksum3(g) || g->n > CFG_THIRD) g->n = 0;
+    if(got < (int)sizeof *f || f->sum != checksum2(f) || f->n > CFG_MORE - 1) f->n = 0;
+    else if(f->c.count > CFG_VALUES) f->n = f->c.count - CFG_VALUES;        /* (as V200STOP wrote it: one count for both parts) */
+    return got >= (int)sizeof f->c ? (int)sizeof f->c : got;
+}
 static bool cfg_whole(cfg_t const *c, int got)
 {
     return got == (int)sizeof(cfg_t) && c->magic == CFG_MAGIC && c->version == CFG_VERSION && c->sum == checksum(c);
@@ -403,24 +487,27 @@ void calc_load_settings(void)
 {
     cas_index_on = index_form_on;
     cas_edx = board_edx;
+    cas_gcse = board_gcse;
     memcpy(set_v, factory, SI_COUNT);
     set_v[SI_ANGLE] = settings_default_angle;
     set_v[SI_LOWER] = settings_default_lower;
+    if(!settings_default_anim) set_v[SI_MENUANIM] = set_v[SI_SELANIM] = set_v[SI_CARET] = set_v[SI_CARETBLINK] = 0;
     set_gridspace = 100;
     push();
-    union { cfg0_t old; cfg_t c; } u;
-    int got = file_read("CG100P.CFG", &u, sizeof u);
+    union { cfg0_t old; cfg_t c; cfg2_t f; cfg3_t g; } u;
+    int got = cfg_read("CG100P.CFG", &u.g);
     if(!cfg_whole(&u.c, got) && !(got >= 4 && u.old.magic == CFG0_MAGIC)) {
         /* V200SNAP: the power went while it was written: its second copy is whole */
-        cfg_t c2;
-        if(cfg_whole(&c2, file_read(cfg_file.copy, &c2, sizeof c2))) {
-            u.c = c2;
-            got = sizeof c2;
+        cfg3_t c2;
+        if(cfg_whole(&c2.f.c, cfg_read(cfg_file.copy, &c2))) {
+            u.g = c2;
+            got = sizeof c2.f.c;
             cfg_file.torn = cfg_dirty = true;
         }
     }
     settings_fresh = got < 0;
     if(got < 0) os_full_screen = settings_default_full;
+    if(got < 0 && settings_default_start && !oshook_start_no()) set_v[SI_BOOTSTART] = 1;
     if(got == (int)sizeof(cfg0_t) && u.old.magic == CFG0_MAGIC) {
         cfg0_t c = u.old;
         ev_angle = c.angle <= ANGLE_GRA ? c.angle : ANGLE_RAD;
@@ -442,19 +529,26 @@ void calc_load_settings(void)
         cfg_dirty = true;               /* (written again at the next pause: one record, not one a start) */
     }
     if(got != (int)sizeof(cfg_t) || c->magic != CFG_MAGIC || c->version != CFG_VERSION
-       || c->count > SI_COUNT || c->sum != checksum(c) || c->full > 1 || c->backlight > 34
+       || c->count >= CFG_VALUES + CFG_MORE || c->sum != checksum(c) || c->full > 1 || c->backlight > 34
        || c->gridspace < 1 || c->gridspace > 100000)
         return;                     /* corrupt or foreign: factory settings */
-    /* Country had Question on HOME's number in test builds before 1.1: 2 or 3 there is a country */
-    if(c->count == SI_HOMEQ + 1 && c->v[SI_HOMEQ] > 1) { set_v[SI_REGION] = 2 + (c->v[SI_HOMEQ] & 3); c->v[SI_HOMEQ] = 1; }
-    for(int i = 0; i < c->count; i++)
+    int n = c->count < CFG_VALUES ? c->count : CFG_VALUES;
+    for(int i = 0; i < n; i++)
         if(c->v[i] >= count_opts(i) && !(i == SI_THEME && c->v[i] >= TH_CUSTOM && c->v[i] < TH_EDIT)) return;     /* (V110MYTHEME: a custom theme) */
-    memcpy(set_v, c->v, c->count);
+    memcpy(set_v, c->v, n);
+    for(int i = CFG_VALUES; i < SI_COUNT && i < CFG_SECOND && i - CFG_VALUES < u.f.n; i++)
+        if(u.f.v[i - CFG_VALUES] < count_opts(i)) set_v[i] = u.f.v[i - CFG_VALUES];
+    for(int i = CFG_SECOND; i < SI_COUNT && i - CFG_SECOND < u.g.n; i++)
+        if(u.g.v[i - CFG_SECOND] < count_opts(i)) set_v[i] = u.g.v[i - CFG_SECOND];
+    if(c->count < CFG_VALUES || CFG_VALUES + u.f.n <= SI_SELANIM) set_v[SI_SELANIM] = set_v[SI_MENUANIM] != 0;     /* V200HOMETILE: from before the two were apart */
+    /* V200SUBJ: from before the list. A board of a later version: AQA, the other settings stay */
+    if(c->count < CFG_VALUES || CFG_VALUES + u.f.n <= SI_SUBJ || !set_v[SI_SUBJ]) subject_carry(c->count > SI_BOARD ? set_v[SI_BOARD] : -1);
     set_gridspace = c->gridspace;
     os_full_screen = c->full;
     os_backlight = c->backlight;
     push();
     theme_set(set_v[SI_THEME]);     /* THEME1: a file from before themes has no value: Light */
+    back_load();                    /* BACKPIC */
     if(set_v[SI_OFFTIME] > PT_OFFS) set_v[SI_OFFTIME] = 0;
     if(set_v[SI_DIMTIME] > PT_DIMS) set_v[SI_DIMTIME] = 0;
     pt_start();                     /* V200BOOT */
@@ -481,7 +575,6 @@ static void ptext(int x, int y, uint16_t c, char const *s)
 
 /* Fraction Result pictures: d/c and a b/c */
 /* Sketch Line: the stroke inside its box, at (4, 3) of the 28 x 17 box */
-/* Badges F to K (past popup.c's 1-9, 0, A-E), as Statistics measured them */
 
 static void stroke_box(int x, int y, int k, bool sel)
 {
@@ -492,18 +585,6 @@ static void stroke_box(int x, int y, int k, bool sel)
             if((stroke_art[k][j] >> (19 - i)) & 1) ppx(x + 4 + i, y + 3 + j, fg);
 }
 
-static void badge_fk_at(int x, int y, int k, bool sel)
-{
-    if(k < 15 || k >= 21 || !set_v[SI_OPTNUM]) return;
-    for(int r = 0; r < 22; r++)
-        for(int i = 0; i < 24; i++) {
-            bool on = (badge_fk[k - 15][r] >> (23 - i)) & 1;
-            if(sel) on = !on;
-            if(on) ppx(x + i, y + r, OS_BLACK);
-            else if(sel) ppx(x + i, y + r, OS_WHITE);
-        }
-}
-
 /* What popup_art draws: the pictures a label cannot hold */
 static uint8_t const *art_items;     /* main list: the item on each row */
 static int art_sub = -1;             /* a sub list: its item */
@@ -512,7 +593,6 @@ static void art(int i, int y, bool sel)
 {
     uint16_t fg = sel ? OS_WHITE : OS_BLACK;
     int num = popup_num_dx();       /* V110KEYS (measured): no badges: the pictures move left with the text */
-    if(i >= 15) badge_fk_at(40, y - 2, i, sel);
     if(art_items) {
         int it = art_items[i];
         if(it == SI_PLOTCOL) popup_swatch(296 + FR_DR / 2, y + FR_DB / 2, popup_colours[set_v[it] % POPUP_COLOURS], fg);
@@ -561,6 +641,27 @@ static char const *const colour_labels[POPUP_COLOURS] = { "\x03" "0Black", "\x03
 static char const *const x10_opts[3] = { "\xa9" "10\xe6\xe8 (Power)", "\xe6\xfb\xb5 (Sci Notation)",
     "\xe6\xf4\xe6\xf5\xe6\xe8 (Sci Notation)" };
 static char const *const x10_vals[3] = { "\xa9" "10\xe6\xe8", "\xe6\xfb\xb5", "\xe6\xf4\xe6\xf5\xe6\xe8" };
+
+static void display_name(char *out);
+
+/* A row of Settings as words, for Memory's SETUP page: false for a row with no value to tell */
+bool settings_text(int it, char const **label, char *out, int size)
+{
+    int v = set_v[it];
+    *label = defs[it].label;
+    if(defs[it].type == T_TOG) snprintf(out, size, "%s", v ? "On" : "Off");
+    else if(defs[it].type == T_LIST) option(defs[it].opts, v, true, out, size);
+    else if(defs[it].type == T_DISP) {
+        char t[24];
+        display_name(t);
+        snprintf(out, size, "%s", t);
+    }
+    else if(defs[it].type == T_FRAC) snprintf(out, size, "%s", v ? "a b/c" : "d/c");
+    else if(defs[it].type == T_X10) snprintf(out, size, "%s", x10_vals[v % 3]);
+    else if(defs[it].type == T_FMT) snprintf(out, size, "%s", v ? "Menu" : "Toggle");
+    else return false;
+    return true;
+}
 
 /* A choice list for item it: a check on the value; opens on the first row.
    Returns the option picked or -1 */
@@ -687,6 +788,7 @@ void settings_run_at(uint8_t const *items, int n, int sel0, void (*behind)(void)
             case T_FRAC: row[i].value = v ? NULL : "\x01"; break;
             case T_X10:  row[i].value = x10_vals[v % 3]; break;
             case T_FMT:  row[i].value = v ? "Menu" : "Toggle"; break;
+            case T_SUBJ: row[i].value = maths_board()->name; break;
             case T_VALUE: {
                 /* Grid Space, in hundredths: "1", "0.5", "12.25" */
                 char *p = vals[i];
@@ -712,6 +814,7 @@ void settings_run_at(uint8_t const *items, int n, int sel0, void (*behind)(void)
         if(t == T_TOG) { set_v[it] = !set_v[it]; push(); continue; }    /* EZ3: push: the screen behind shows it at once */
         if(t == T_VALUE) continue;           /* Grid Space: typing it is not done yet */
         if(t == T_DISP) { display_menu(behind); if(popup_exit_key == K_SETTINGS) break; continue; }
+        if(t == T_SUBJ) { subject_page(); continue; }      /* V200SUBJ (HOME there: the next key is HOME again, keywait.c) */
         int c = choose(it, behind);
         if(c < 0 && popup_exit_key == K_SETTINGS) break;
         if(c >= 0) set_v[it] = (uint8_t)c;
@@ -743,6 +846,8 @@ void settings_menu(void (*draw_behind)(void))
 #endif
     settings_run(l_calc, calc_n(), draw_behind);
 }
+/* V210CASUI: the CAS app's: Calculate's without Angle, its first (radians, always) */
+void settings_menu_cas(void (*draw_behind)(void)) { settings_run(l_calc + 1, calc_n() - 1, draw_behind); }
 
 //--- SET2: every setting by name, for the search ------------------------------------
 
@@ -803,8 +908,9 @@ static srow_t const sys_rows[] = {
     { "Reset", "System", "factory default defaults clear restore", W_SYS, SP_RESET, 0 },
     /* CG100+'s own, on Casio's pages (sysapp.c) and in Calculate's Settings (l_calc) */
     { "Theme", "Display Settings", "themes colour colours color colors dark light look appearance oled black night amoled custom personalise", W_CG, SP_DISPLAY, SI_THEME },
+    { "Background", "Display Settings", "wallpaper picture photo image png bmp behind strength", W_CG, SP_DISPLAY, SI_BACKPIC },     /* BACKPIC */
     { "Full Screen", "Display Settings", "fullscreen border bigger frame", W_CG, SP_DISPLAY, CG_FULL },
-    { "Power-off Effect", "Display Settings", "power off poweroff animation crt screen shutdown boot", W_CG, SP_DISPLAY, SI_OFFANIM },
+    { "Power-off", "Display Settings", "power off poweroff animation animations effect effects screen shutdown boot", W_CG, SP_DISPLAY, SI_OFFANIM },
     { "Power Mode", "Power Properties", "speed fast faster slow slower battery saver clock performance", W_CG, SP_POWER, 2 },
     { "Start in CG100+", "Power Properties", "startup autostart launch boot", W_CG, SP_POWER, 3 },
     { "Battery Warning", "Battery Settings", "low battery batteries flat replace alert power", W_CG, SP_BATTERY, 2 },   /* V1HOOKS */
@@ -815,22 +921,56 @@ static srow_t const sys_rows[] = {
     /* V101INDEX: found by the words a student has for it (no fraction towers, negative indices) */
     { "Answer Form", "Calculate Settings", "index indices negative fraction fractions tower towers",
       W_CG, SP_CALC, SI_ANSFORM },
-    { "Question on HOME", "Display Settings", "home icon cell", W_CG, SP_DISPLAY, SI_HOMEQ },   /* V102 */
+    { "Question on HOME", "System > CG100+", "home icon cell", W_CG, SP_CG, SI_HOMEQ },   /* V102, V200UX */
     /* V110FILES: found by what a student has: their eyes, the colours, the size */
     { "Large Text", "Display Settings", "big bigger larger font size text letters read reading see eyesight vision "
       "zoom magnify accessibility", W_CG, SP_DISPLAY, SI_LARGETEXT },
+    { "Text Size", "Display Settings", "font fonts typeface letters small normal large notes reading read bigger smaller", W_CG, SP_DISPLAY, SI_TEXTSIZE },   /* V200FONT */
     { "Colour-blind Safe", "Display Settings", "colour color colours colors blind colourblind colorblind blindness "
       "graph graphs red green daltonism deuteranopia protanopia tritanopia lines accessibility", W_CG, SP_DISPLAY, SI_GRAPHCOL },
-    { "Menu Animations", "Display Settings", "animation animate slide transition transitions motion effects", W_CG, SP_DISPLAY, SI_MENUANIM },   /* V110MYTHEME */
-    { "Exam Board", "Calculate Settings", "exam board aqa edexcel pearson specification", W_CG, SP_CALC, SI_BOARD },   /* V110EDEXCEL */
-    /* CG100+ (its page) and Level stay last: left out of search while the Advanced tube adds nothing (adv_count) */
+    { "Opening Animations", "Display Settings", "menu animation animate slide transition transitions motion effect effects", W_CG, SP_DISPLAY, SI_MENUANIM },   /* V110MYTHEME */
+    { "Selector Animation", "Display Settings", "menu animations glide gliding highlight", W_CG, SP_DISPLAY, SI_SELANIM },   /* V200HOMETILE */
+    { "Animation Speed", "Display Settings", "animations transition", W_CG, SP_DISPLAY, SI_ANIMSPEED },    /* V200ANIM */
+    { "Start-up", "Display Settings", "startup animation animations transition effect effects boot last screen none off resume", W_CG, SP_DISPLAY, SI_STARTANIM },
+    { "Graph Lines", "Display Settings", "smooth smoother thin thinner line jagged edges antialias", W_CG, SP_DISPLAY, SI_LINES },    /* V200SMOOTH */
+    /* V200CARET */
+    { "Smooth Cursor", "Cursor Settings", "caret smooth typing glide animation animations", W_CG, SP_DISPLAY, SI_CARET },
+    { "Blink", "Cursor Settings", "cursor caret blinking fade pulse solid typing", W_CG, SP_DISPLAY, SI_CARETBLINK },
+    { "Shape", "Cursor Settings", "cursor caret block outline underline thin bar typing", W_CG, SP_DISPLAY, SI_CARETSHAPE },
+    { "Behind Menus", "Display Settings", "dim dimmed darken dark darker shadow background grid dots menu popup", W_CG, SP_DISPLAY, SI_BEHIND },    /* V200DIM */
+    { "Exam Board", "System > CG100+", "exam board aqa edexcel pearson specification gcse 8300 1ma1", W_CG, SP_CG, SI_SUBJ },   /* V110EDEXCEL; V200UX: My Subjects at once, where each subject has its own */
+    { "Old Calculations", "Calculate Settings", "copy history redo repeat rerun again work out", W_CG, SP_CALC, SI_OLDEXE },   /* V200STOP */
+    { "My Subjects", "System > CG100+", "subject study studying take ocr mei", W_CG, SP_CG, SI_SUBJ },   /* V200SUBJ */
+    { "Key Repeat", "System > CG100+", "repeat keys hold held holding keep typing type keyboard", W_CG, SP_CG, SI_KEYREP },   /* V200CATBACK */
+    { "Menu Numbers", "System > CG100+", "number numbers numbered menus badge badges label labels letters digits row rows shortcut shortcuts", W_CG, SP_CG, SI_MENUNUM },   /* V200MENUNUM */
+    { "CG100+ Help", "System > CG100+", "manual command", W_CG, SP_CG, SI_HELP },   /* V200ONB */
+    { "CAS (Experimental)", "System > CG100+", "cas experimental icon", W_CG, SP_CG, SI_CASHOME },   /* V210CAS */
+    { "Notes on HOME", "System > CG100+", "home icon cell", W_CG, SP_CG, SI_NOTESHOME },   /* V210NOTES (without notes: none) */
     { "CG100+", "System", "cg plus", W_CG, SP_CG, SI_COUNT },
+#define PAGE0 "Display Settings"        /* (settings_search_page) */
+#define NPAGE 13
+    /* System's pages, and the rows on them that had no row of their own here: each is found by its name
+       (tests/crithomefixtest.py types them all: a new one goes here too) */
+    { PAGE0, "System", "", W_SYS, SP_DISPLAY, -1 },
+    { "Power Properties", "System", "", W_SYS, SP_POWER, 0 },
+    { "CSV Format", "System", "", W_SYS, SP_CSV, 0 },
+    { "Version", "System", "", W_SYS, SP_VERSION, 0 },
+    { "Battery Log", "Battery Settings", "", W_CG, SP_BATTERY, 1 },
+    { "New Theme", "Theme", "", W_CG, SP_THEME, 0 },
+    { "Cursor", "Display Settings", "", W_CG, SP_CURSOR, 0 },
+    { "Style", "Power-off Settings", "", W_CG, SP_OFF, SI_OFFANIM },
+    { "Effect", "Power-off Settings", "", W_CG, SP_OFF, SI_OFFFX },
+    { "Licence", "Version", "license", W_CG, SP_VERSION, 1 },
+    { "Contributors", "Version", "credits supporters", W_CG, SP_VERSION, 2 },
+    { "Exact Maths", "Version", "giac", W_CG, SP_VERSION, 3 },
+    { "Self-test", "Version", "selftest faulty broken diagnostic diagnostics", W_CG, SP_TEST, 0 },   /* V200SELFTEST: here, or TEST lists it over the maths */
+    /* Level stays after it: left out of search while the Advanced tube adds nothing (adv_count) */
     { "Level", "System > CG100+", "student advanced university research tube", W_CG, SP_CG, SI_LEVEL },
     /* GIAC2: giac Digits last: listed only in the Advanced tube of a giac build (adv_digits_shown) */
     { "giac Digits", "Calculate Settings", "giac digits decimal places precision accuracy", W_CG, SP_CALC, SI_GIACDIGITS },
 };
 #define NSYS (int)(sizeof sys_rows / sizeof *sys_rows)
-#define NSYS_SHOWN (NSYS - (adv_count() ? 0 : 2) - (adv_digits_shown() ? 0 : 1))
+#define NSYS_SHOWN (NSYS - (adv_count() ? 0 : 1) - (adv_digits_shown() ? 0 : 1))
 #define NAPP_MAX 72
 static struct { uint8_t item, app, row; } app_rows[NAPP_MAX];
 static int napp = -1;
@@ -863,7 +1003,7 @@ static void search_rows(void)
 {
     if(napp >= 0) return;
     napp = 0;
-    bool seen[SI_COUNT] = { false };
+    bool seen[SI_COUNT] = { [SI_LINES] = true };        /* (one row for them all: Display Settings) */
     for(unsigned o = 0; o < sizeof app_order; o++) {
         int a = app_order[o];
         for(int i = 0; i < lists[a].n && napp < NAPP_MAX; i++) {
@@ -888,6 +1028,13 @@ static void search_rows(void)
    each row's name), and the Geometry row index i is (-1: an app's or System's) */
 static int geo0 = 0x7fff;
 static int geo_at(int i) { return i >= geo0 && i < geo0 + ngeo ? i - geo0 : -1; }
+/* V200SELFTEST: a row whose part isn't installed has no name and no words: nothing finds it */
+static srow_t const *sys_row(int i)
+{
+    static srow_t const none = { "", "", "", W_CG, 0, 0 };
+    srow_t const *r = &sys_rows[i - napp];
+    return (r->a == SP_TEST && !PART_THERE(test)) || (r->a == SP_CG && r->b == SI_NOTESHOME && !notes_home_can()) ? &none : r;
+}
 static int con_at(int i) { return i >= geo0 + ngeo && i < geo0 + ngeo + NCONIC ? i - geo0 - ngeo : -1; }
 static int con_app(int c) { return c < DYNA0 ? SA_CONIC : c < FIN0 ? SA_DYNA : c < G3D0 ? SA_FIN : SA_3D; }
 static int con_row(int c)
@@ -896,6 +1043,20 @@ static int con_row(int c)
     for(int i = 0; i < lists[a].n; i++) if(lists[a].items[i] == conic_rows[c].item) return i;
     return 0;
 }
+/* V200PRIDE: after all of them the Theme picker's section LGBTQ+ and each theme in it: found by catalog.c's pride_rows alone (their names
+   are no question's words, but BI and TRANS start some, and a slip for "price" is no Pride) */
+static uint8_t prides[24], nprides;     /* (the themes, from 1 up; counted once: search asks for each row at each letter) */
+static int nth_pride(int j) { return prides[j]; }
+static int npride(void)
+{
+    if(!nprides) {
+        nprides = 1;
+        for(int t = 0; t < theme_count && nprides < (int)sizeof prides; t++) if(theme_pride(t)) prides[nprides++] = (uint8_t)t;
+    }
+    return nprides;
+}
+int settings_search_pride0(void) { return geo0 + ngeo + NCONIC; }
+static int pride_at(int i) { return i >= settings_search_pride0() ? i - settings_search_pride0() : -1; }
 bool settings_search_geo(int i) { return geo_at(i) >= 0 || con_at(i) >= 0; }
 int settings_search_geo0(void) { return geo0; }
 
@@ -908,42 +1069,66 @@ int settings_search_count(void)
         static bool listed;
         if(getenv("SIM_SETLIST") && !listed) {
             listed = true;
-            for(int i = 0; i < napp + NSYS_SHOWN + ngeo + NCONIC; i++)
+            for(int i = 0; i < napp + NSYS_SHOWN + ngeo + NCONIC + npride(); i++)
                 fprintf(stderr, "SETROW %d|%s|%s|%d\n", i, settings_search_label(i), settings_search_where(i),
                     i < napp ? app_rows[i].row : geo_at(i) >= 0 ? geo_rows[geo_at(i)].row : con_at(i) >= 0 ? con_row(con_at(i)) : -1);
         }
     }
 #endif
-    return os_extras ? napp + NSYS_SHOWN + ngeo + NCONIC : 0;     /* (the plain OS has no search) */
+    return os_extras ? napp + NSYS_SHOWN + ngeo + NCONIC + npride() : 0;     /* (the plain OS has no search) */
 }
 char const *settings_search_label(int i)
 {
     search_rows();
-    int g = geo_at(i), c = con_at(i);
-    if(c >= 0) return defs[conic_rows[c].item].label;
-    return g >= 0 ? defs[geo_rows[g].item].label : i < napp ? defs[app_rows[i].item].label : sys_rows[i - napp].label;
+    if(i < geo0) return i < napp ? defs[app_rows[i].item].label : sys_row(i)->label;     /* (most rows, at every letter) */
+    int g = geo_at(i), c = con_at(i), pr = pride_at(i);
+    if(pr >= 0) return pr ? theme_pal(nth_pride(pr))->name : "LGBTQ+";
+    return defs[c >= 0 ? conic_rows[c].item : geo_rows[g].item].label;
 }
 char const *settings_search_where(int i)
 {
     search_rows();
+    if(pride_at(i) >= 0) return pride_at(i) ? "Theme > LGBTQ+" : "Theme";
     if(con_at(i) >= 0) return app_where[con_app(con_at(i))];
-    return geo_at(i) >= 0 ? app_where[SA_GEOM] : i < napp ? app_where[app_rows[i].app] : sys_rows[i - napp].where;
+    return geo_at(i) >= 0 ? app_where[SA_GEOM] : i < napp ? app_where[app_rows[i].app] : sys_row(i)->where;
 }
 char const *settings_search_keys(int i)
 {
     search_rows();
     int g = geo_at(i), c = con_at(i);
     if(c >= 0) return conic_rows[c].keys;
-    if(g < 0 && i >= napp) return sys_rows[i - napp].keys;
+    if(g < 0 && pride_at(i) >= 0) return "";
+    if(g < 0 && i >= napp) return sys_row(i)->keys;
     int it = g >= 0 ? geo_rows[g].item : app_rows[i].item;
     for(unsigned k = 0; k < sizeof app_keys / sizeof *app_keys; k++)
         if(app_keys[k].item == it) return app_keys[k].keys;
     return "";
 }
+bool settings_search_page(int i)
+{
+    static int8_t first;
+    search_rows();
+    if(!first) while(strcmp(sys_rows[first].label, PAGE0)) first++;
+    return i >= napp + first && i < napp + first + NPAGE;
+}
+/* System's rows only: an app's own (Angle, Grid) are a question's words too, and so is the cursor's Shape */
+bool settings_search_named(int i, bool (*is)(char const *name))
+{
+    static struct { char const *label, *too; } const also[] = {
+        { "Theme", "dark mode" }, { "Theme", "light mode" }, { "Theme", "night mode" }, { "Reset", "initialize all" },
+        { "Shape", "cursor shape" } };
+    search_rows();
+    if(i < napp || i >= geo0) return false;
+    char const *l = sys_rows[i - napp].label;
+    if(strcmp(l, "Shape") && strcmp(l, "Level") && is(l)) return true;
+    for(unsigned k = 0; k < sizeof also / sizeof *also; k++) if(!strcmp(also[k].label, l) && is(also[k].too)) return true;
+    return false;
+}
 bool settings_search_open(int i, void (*behind)(void))
 {
     search_rows();
-    int g = geo_at(i), c = con_at(i);
+    int g = geo_at(i), c = con_at(i), pr = pride_at(i);
+    if(pr >= 0) return sys_open(SP_THEME, pr ? nth_pride(pr) + 1 : -1) == GO_HOME;
     if(c >= 0) { int a = con_app(c); settings_run_at(lists[a].items, lists[a].n, con_row(c), behind); return false; }
     if(g >= 0) {
         settings_run_at(lists[SA_GEOM].items, lists[SA_GEOM].n, geo_rows[g].row, behind);

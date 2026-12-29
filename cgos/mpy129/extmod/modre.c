@@ -39,7 +39,7 @@
 
 #if MICROPY_PY_RE
 
-#define re1_5_stack_chk() mp_cstack_check()
+#define re1_5_stack_chk() (mp_cstack_check(), mpy129_work(1))     // (CG100+: AC)
 
 #include "lib/re1.5/re1.5.h"
 
@@ -257,7 +257,7 @@ static mp_obj_t re_search(size_t n_args, const mp_obj_t *args) {
 MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(re_search_obj, 2, 4, re_search);
 
 static mp_obj_t re_split(size_t n_args, const mp_obj_t *args) {
-    mp_obj_re_t *self = MP_OBJ_TO_PTR(args[0]);
+    mp_obj_re_t *self = MP_OBJ_TO_PTR(mp_obj_is_type(args[0], (mp_obj_type_t *)&re_type) ? args[0] : mod_re_compile(1, args));     // (CG100+: re.split() too)
     Subject subj;
     size_t len;
     const mp_obj_type_t *str_type = mp_obj_get_type(args[1]);
@@ -300,6 +300,44 @@ static mp_obj_t re_split(size_t n_args, const mp_obj_t *args) {
     return retval;
 }
 MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(re_split_obj, 2, 3, re_split);
+
+// CG100+: findall(), as Python's: the matches, or their group, or their groups
+static mp_obj_t re_findall(mp_obj_t pattern, mp_obj_t where) {
+    mp_obj_re_t *self = MP_OBJ_TO_PTR(mp_obj_is_type(pattern, (mp_obj_type_t *)&re_type) ? pattern : mod_re_compile(1, &pattern));
+    const mp_obj_type_t *str_type = mp_obj_get_type(where);
+    Subject subj;
+    size_t len;
+    subj.begin_line = subj.begin = mp_obj_str_get_data(where, &len);
+    subj.end = subj.begin + len;
+    int n = self->re.sub + 1;
+    mp_obj_t found = mp_obj_new_list(0, NULL);
+    const char **caps = mp_local_alloc(n * 2 * sizeof(char *));
+    while (true) {
+        memset((char **)caps, 0, n * 2 * sizeof(char *));
+        if (!re1_5_recursiveloopprog(&self->re, &subj, caps, n * 2, false)) {
+            break;
+        }
+        mp_obj_t one = MP_OBJ_NULL;
+        mp_obj_tuple_t *t = n > 2 ? MP_OBJ_TO_PTR(mp_obj_new_tuple(n - 1, NULL)) : NULL;
+        for (int i = n > 1; i < n; i++) {
+            one = mp_obj_new_str_of_type(str_type, (const byte *)caps[2 * i], caps[2 * i] ? caps[2 * i + 1] - caps[2 * i] : 0);
+            if (t) {
+                t->items[i - 1] = one;
+            }
+        }
+        mp_obj_list_append(found, t ? MP_OBJ_FROM_PTR(t) : one);
+        subj.begin = caps[1];
+        if (caps[0] == caps[1]) {
+            if (subj.begin >= subj.end) {
+                break;
+            }
+            subj.begin++;
+        }
+    }
+    mp_local_free((char **)caps);
+    return found;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(re_findall_obj, re_findall);
 
 #if MICROPY_PY_RE_SUB
 
@@ -429,6 +467,7 @@ static const mp_rom_map_elem_t re_locals_dict_table[] = {
     { MP_ROM_QSTR(MP_QSTR_match), MP_ROM_PTR(&re_match_obj) },
     { MP_ROM_QSTR(MP_QSTR_search), MP_ROM_PTR(&re_search_obj) },
     { MP_ROM_QSTR(MP_QSTR_split), MP_ROM_PTR(&re_split_obj) },
+    { MP_ROM_QSTR(MP_QSTR_findall), MP_ROM_PTR(&re_findall_obj) },
     #if MICROPY_PY_RE_SUB
     { MP_ROM_QSTR(MP_QSTR_sub), MP_ROM_PTR(&re_sub_obj) },
     #endif
@@ -480,6 +519,8 @@ MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_re_compile_obj, 1, 2, mod_re_compile);
 static const mp_rom_map_elem_t mp_module_re_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_re) },
     { MP_ROM_QSTR(MP_QSTR_compile), MP_ROM_PTR(&mod_re_compile_obj) },
+    { MP_ROM_QSTR(MP_QSTR_split), MP_ROM_PTR(&re_split_obj) },
+    { MP_ROM_QSTR(MP_QSTR_findall), MP_ROM_PTR(&re_findall_obj) },
     { MP_ROM_QSTR(MP_QSTR_match), MP_ROM_PTR(&re_match_obj) },
     { MP_ROM_QSTR(MP_QSTR_search), MP_ROM_PTR(&re_search_obj) },
     #if MICROPY_PY_RE_SUB

@@ -27,9 +27,19 @@ int os_text_width(osfont_t font, char const *str);
    is drawn as it is: */
 int os_text_raw(int x, int y, osfont_t font, uint16_t color, char const *str);
 int os_text_raw_width(osfont_t font, char const *str);
+/* (a part of a line, which the caller tells the tests of as a whole: readtext.c) */
+int os_text_part(int x, int y, osfont_t font, uint16_t color, char const *str);
 int os_text_height(osfont_t font);
 /* Maths-font cell of the Casio character at s (one or two bytes, *len set). */
 int math_cell(unsigned char const *s, int *len);
+/* V200VI: the letter E9 n as rows of 32 dots (the first the leftmost), the first row VI_UP over the text's: its width, 0 if there is none */
+#define VI_UP 2
+#define VI_ROWS 28
+/* the first character of s in OSF_LARGE, as such rows; *len: its bytes. A space: none, 5 wide */
+int os_large_rows(char const *s, int *len, uint32_t r[VI_ROWS]);
+/* EACT4: the sign E8 c, one of ours, as 18 rows of 24 dots (bit 23 the leftmost): its width, 0 if there is none */
+int os_own_rows(unsigned c, uint32_t r[18]);
+int os_vi_rows(osfont_t font, unsigned n, uint32_t r[VI_ROWS]);
 
 /* Casio character codes used in Calculate */
 #define CH_MUL    "\xA9"

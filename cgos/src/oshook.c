@@ -19,8 +19,8 @@
          black)
 
    V1HOOKS: the image's table also has id 2 (start: cu-loader's start hook, at
-   a cold start of the OS, posts the key that runs the loader's power-on mode,
-   which opens CUSTART.BIN's add-in). With Start in CG100+ On the file carries
+   a cold start of the OS, runs the loader's power-on mode, which opens
+   CUSTART.BIN's add-in: V200DIRECT: itself, before Casio's HOME is set up). With Start in CG100+ On the file carries
    an entry with id 2 too (its other fields 0: it is only a switch), after id 1
    when both are wanted; Power-off Effect Casio with Start in CG100+ On is a
    file with only id 2. The payload then follows the n entries (offset 16 + 32 n).
@@ -32,7 +32,11 @@
    payload's HOOK_RESTART bit (0x100 in its mode word): the off takes the OS's
    own deep branch and ON starts the OS afresh, into CG100+ (hook/offhook.c).
    Power-off Effect Casio with it is an id 1 entry too, mode 2: the payload
-   draws nothing and the OS shows its own off message. */
+   draws nothing and the OS shows its own off message.
+
+   V200ANIM: System > Display Settings > Power-off's other styles: mode 3 has the picture behind the payload, packed
+   (hook/offhook.c says how), made here a few ms at a time while nobody presses a key; mode 4 is Your Screen (no
+   picture). Bits 16 to 19 are the effect. A picture that does not fit: CG100+'s. */
 #include "oshook.h"
 #include "os.h"
 #include "settings.h"
@@ -40,6 +44,8 @@
 #include "inflate.h"
 #include "lock.h"
 #include "save.h"
+#include "offstyle.h"
+#include "theme.h"
 #include <stdlib.h>
 #include <string.h>
 #ifndef M2_HOST
@@ -58,10 +64,10 @@ static void put16(uint8_t *p, uint32_t v) { p[0] = v >> 8; p[1] = v; }
 
 static int entries(int mode, bool start) { return (mode >= 0) + start; }
 
-int oshook_size(int mode, bool start)
+int oshook_size(int mode, bool start, int still_n)
 {
     int n = entries(mode, start);
-    return n ? 16 + 32 * n + (mode >= 0 ? (int)offhook_len : 0) : 0;
+    return n ? 16 + 32 * n + (mode >= 0 ? (int)offhook_len + still_n : 0) : 0;
 }
 
 /* V110FIXES: the payload, its mode and the name in one word, so that a start need not make the
@@ -69,12 +75,13 @@ int oshook_size(int mode, bool start)
 static uint32_t made_of(int mode, boot_owner_t const *own)
 {
     uint32_t h = (offhook_sum ^ (uint32_t)mode) * 0x01000193 ^ offhook_len;
+    if((mode & 0xff) == 3) h = (h ^ off_sum()) * 0x01000193;
     if(own) for(unsigned i = 0; i < sizeof *own; i++) h = (h ^ ((uint8_t const *)own)[i]) * 0x01000193;
     return h;
 }
 
 /* the header and entries, without the payload's sum */
-static void head(uint8_t *buf, int mode, bool start, boot_owner_t const *own)
+static void head(uint8_t *buf, int mode, bool start, boot_owner_t const *own, int still_n)
 {
     int n = entries(mode, start), pay = 16 + 32 * n;
     memset(buf, 0, pay);
@@ -86,7 +93,7 @@ static void head(uint8_t *buf, int mode, bool start, boot_owner_t const *own)
         put16(e, 1);
         put16(e + 2, 0);
         put32(e + 4, pay);
-        put32(e + 8, offhook_len);
+        put32(e + 8, offhook_len + still_n);
         put32(e + 12, 0x8C000000);
         put32(e + 16, 0x8C000000 + offhook_entry);
         put32(e + 24, made_of(mode, own));
@@ -95,16 +102,17 @@ static void head(uint8_t *buf, int mode, bool start, boot_owner_t const *own)
     if(start) put16(e, 2);
 }
 
-bool oshook_build(uint8_t *buf, int mode, bool start, boot_owner_t const *own)
+bool oshook_build(uint8_t *buf, int mode, bool start, boot_owner_t const *own, uint8_t const *still, int still_n)
 {
-    head(buf, mode, start, own);
+    head(buf, mode, start, own, still_n);
     if(mode < 0) return true;
     uint8_t *p = buf + 16 + 32 * entries(mode, start);
     if(zinflate_packed(p, (int)offhook_len, offhook_z, (int)offhook_zlen) != (int)offhook_len) return false;
     put32(p + 8, mode);
     if(own) memcpy(p + offhook_owner, own, sizeof *own);
+    if(still_n) memcpy(p + offhook_len, still, still_n);
     uint32_t h = 0x811C9DC5;
-    for(uint32_t i = 0; i < offhook_len; i++) h = (h ^ p[i]) * 0x01000193;
+    for(uint32_t i = 0; i < offhook_len + still_n; i++) h = (h ^ p[i]) * 0x01000193;
     put32(buf + 16 + 20, h);
     return true;
 }
@@ -154,52 +162,192 @@ int oshook_start_no(void)
 #endif
 }
 
+/* ---- V200ANIM: the picture packed for the payload, some rows a step (a still of CG100+'s is 6 to 16 KB) */
+#define PW 396
+#define PH 224
+#define PACK_MAX (56 * 1024)            /* the packed picture (the area has room for it, hook/offhook.c) */
+#define COLS 512
+typedef struct {
+    int y, n, cols, bits;               /* the next row, bytes of rows so far, colours, how many of a channel's low bits go */
+    uint16_t col[COLS], next[COLS], first[256];         /* the colours, found by a hash */
+    uint16_t row[PH];
+    uint8_t px[PACK_MAX];
+} pack_t;
+
+static void pack_from(pack_t *p, int bits)
+{
+    p->y = p->n = p->cols = 0;
+    p->bits = bits;
+    memset(p->first, 0xff, sizeof p->first);
+}
+static int col_of(pack_t *p, uint16_t c)
+{
+    int h = (c ^ c >> 7) & 255;
+    for(int i = p->first[h]; i != 0xffff; i = p->next[i]) if(p->col[i] == c) return i;
+    if(p->cols == COLS) return -1;
+    p->col[p->cols] = c;
+    p->next[p->cols] = p->first[h];
+    return p->first[h] = (uint16_t)p->cols++;
+}
+/* a row more; false: too many colours, or too long */
+__attribute__((optimize("O2")))
+static bool pack_row(pack_t *p, uint16_t const *s)
+{
+    static uint16_t const mask[4] = { 0xffff, 0xf7de, 0xe79c, 0xc718 };
+    uint16_t r[PW], m = mask[p->bits];
+    int lit = -1, n = p->n;
+    if(n + 2 * PW > PACK_MAX) return false;
+    for(int x = 0; x < PW; x++) r[x] = s[x] & m;
+    p->row[p->y] = (uint16_t)n;
+    for(int x = 0; x < PW; ) {
+        int best = 1, by = 0;
+        for(int k = 0; k < 4 && 1 << k <= x; k++) {
+            int l = 0, d = 1 << k;
+            if(r[x] != r[x - d]) continue;
+            while(x + l < PW && l < 33 + 255 && r[x + l] == r[x + l - d]) l++;
+            if(l > best) { best = l; by = k; }
+        }
+        if(best >= 2) {
+            p->px[n++] = (uint8_t)(0x80 | by << 5 | (best >= 33 ? 31 : best - 2));
+            if(best >= 33) p->px[n++] = (uint8_t)(best - 33);
+            x += best;
+            lit = -1;
+            continue;
+        }
+        int c = col_of(p, r[x++]);
+        if(c < 0) return false;
+        int bank = c >> 8 << 6;
+        if(lit < 0 || (p->px[lit] & 0x40) != bank || (p->px[lit] & 63) == 63) { lit = n; p->px[n++] = (uint8_t)bank; }
+        else p->px[lit]++;
+        p->px[n++] = (uint8_t)c;
+    }
+    p->n = n;
+    p->y++;
+    return true;
+}
+static int packed_size(pack_t const *p) { return (8 + 2 * p->cols + 2 * PH + p->n + 3) & ~3; }
+static void packed_out(pack_t const *p, uint8_t *o)
+{
+    int size = packed_size(p);
+    memset(o + size - 4, 0, 4);
+    put32(o, size); put16(o + 4, p->cols); put16(o + 6, 0);
+    o += 8;
+    for(int i = 0; i < p->cols; i++, o += 2) put16(o, p->col[i]);
+    for(int i = 0; i < PH; i++, o += 2) put16(o, p->row[i]);
+    memcpy(o, p->px, p->n);
+}
+
 /* V200SNAP: written a piece at a time (save.c): 20 KB in one call held the keys for half a second. The old file goes
    first, and the header is written last: one cut short has none, so the hook leaves it alone and the next start
    makes it again. Under way from oshook_begin() until oshook_step() says false */
 static savefile_t hook_file = { .name = HOOK_FILE, .exact = true };
-bool oshook_busy(void) { return save_busy(&hook_file); }
-bool oshook_step(void) { return save_step(&hook_file) > 0; }
+static struct { pack_t *p; int mode; bool start; uint32_t key; } make;         /* V200ANIM: mode 3's picture, being packed */
+static void make_drop(void) { free(make.p); make.p = NULL; }
+bool oshook_busy(void) { return make.p || save_busy(&hook_file); }
+
+/* the file, whole, in its place */
+static void hook_write(uint8_t *buf, int size, int mode, bool start, boot_owner_t const *own, pack_t const *p)
+{
+    uint8_t *still = p ? malloc(packed_size(p)) : NULL;
+    if(still) packed_out(p, still);
+    if(buf && (still || !p) && oshook_build(buf, mode, start, own, still, p ? packed_size(p) : 0)) {
+        cg_remote_hold();
+        file_delete(HOOK_FILE);
+        cg_remote_release();
+        save_forget(&hook_file);
+        save_begin(&hook_file, buf, size);
+        buf = NULL;
+    }
+    free(still);
+    free(buf);
+}
+
+/* mode 3: the picture as offfx.c has it ready (made now if it is not), then its rows packed */
+static void make_step(void)
+{
+    if(make.key != off_key()) { make_drop(); oshook_begin(); return; }       /* (another choice meanwhile) */
+    uint16_t const *pic = off_goes(make.p->y == 0);
+    if(!pic) {
+        if(off_goes_wait()) return;
+        make_drop();                    /* (no room for a picture: the file stays as it was) */
+        return;
+    }
+    for(int i = 0; i < 8 && make.p->y < PH; i++) {
+        if(pack_row(make.p, pic + make.p->y * PW)) continue;
+        if(make.p->bits == 3) {         /* a photo that will not pack: CG100+'s own */
+            off_goes_done();
+            make_drop();
+            boot_owner_t *own = owner_picture(true);
+            int mode = (make.mode & 0x100) | 1, size = oshook_size(mode, make.start, 0);
+            hook_write(malloc(SAVE_CAP(size)), size, mode, make.start, own, NULL);
+            free(own);
+            return;
+        }
+        pack_from(make.p, make.p->bits + 1);
+        return;
+    }
+    if(make.p->y < PH) return;
+    off_goes_done();
+    int size = oshook_size(make.mode, make.start, packed_size(make.p));
+    hook_write(malloc(SAVE_CAP(size)), size, make.mode, make.start, NULL, make.p);
+    make_drop();
+}
+bool oshook_step(void)
+{
+    if(make.p) { make_step(); return true; }
+    return save_step(&hook_file) > 0;
+}
 
 void oshook_begin(void)
 {
     if(!oshook_present()) return;
+    make_drop();
+    off_goes_done();
     int ids = oshook_present();
-    int v = set_v[SI_OSSAVE] ? 2 : set_v[SI_OFFANIM];    /* V200COUNTRY: the OS's own off, which saves (os_save_due) */
+    int v = (set_v[SI_OSSAVE] & 1) ? ST_CASIO : off_style();    /* V200COUNTRY: the OS's own off, which saves (os_save_due) */
     bool start = (ids & 4) && settings_start_on();      /* LOCK: with a password, the extras off too */
     bool restart = start && (ids & 2);       /* V101FIX: ON after any off outside CG100+ opens it */
+    int fx = off_fx() << 16;
     /* LOCK: Casio's own off then: with a password every off restarts the OS, and only that off keeps
        Casio's lists and variables through it (the emulator, 02.00: Statistics' List 1 was empty after
        the other). The extras off: likewise */
-    if(!os_extras || lock_exists()) v = 2;
-    int mode = (ids & 2) && (v != 2 || restart) ? (v == 2 ? 2 : v == 1) : -1;
+    if(!os_extras || lock_exists()) v = ST_CASIO;
+    int mode = !(ids & 2) ? -1 : v == ST_CASIO ? (restart ? 2 : -1) : v == ST_OFF ? 0
+             : v == ST_CG && !fx ? 1 : v == ST_SCREEN ? 4 | fx : 3 | fx;
     if(restart) mode |= 0x100;
     bool want = mode >= 0 || start;
     boot_owner_t *own = mode >= 0 && (mode & 0xff) == 1 ? owner_picture(true) : NULL;
     /* the same: the header and entries, but the sum (what the payload is made of is in them) */
     int cmp = want ? 16 + 32 * entries(mode, start) : 0;
     uint8_t got[16 + 64], is[16 + 64];
-    int n = file_read(HOOK_FILE, got, want ? cmp : (int)sizeof got);
-    if(want) head(is, mode, start, own);
+    int n = file_read(HOOK_FILE, got, want ? cmp : (int)sizeof got), still_n = 0;
+    bool pic = mode >= 0 && (mode & 0xff) == 3;
+    if(pic && n == cmp) {               /* (its picture's size is the file's own) */
+        still_n = (int)((uint32_t)got[24] << 24 | got[25] << 16 | got[26] << 8 | got[27]) - (int)offhook_len;
+        if(still_n <= 0 || still_n > PACK_MAX + 2048) still_n = 0;
+    }
+    if(want) head(is, mode, start, own, still_n);
     if(want && mode >= 0 && n == cmp) memcpy(is + 36, got + 36, 4);
-    int size = oshook_size(mode, start);
+    int size = oshook_size(mode, start, still_n);
     bool redo = want ? n != cmp || memcmp(got, is, cmp) : n >= 0;
     uint8_t *buf = want ? malloc(SAVE_CAP(size)) : NULL;
     if(!redo && mode >= 0 && buf) {         /* the power went in its last write: the sum in the header tells (the hook looks too) */
         uint32_t h = 0x811C9DC5;
         int all = file_read(HOOK_FILE, buf, size);
-        for(int i = size - (int)offhook_len; i < all; i++) h = (h ^ buf[i]) * 0x01000193;
+        for(int i = size - (int)offhook_len - still_n; i < all; i++) h = (h ^ buf[i]) * 0x01000193;
         put32(is + 36, h);
         redo = all != size || memcmp(got, is, cmp);
     }
-    if(redo) {
-        if(!want || (buf && oshook_build(buf, mode, start, own))) {
-            cg_remote_hold();
-            if(n >= 0) file_delete(HOOK_FILE);
-            cg_remote_release();
-            save_forget(&hook_file);
-            if(want) { save_begin(&hook_file, buf, size); buf = NULL; }
-        }
+    if(redo && pic) {
+        make.p = malloc(sizeof *make.p);
+        if(make.p) { pack_from(make.p, 0); make.mode = mode; make.start = start; make.key = off_key(); }
+    }
+    else if(redo && want) { hook_write(buf, size, mode, start, own, NULL); buf = NULL; }
+    else if(redo) {
+        cg_remote_hold();
+        file_delete(HOOK_FILE);
+        cg_remote_release();
+        save_forget(&hook_file);
     }
     free(buf);
     free(own);

@@ -150,10 +150,8 @@ static void setup_line(int i, int y, bool lit, expr_t const *edit, cursor_t cons
     int k = kind_of(i);
     uint16_t fg = lit ? OS_WHITE : OS_BLACK;
     if(k == L_EXEC) {
-        if(y + 24 <= 192) {
-            dsubimage(FR_X + at_right(289), FR_Y + y, &img_eq_execute, 0, lit ? 24 : 0, 90, 24, DIMAGE_NONE);
-            if(lit) theme_sel_pill(FR_X + at_right(289), FR_Y + y, FR_X + at_right(289) + 90 - 1, FR_Y + y + 24 - 1);
-        }
+        dsubimage(FR_X + at_right(289), FR_Y + y, &img_eq_execute, 0, lit ? 24 : 0, 90, 24, DIMAGE_NONE);
+        if(lit) theme_sel_pill(FR_X + at_right(289), FR_Y + y, FR_X + at_right(289) + 90 - 1, FR_Y + y + 24 - 1);
         return;
     }
     if(lit) eq_bar(0, y, list_end(setup_sb), y + 23, OS_BLACK);     /* V101FIX */
@@ -209,18 +207,21 @@ static void draw_setup_with(int edit_line, expr_t const *edit, cursor_t const *c
         if(next - off > 144) off = next - 144;
         for(int k = 1; k < count; k++) {
             int y = 48 - off + h + (k - 1) * 24;
-            if(y >= 48 && y + 24 <= 192)
-                setup_line(k, y, k == line && edit_line < 0, k == edit_line ? edit : NULL, cur);
+            if(!page_row(y, 24, 48, TO_TABS)) continue;
+            setup_line(k, y, k == line && edit_line < 0, k == edit_line ? edit : NULL, cur);
+            page_row_end();
         }
         int ey = 48 - off;
         bool lit = line == L_EQ && edit_line < 0;
-        if(ey > 24) {
+        /* V200EDGES: a tall equation is cut at the page's top, not gone as soon as its first rows are (Casio's is) */
+        if(os_extras ? page_row(ey, h, 48, TO_TABS) : ey > 24) {
             if(lit) eq_bar(0, ey, list_end(max), ey + h - 1, OS_BLACK);     /* V101FIX */
             eq_put(0, ey + up, OSF_MATH, lit ? OS_WHITE : OS_BLACK, "Eq:");
             m2_clip(48, at_bottom(191));
             if(lit) m2_draw_color(eqn, eq_x(), ey + up, OS_WHITE);
             else m2_draw(eqn, eq_x(), ey + up, NULL);
             m2_clip(-1000, 1000);
+            page_row_end();
         }
         if(max) {
             int track = at_bottom(144);     /* to the bottom */
@@ -240,7 +241,15 @@ void solver_draw_setup(void) { draw_setup_with(-1, NULL, NULL); }
    if the exact form is just the number. Worked out once per answer. */
 static expr_t *res_exact;
 static bool res_small;                  /* (res_exact is in the small font) */
+static void exact_root_now(void);
+/* V200STOP: these come after the answer: AC here leaves it with its decimals only */
 static void exact_root(void)
+{
+    work_begin();
+    exact_root_now();
+    if(work_end() && res_exact) { m2_free(res_exact); res_exact = NULL; }
+}
+static void exact_root_now(void)
 {
     static double for_x = NAN;
     static char for_text[400];
@@ -252,7 +261,7 @@ static void exact_root(void)
     memcpy(for_text, all, sizeof all);
     for_target = target; for_x = res_x; for_extras = os_extras;
     if(res_exact) { m2_free(res_exact); res_exact = NULL; }
-    if(!os_extras || !eqn || !converged || !isfinite(res_x) || !cas_init(0, 0, 0)) return;
+    if(!os_extras || !eqn || !converged || !isfinite(res_x) || !cas_here()) return;
     cas_reset();
     cx a = cas_parse(all);
     int v = vars[target];
@@ -297,7 +306,17 @@ static expr_t *row_text(char const *s)
     if(e) { cursor_t c = { e, 0 }; m2_insert_string(&c, s); }
     return e;
 }
+static void work_extras_now(void);
 static void work_extras(void)
+{
+    work_begin();
+    work_extras_now();
+    if(!work_end()) return;
+    for(int i = 0; i < sv_nwork; i++) m2_free(sv_work[i]);
+    sv_nwork = 0;
+    if(sv_other) { m2_free(sv_other); sv_other = NULL; }
+}
+static void work_extras_now(void)
 {
     static double for_x = NAN;
     static char for_text[400];
@@ -316,7 +335,7 @@ static void work_extras(void)
     var_name(vars[target], name);
     int v = vars[target];
     cx a = 0;
-    if(cas_init(0, 0, 0)) {
+    if(cas_here()) {
         cas_reset();
         a = cas_parse(all);
         if(!a || cas_error || v >= S_PI || c_type(a) != C_REL || c_kind(a) != R_EQ) a = 0;
@@ -529,7 +548,7 @@ static int newton(int v, double x0, double *root)
         x = also[i];
     }
     bool ran_out = true;
-    for(int it = 0; it < 200; it++) {
+    for(int it = 0; it < 200 && !work_stop(); it++) {
         if(f == 0) { *root = x; return 0; }
         double h = 1e-7 * (fabs(x) > 1e-3 ? fabs(x) : 1e-3), fp, fm, d;
         bool up = f_at(v, x + h, &fp), dn = f_at(v, x - h, &fm);
@@ -580,7 +599,7 @@ static bool bisect(int v, double x0, double *root)
     have[0] = have[1] = f_at(v, x0, &fat[0]);
     fat[1] = fat[0];
     double step = 0.01;
-    for(int i = 0; i < 120; i++, step *= 1.25) {
+    for(int i = 0; i < 120 && !work_stop(); i++, step *= 1.25) {
         for(int side = 0; side < 2; side++) {
             double x = at[side] + (side ? step : -step), f = 0;
             if(x < lower) x = lower;
@@ -613,11 +632,18 @@ static void execute(void)
     if(!sides()) { eq_error("Syntax ERROR", NULL, solver_draw_setup); return; }
     int v = vars[target];
     value_t keep = ev_vars[v];
-    double x;
+    double x = keep.d;
+    work_begin();                       /* V200STOP */
     int rc = lower > upper ? 2 : newton(v, keep.d, &x);
     if(rc && lower <= upper) {
         double other;
         if(bisect(v, keep.d, &other)) { x = other; rc = 0; }
+    }
+    int how = work_end();
+    if(how) {
+        ev_vars[v] = keep;
+        work_break(how, solver_draw_setup);
+        return;
     }
     if(rc == 2) {
         ev_vars[v] = keep;
@@ -841,8 +867,8 @@ int solver_key(int k)
         else if(eq_types_something(k) || field_popup_key(k)) enter(L_EQ, k);
         return SV_STAY;
     }
-    if(k == K_UP) line = (line + line_count() - 1) % line_count();
-    if(k == K_DOWN) line = (line + 1) % line_count();
+    if(k == K_UP) line = list_step(k, line, line_count());
+    if(k == K_DOWN) line = list_step(k, line, line_count());
     int kd = kind_of(line);
     if(k == K_TOOLS) tools();
     else if(k == K_NEXTTAB) execute();

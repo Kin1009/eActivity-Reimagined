@@ -10,7 +10,7 @@ TAG=toolchain-1
 SHA=b0617cbe7f02f896f7d8b0014b5b53818a5fd108aada6886b7bbdc0edcfe4ee6
 URL=https://github.com/PointOfPressure/cg100-sdk/releases/download/$TAG/cg100-toolchain-linux-x86_64.tar.xz
 GINT=https://github.com/PointOfPressure/gint-cu
-GINT_COMMIT=c4e424a4b995887893053f839c9b5a7eee5eaa00
+GINT_COMMIT=365cb607426dfd6ea05d2eade6e744d938fc6f6d
 dest="${1:-${CG100_TOOLCHAIN:-$HOME/.local/share/cg100-toolchain}}"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 if [ ! -x "$dest/bin/fxsdk" ]; then

@@ -49,6 +49,8 @@ void undo_grid_save(undo_grid_t const *g)
     push(0, g);
 }
 
+void undo_grid_drop(void) { drop(0); drop(1); owner = NULL; }
+
 void undo_grid_done(undo_grid_t const *g)
 {
     if(g != owner || !n[0]) return;

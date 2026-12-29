@@ -882,7 +882,7 @@ mp_obj_t mp_obj_instance_call(mp_obj_t self_in, size_t n_args, size_t n_kw, cons
         mp_raise_TypeError(MP_ERROR_TEXT("object not callable"));
         #else
         mp_raise_msg_varg(&mp_type_TypeError,
-            MP_ERROR_TEXT("'%s' object isn't callable"), mp_obj_get_type_str(self_in));
+            MP_ERROR_TEXT("'%s' object is not callable"), mp_obj_get_type_str(self_in));
         #endif
     }
     mp_obj_instance_t *self = MP_OBJ_TO_PTR(self_in);
@@ -1050,9 +1050,9 @@ static mp_obj_t type_call(mp_obj_t self_in, size_t n_args, size_t n_kw, const mp
 
     if (!MP_OBJ_TYPE_HAS_SLOT(self, make_new)) {
         #if MICROPY_ERROR_REPORTING <= MICROPY_ERROR_REPORTING_TERSE
-        mp_raise_TypeError(MP_ERROR_TEXT("can't create instance"));
+        mp_raise_TypeError(MP_ERROR_TEXT("cannot create instance"));
         #else
-        mp_raise_msg_varg(&mp_type_TypeError, MP_ERROR_TEXT("can't create '%q' instances"), self->name);
+        mp_raise_msg_varg(&mp_type_TypeError, MP_ERROR_TEXT("cannot create '%q' instances"), self->name);
         #endif
     }
 
@@ -1193,10 +1193,10 @@ static mp_obj_t mp_obj_new_type(qstr name, mp_obj_t bases_tuple, mp_obj_t locals
         // TODO: Verify with CPy, tested on function type
         if (!MP_OBJ_TYPE_HAS_SLOT(t, make_new)) {
             #if MICROPY_ERROR_REPORTING <= MICROPY_ERROR_REPORTING_TERSE
-            mp_raise_TypeError(MP_ERROR_TEXT("type isn't an acceptable base type"));
+            mp_raise_TypeError(MP_ERROR_TEXT("type is not an acceptable base type"));
             #else
             mp_raise_msg_varg(&mp_type_TypeError,
-                MP_ERROR_TEXT("type '%q' isn't an acceptable base type"), t->name);
+                MP_ERROR_TEXT("type '%q' is not an acceptable base type"), t->name);
             #endif
         }
         #if ENABLE_SPECIAL_ACCESSORS
@@ -1423,6 +1423,9 @@ MP_DEFINE_CONST_OBJ_TYPE(
     );
 
 void mp_load_super_method(qstr attr, mp_obj_t *dest) {
+    if (!mp_obj_is_type(dest[1], &mp_type_type)) {  /* (CG100+: a damaged .mpy) */
+        mp_raise_TypeError(NULL);
+    }
     mp_obj_super_t super = {{&mp_type_super}, dest[1], dest[2]};
     mp_load_method(MP_OBJ_FROM_PTR(&super), attr, dest);
 }

@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include "distmath.h"
+#include "os.h"         /* work_stop(): AC ends the long ones, which then fail (V200STOP) */
 
 /* rows: a list holds up to 999 (vars.h). Work space comes from the heap. */
 #define SM_MAX 999
@@ -78,7 +79,8 @@ static bool sm_one_in(double const *x, double const *f, int n, sm_one_t *o, sm_p
     int m = 0;
     for(int i = 0; i < n && m < SM_MAX; i++) {
         double w = f ? f[i] : 1;
-        if(w < 0) return false;
+        if(w < 0 || work_stop()) return false;
+        work_done(i, n + n / 16);       /* (what is worked out of them after it) */
         int j = m++;
         while(j > 0 && p[j - 1].x > x[i]) { p[j] = p[j - 1]; j--; }
         p[j].x = x[i];
@@ -138,6 +140,7 @@ static bool sm_lsq_in(int n, int k, double const *x, double const *y, double con
                       double (*A)[6], double *v)
 {
     for(int i = 0; i < n; i++) {
+        if(!(i & 31) && work_stop()) return false;      /* (V200CATBACK: 999 rows are 0.65 s on the calculator) */
         double s = w ? sqrt(w[i]) : 1;
         basis(x[i], arg, A[i]);
         for(int j = 0; j < k; j++) A[i][j] *= s;
@@ -145,6 +148,7 @@ static bool sm_lsq_in(int n, int k, double const *x, double const *y, double con
     }
     for(int j = 0; j < k; j++) {
         double norm = 0;
+        if(work_stop()) return false;
         for(int i = j; i < n; i++) norm += A[i][j] * A[i][j];
         norm = sqrt(norm);
         if(!(norm > 1e-12)) return false;
@@ -214,9 +218,10 @@ static double sm_eval(int type, sm_reg_t const *g, double x)
 /* Residual sum of squares of SinReg with the frequency held at b */
 static double sm_sin_at(int n, double const *x, double const *y, double b, double *co)
 {
-    if(!sm_lsq(n, 3, x, y, 0, sm_sinbasis, b, co)) return 1e300;
+    if(work_stop() || !sm_lsq(n, 3, x, y, 0, sm_sinbasis, b, co)) return 1e300;
     double s = 0;
     for(int i = 0; i < n; i++) {
+        if(!(i & 31) && work_stop()) return 1e300;
         double e = y[i] - co[0] * sin(b * x[i]) - co[1] * cos(b * x[i]) - co[2];
         s += e * e;
     }
@@ -225,7 +230,7 @@ static double sm_sin_at(int n, double const *x, double const *y, double b, doubl
 
 static int sm_cmp_med(double *v, int n, double *out)
 {
-    for(int i = 1; i < n; i++) {
+    for(int i = 1; i < n && !work_stop(); i++) {
         double t = v[i];
         int j = i;
         while(j > 0 && v[j - 1] > t) { v[j] = v[j - 1]; j--; }
@@ -264,7 +269,7 @@ static bool sm_regress_in(int type, int n, double const *xi, double const *yi,
            SM_MAX points) */
         int m = 0;
         for(int i = 0; i < n; i++) {
-            if(F[i] != floor(F[i]) || F[i] > SM_MAX - m) return false;
+            if(F[i] != floor(F[i]) || F[i] > SM_MAX - m || work_stop()) return false;
             for(int r = 0; r < (int)F[i]; r++) {
                 int j = m++;
                 while(j > 0 && sx[j - 1] > xi[i]) { sx[j] = sx[j - 1]; sy[j] = sy[j - 1]; j--; }
@@ -292,21 +297,28 @@ static bool sm_regress_in(int type, int n, double const *xi, double const *yi,
     if(type == REG_SIN) {
         if(n < 4) return false;
         double gap = xmax - xmin;
-        for(int i = 0; i < n; i++)
+        /* (the loading bar: measured, the pairs take as long as 560 fits do at 21500 rows) */
+        work_span_t whole = work_part(0, n, n + 21500);
+        for(int i = 0; i < n && !work_stop(); i++)
             for(int j = 0; j < n; j++) {
+                if(!j) work_done(i, n);
                 double d = fabs(xi[i] - xi[j]);
                 if(d > 0 && d < gap) gap = d;
             }
+        work_whole(whole);
+        work_part(n, n + 21500, n + 21500);
         double lo = 2 * DM_PI / (8 * (xmax - xmin)), hi = DM_PI / gap;
         double best = 1e300, bb = lo;
         int steps = 400;
-        for(int i = 0; i <= steps; i++) {
+        for(int i = 0; i <= steps && !work_stop(); i++) {
+            work_done(i, 561);
             double b = lo + (hi - lo) * i / steps, s = sm_sin_at(n, X, Y, b, co);
             if(s < best * (1 - 1e-9)) { best = s; bb = b; }
         }
         double step = (hi - lo) / steps;
         double a = bb - step > lo ? bb - step : lo, c = bb + step < hi ? bb + step : hi;
-        for(int i = 0; i < 80; i++) {
+        for(int i = 0; i < 80 && !work_stop(); i++) {
+            work_done(401 + 2 * i, 561);
             double m1 = a + (c - a) / 3, m2 = c - (c - a) / 3;
             if(sm_sin_at(n, X, Y, m1, co) < sm_sin_at(n, X, Y, m2, co)) c = m2;
             else a = m1;
@@ -314,6 +326,7 @@ static bool sm_regress_in(int type, int n, double const *xi, double const *yi,
         double b = (a + c) / 2;
         if(sm_sin_at(n, X, Y, lo, co) <= sm_sin_at(n, X, Y, b, co)) b = lo;
         double s = sm_sin_at(n, X, Y, b, co);
+        work_whole(whole);
         if(s >= 1e299) return false;
         g->a = hypot(co[0], co[1]);
         g->b = b;
@@ -338,6 +351,8 @@ static bool sm_regress_in(int type, int n, double const *xi, double const *yi,
         p[1] = -co[0];
         double lam = 1e-3, cur = 1e300;
         for(int it = 0; it < 300; it++) {
+            if(work_stop()) return false;
+            work_done(it, 300);
             double M[3][4] = { { 0 } }, sse = 0;
             for(int i = 0; i < n; i++) {
                 double u = exp(-p[1] * X[i]), den = 1 + p[0] * u, r = Y[i] - p[2] / den;
@@ -423,7 +438,7 @@ static bool sm_regress(int type, int n, double const *xi, double const *yi,
 {
     if(n < 2 || n > SM_MAX) return false;
     double *work = malloc((4 * n + (type == REG_MEDMED ? 3 * SM_MAX : 0)) * sizeof *work);
-    bool ok = work && sm_regress_in(type, n, xi, yi, f, g, work);
+    bool ok = work && sm_regress_in(type, n, xi, yi, f, g, work) && !work_halted();
     free(work);
     return ok;
 }
@@ -431,13 +446,18 @@ static bool sm_regress(int type, int n, double const *xi, double const *yi,
 /* The standard normal's z with probability p below it */
 static double sm_invnorm(double p)
 {
-    double lo = -40, hi = 40;
+    /* (V200STOP: Newton's steps, halving where one leaves the bracket: 6 or so, not 57: a point took 0.15 s) */
+    double lo = -40, hi = 40, z = 0, l, h;
     for(int i = 0; i < 200; i++) {
-        double m = (lo + hi) / 2, l, h;
-        dm_norm_pq(m, &l, &h);
-        if(l < p) lo = m; else hi = m;
+        dm_norm_pq(z, &l, &h);
+        if(l == p) break;
+        if(l < p) lo = z; else hi = z;
+        double to = z - (l - p) * 2.5066282746310002 * exp(z * z / 2);
+        if(!(to > lo && to < hi)) to = (lo + hi) / 2;
+        if(fabs(to - z) <= 1e-15 * fabs(z)) break;
+        z = to;
     }
-    return (lo + hi) / 2;
+    return z;
 }
 
 #endif

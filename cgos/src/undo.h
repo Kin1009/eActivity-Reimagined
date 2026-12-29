@@ -15,5 +15,7 @@ bool undo_grid(undo_grid_t const *g, int k);
 /* After a step that may have changed nothing (a menu left, a question answered Cancel): the save before it is
    dropped when the data is as it was */
 void undo_grid_done(undo_grid_t const *g);
+/* CRITSUBJECTSFIX: the steps are over: another form with the same undo_grid_t opens, or a part's screen (docs/ARCHITECTURE.md) closes */
+void undo_grid_drop(void);
 /* EACT1: every step forgotten: an eActivity strip opens or closes, and the grids are other data */
 void undo_grid_reset(void);

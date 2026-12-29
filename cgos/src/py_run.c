@@ -5,12 +5,14 @@
    the screen when the script ends, until BACK or AC; an error, or input(), brings the Shell back. */
 #include "python.h"
 #include "osfont.h"
+#include "cudb.h"
+#include "parts.h"
+#include "elog.h"
 #include <stdlib.h>
 #include <string.h>
 #include "../mpy129/mpy129.h"
-#include "coldstr.h"
-#include "explorer.h"
-#include "batlog.h"                     /* os_rtc_s() */
+
+#include "batlog.h"                     /* os_rtc_s(), os_dimmed() */
 #ifdef M2_HOST
 #include <ucontext.h>
 int sim_key_running(void);              /* sim.c: the next key of the script of keys (none left: the picture) */
@@ -52,20 +54,25 @@ static char const *w_answer;
 
 /* PY129: the + has MicroPython 1.29; without it the app is Casio's, 1.9.4. Fixed while an interpreter lives */
 static bool plus;
-static bool up;                 /* one lives */
-/* all of 1.29, its code too, is a pack (coldstr.h): nothing of it is called, or gone back to, before this has said so */
-#if defined CG_COLD || defined CG_LATE_TEST
-extern late_t const late_pyplus;
-#endif
-#define INTERPRETER() LATE_TAKE(plus ? LATE_PACK(pyplus) : NULL)
-static bool live(void) { return up; }
-static bool start(void) { INTERPRETER(); return up = plus ? mpy129_api.start() : mpy_start(); }
-static void stop(void) { if(!up) return; INTERPRETER(); if(plus) mpy129_api.stop(); else mpy_stop(); up = false; }
+/* V200CORE: the interpreters are a part (parts.h), and neither is opened to hear that it doesn't run. One that does may be closed
+   meanwhile, when another part needs the memory: what it has on the heap is good again when it is back at its addresses */
+static bool on;
+static bool live(void) { return on; }
+bool py_part(void (*behind)(void)) { return os_extras ? PART_READY(pyplus, behind) : PART_READY(python, behind); }
+static bool on_part;
+static bool start(void)
+{
+    /* (1 MB for the scripts, the interpreter, and what the app itself needs: py_start made other parts that are only open go) */
+    on_part = (plus ? PART_OPEN(pyplus) : PART_OPEN(python)) == PART_OK;
+    on = on_part && (plus ? mpy129_start() : mpy_start());
+    return on;
+}
+static void stop(void) { if(live()) { if(plus) mpy129_stop(); else mpy_stop(); } on = false; }
 
 static void script(void)
 {
     while(1) {
-        if(plus) mpy129_api.line(w_line);
+        if(plus) mpy129_line(w_line);
         else mpy_line(w_line);
         want = W_DONE;
         to_app();
@@ -97,12 +104,48 @@ static bool stack_make(void)
 
 bool py_live(void) { return live(); }
 
+/* V210PARTERR: HOME leaves the interpreter as it is, with its megabyte, until another app opens; a form opened from HOME's search is none, and
+   Further Maths found no memory. What it holds is the core's to free: its part may be closed. The Shell keeps its lines and starts anew at the
+   next one (python.c, shell_line). Not a script that waits at input() */
+char *mpy129_heap;
+uint8_t *mpy129_pystack;
+int mpy129_heap_n;
+unsigned py_held(void) { return on && plus && mpy129_heap && !py_waiting && os_cur_app != 12 ? (unsigned)mpy129_heap_n + (canvas ? DRAW_W * DRAW_H * 2 : 0) : 0; }
+bool py_give(void)
+{
+    if(!py_held()) return false;
+    free(mpy129_heap);
+    free(mpy129_pystack);
+    mpy129_heap = NULL;
+    mpy129_pystack = NULL;
+    free(canvas);           /* MEMKEEP: a drawing's 150 KB went on being held */
+    canvas = NULL;
+    on = py_drawn = false;
+#ifndef M2_HOST
+    if(stack) kfree(stack);
+    stack = NULL;
+#endif
+    PART_FORGET(pyplus);
+    return true;
+}
+
+/* V200REAL: a script that can't start says in CG100P.LOG which piece of memory it was, and how large (elog.h adds what there is) */
+static bool refused(char const *what)
+{
+    ELOG(elog_error, what);
+    py_stop();
+    return false;
+}
+
 bool py_start(void)
 {
     py_stop();
     mpy_pystack = os_extras ? 8192 : 4096;      /* (CG100+: a recursion twice as deep) */
     plus = os_extras;
-    if(!stack_make() || !start()) { py_stop(); return false; }
+    /* (the stack after the room is made, not before: 48 KB were refused with 1.5 MB in parts that were only open) */
+    parts_make_room(1350 * 1024);
+    if(!stack_make()) return refused("Python: no memory for the script's stack, 48 KB");
+    if(!start()) return refused(on_part ? "Python: no memory for the script, 64 KB or more" : "Python: its part would not open");
     return true;
 }
 
@@ -116,10 +159,15 @@ void py_stop(void)
     if(stack) kfree(stack);
 #endif
     stack = NULL;
+    PART_FORGET(python);
+    PART_FORGET(pyplus);
     free(canvas);
     canvas = NULL;
     py_waiting = py_drawn = false;
 }
+
+/* the steps left until the interpreter looks at AC (mpy129/port.c); here, since the tick's interrupt sets it (keywait.c) */
+int volatile mpy129_ticks;
 
 static uint32_t busy_at;
 static int turn;
@@ -130,9 +178,11 @@ static int held = -1, polls;            /* a key pressed while the script runs, 
 
 static int go(void)
 {
-    INTERPRETER();
     busy_at = cg_ms();
     stopped = false;
+#ifndef M2_HOST
+    os_script_on(true);
+#endif
     while(1) {
         to_script();
         if(want == W_CALL) w_n = w_call();
@@ -149,7 +199,8 @@ static int go(void)
     py_waiting = want == W_INPUT;
     if(py_waiting || !mpy_ok) py_drawn = false;
 #ifndef M2_HOST
-    keys_update();                      /* what was pressed meanwhile was the script's */
+    os_script_on(false);
+    os_keys_taken();                    /* what was pressed meanwhile was the script's */
 #endif
     return py_waiting ? PY_INPUT : PY_DONE;
 }
@@ -170,15 +221,15 @@ bool py_syntax_ok(char const *s, int n)
     bool was = live();
     if(!was) plus = os_extras;
     if(!was && !start()) return true;
-    INTERPRETER();
-    bool ok = plus ? mpy129_api.syntax_ok(s, n) : mpy_syntax_ok(s, n);
+    bool ok = plus ? mpy129_syntax_ok(s, n) : mpy_syntax_ok(s, n);
     if(!was) stop();
     return ok;
 }
 
 //--- what the interpreter asks for (mpy.h) ---------------------------------------------------
 
-void mpy_app_out(char const *s, unsigned n, bool error) { py_shell_out(s, (int)n, error); }
+static bool did_draw;           /* since the last look at the keys (mpy_draw_key) */
+void mpy_app_out(char const *s, unsigned n, bool error) { did_draw = true; py_shell_out(s, (int)n, error); }
 
 int mpy_app_input(char *out, int max)
 {
@@ -218,16 +269,8 @@ bool mpy_app_dir(char const *name)
     return !strcmp(name, "matplotlib") && py_rom_file("matplotlib\\pyplot.py", &n);
 }
 
-/* Casio's picture of its busy circle (Prob Sim's), a turn on */
-extern uint32_t const psa_busy[4][22];
-void py_busy(void)
-{
-    int x0 = FR_X + at_right(354), y0 = FR_Y + 1;
-    drect(x0, y0, x0 + 29, y0 + 21, OS_BLACK);
-    for(int r = 0; r < 22; r++)
-        for(int i = 0; i < 30; i++) if(psa_busy[turn & 3][r] >> (31 - i) & 1) dpixel(x0 + i, y0 + r, OS_WHITE);
-    turn++;
-}
+/* the busy circle, a turn on (busy.c) */
+void py_busy(void) { busy_draw(turn++); }
 
 /* PY129: time. (The simulator's clock stands still while a script runs: a pause and every look at the keys move it) */
 #ifdef M2_HOST
@@ -236,9 +279,19 @@ uint32_t mpy_app_ms(void) { return cg_ms() + slept; }
 void mpy_app_sleep(int ms) { slept += ms; }
 #else
 uint32_t mpy_app_ms(void) { return cg_ms(); }
-void mpy_app_sleep(int ms) { cg_sleep_ms(ms); }
+/* V200POWER: when the script last waited by itself: a pause, or a look at the keys */
+static uint32_t waited_at;
+void mpy_app_sleep(int ms) { waited_at = cg_ms(); cg_nap(ms, 10); }      /* (a key ends it early: the caller looks at AC and goes on) */
 #endif
 uint32_t mpy_app_clock(void) { return os_rtc_s(); }
+
+bool py_ac(void)
+{
+#ifndef M2_HOST
+    if(os_script_ac() || os_off_asked()) stopped = true;
+#endif
+    return stopped;
+}
 
 /* AC, looked for every few milliseconds */
 bool mpy_app_ac(void)
@@ -258,10 +311,13 @@ bool mpy_app_ac(void)
     if(now - last >= 10) {
         last = now;
         keys_update();
-        if(key_down(K_AC) || os_off_asked()) stopped = true;
+        if(os_script_ac() || os_off_asked()) stopped = true;
+        /* V200POWER: a script that only waits for someone: Auto Power Off as on any screen; it goes on at ON */
+        if(plus && !stopped && now - waited_at < 1000 && os_script_off_due()) { py_app_call(os_script_off); waited_at = busy_at = cg_ms(); }
+        else if(plus && !stopped && os_script_save_due()) { py_app_call(os_script_save); busy_at = cg_ms(); }
     }
 #endif
-    if((int)(now - busy_at) >= 200) {
+    if((int)(now - busy_at) >= 200 && !(plus && os_dimmed())) {     /* V200POWER: nothing turns on a dimmed screen */
         busy_at = now;
         py_busy();
         cg_update_rect(FR_X + at_right(354), FR_Y, FR_X + at_right(383), FR_Y + 22);
@@ -286,6 +342,7 @@ void mpy_draw_clear(void)
 }
 void mpy_draw_pixel(int x, int y, uint16_t c)
 {
+    did_draw = true;
     if((unsigned)x < DRAW_W && (unsigned)y < DRAW_H && canvas_get()) canvas[DRAW_W * y + x] = c;
 }
 int mpy_draw_get(int x, int y)
@@ -305,9 +362,17 @@ void mpy_draw_text(int x, int y, char const *s, uint16_t c, int size)
     if(!keep) return;
     memcpy(keep, at, n);
     for(int r = y; r < y1; r++) memcpy(at + DWIDTH * (r - y), canvas + DRAW_W * r, DRAW_W * 2);
-    char one[2] = { 0, 0 };
-    for(; *s && x < DRAW_W; s++) {
-        one[0] = *s >= ' ' && *s <= '~' ? *s : ' ';     /* (measured: a space for any other) */
+    for(int left = (int)strlen(s), len; *s && x < DRAW_W; s += len, left -= len) {
+        char one[4] = { *s >= ' ' && *s <= '~' ? *s : ' ' };    /* (measured: a space for any other) */
+        int k = 1;
+        len = 1;
+        if(os_extras && left > 1 && (uint8_t)s[1] >= 0x80 && f != OSF_SMALL && *s >= ' ') len = cudb_next(s, left, one, &k);
+        else if(os_extras && (uint8_t)*s >= 0x80) {
+            len = cudb_next(s, left, one, &k);
+            /* (V200CHARS: Casio's small letters have accents, no other sign) */
+            if(f == OSF_SMALL && !(k == 2 && ((uint8_t)*one == 0xe5 || (uint8_t)*one == 0xe6) && (uint8_t)one[1] <= 0x25)) { one[0] = ' '; k = 1; }
+        }
+        one[k] = 0;
         x = os_text_raw(x, 0, f, c, one);
     }
     for(int r = y; r < y1; r++) memcpy(canvas + DRAW_W * r, at + DWIDTH * (r - y), DRAW_W * 2);
@@ -324,6 +389,7 @@ void py_draw_screen(void)
 }
 void mpy_draw_show(void)
 {
+    did_draw = true;
     canvas_get();
     py_drawn = true;
     py_draw_screen();
@@ -340,9 +406,18 @@ int mpy_draw_key(void)
     held = -1;
     return k < 0 ? 0 : 10 * (10 - (k >> 4)) + (k & 15);
 #else
+    /* V200POWER: a loop that does nothing but look at the keys (looks less than 2 ms apart, nothing drawn or written between
+       them) sleeps between two looks, a key wakes it. Only with the +: Casio's own does not */
+    static int looks;
+    static uint32_t looked;
     keys_update();
+    waited_at = cg_ms();
+    if(did_draw || waited_at - looked >= 2) looks = 0;
+    did_draw = false;
+    if(plus && ++looks > 100) { cg_nap(10, 5); mpy129_poll(); keys_update(); }
+    looked = cg_ms();
     for(int r = 9; r >= 1; r--)
-        for(int c = 1; c <= 6; c++) if(key_down(r << 4 | c)) return 10 * (10 - r) + c;
+        for(int c = 1; c <= 6; c++) if(key_down(r << 4 | c)) { looks = 0; return 10 * (10 - r) + c; }
     return 0;
 #endif
 }

@@ -179,7 +179,7 @@ char const sheet_edx[] =        /* Pearson Edexcel 9MA0 formulae booklet, Issue 
     "a(1+x)" P "n" N "=1+nx+" F "n(n" M "1)" N "1" TM "2" N "x" SQ "+" DOTS "+" F "n(n" M "1)" DOTS "(n" M "r+1)" N "1" TM "2" TM DOTS TM "r" N "x" P "r" N "+" DOTS " for " AB "x" N "<1, n real\0"
     "#Logarithms and exponentials\0"
     "=" LG "a" N "x" N "=" F LG "b" N "x" N N LG "b" N "a" N N "\0"
-    "=e" P "x ln a" N "=a" P "x" N "\0"
+    "=e" P "xln(a)" N "=a" P "x" N "\0"
     "#Geometric series\0"
     "cS" SN "=" F "a(1" M "r" P "n" N ")" N "1" M "r" N "\0"
     "cS" INF "=" F "a" N "1" M "r" N " for " AB "r" N "<1\0"
@@ -393,10 +393,66 @@ char const sheet_words[] =      /* sentences the mark schemes of 9MA0/31 want: p
     "=Limit: it gives nothing beyond its last value, but ___ could be more\0"
     "#A probability and an aim\0"
     "=Smaller than the aim: unlikely to meet it. Larger: likely to meet it\0"
+    "#Range, standard deviation\0"
+    "=Range: the largest value minus the smallest\0"
+    "=Values added close to the mean (nearer than the standard deviation): the standard deviation falls\0"
     "#Two means or spreads\0"
     "=The mean of ___ is higher than the mean of ___, so on average ___\0"
     "=The standard deviation is smaller, so ___ is more consistent\0"
     "=Say whether that supports the claim or not\0";
+
+char const sheet_gcse_know[] =   /* GCSE Higher, not on the sheet: AQA 8300 specification v1.0, 3.1-3.6 (N7, A9, A12, A24, A25, R9-R11, R13, G3,
+                                    G16-G18, G21, P8, S3, S4) and its Appendix; what a question gives: the Appendix's last list */
+    "#Area and volume\0"
+    "=Rectangle: area=length" TM "width\0"
+    "=Triangle: area=" HALF TM "base" TM "height\0"
+    "=Parallelogram: area=base" TM "height\0"
+    "=The height is at right angles to the base\0"
+    "=Cuboid: volume=length" TM "width" TM "height\0"
+    "=Cylinder: volume=" PI "r" SQ "h\0"
+    "=Cylinder: curved surface area=2" PI "rh\0"
+    "#Part of a circle, angle x" DEG "\0"
+    "=Arc length=" F "x" N "360" N TM "2" PI "r\0"
+    "=Area of a sector=" F "x" N "360" N TM PI "r" SQ "\0"
+    "#Angles\0"
+    "=Triangle: they add up to 180" DEG "\0"
+    "=Quadrilateral: they add up to 360" DEG "\0"
+    "=Polygon, n sides: (n" M "2)" TM "180" DEG "\0"
+    "=Exterior angles: they add up to 360" DEG "\0"
+    "#Speed, density, pressure\0"
+    "=Speed=" F "distance" N "time" N "\0"
+    "=Density=" F "mass" N "volume" N "\0"
+    "=Pressure=" F "force" N "area" N "\0"
+    "#Percentages and proportion\0"
+    "=Percentage change=" F "change" N "original" N TM "100\0"
+    "=Direct proportion: y=kx\0"
+    "=Inverse proportion: y=" F "k" N "x" N "\0"
+    "#Straight lines and circles\0"
+    "=y=mx+c: gradient m, crosses the y-axis at c\0"
+    "=Gradient=" F "change in y" N "change in x" N "\0"
+    "=Parallel lines: the same gradient\0"
+    "=Perpendicular lines: m" S1 "m" S2 "=" NG "1\0"
+    "=Circle, centre (0, 0), radius r: x" SQ "+y" SQ "=r" SQ "\0"
+    "#Powers\0"
+    "=a" P "x" N TM "a" P "y" N "=a" P "x+y" N "\0"
+    "=a" P "x" N DV "a" P "y" N "=a" P "x" M "y" N "\0"
+    "=(a" P "x" N ")" P "y" N "=a" P "xy" N "\0"
+    "=a" P "0" N "=1, a" P NG "n" N "=" F "1" N "a" P "n" N N "\0"
+    "=a" P F "1" N "2" N N "=" R "a" N "\0"
+    "#Sequences\0"
+    "=Going up by d each time: nth term=dn+(first term" M "d)\0"
+    "=nth term an" SQ "+bn+c: the second differences are 2a\0"
+    "#Statistics\0"
+    "=Mean=" F "total of the values" N "how many" N "\0"
+    "=Histogram: frequency density=" F "frequency" N "class width" N "\0"
+    "=Interquartile range=upper quartile" M "lower quartile\0"
+    "#Probability\0"
+    "=A and B independent: P(A and B)=P(A)" TM "P(B)\0"
+    "#Given in the question: no need to learn\0"
+    "=Cone: curved surface area=" PI "rl, volume=" F "1" N "3" N PI "r" SQ "h\0"
+    "=l the slant height, h the height\0"
+    "=Sphere: surface area=4" PI "r" SQ ", volume=" F "4" N "3" N PI "r" P "3" N "\0"
+    "=Constant acceleration: v=u+at, s=ut+" HALF "at" SQ ", v" SQ "=u" SQ "+2as\0";
 
 /* the order board.h's SH_* number them in (each ends with an empty row: the literal's own 0) */
 #include <stdio.h>
@@ -404,6 +460,6 @@ int main(void)
 {
 #define OUT(s) fwrite(s, 1, sizeof s, stdout)
     OUT(sheet_book); OUT(sheet_know); OUT(sheet_gcse); OUT(sheet_edx); OUT(table_norm); OUT(table_pmcc); OUT(table_rand);
-    OUT(sheet_lds); OUT(sheet_words);
+    OUT(sheet_lds); OUT(sheet_words); OUT(sheet_gcse_know);
     return 0;
 }

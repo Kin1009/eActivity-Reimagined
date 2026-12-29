@@ -1,11 +1,11 @@
-/* CG100+: Memory's file explorer: Storage Memory with the + on (memory.c has Casio's own, for the + off).
+/* V200KINFIX: Memory's file explorer (Kin1009's, pull request 149): Storage Memory with the + on; memory.c has Casio's own,
+   for the + off.
 
-   - The list is Casio's (folders first, the icon, the name, the size), with whole names. OK opens: a folder; a text
-     in the editor (textedit.c); a note, table or picture in the viewers of eActivity's My Files (cudb.c); a drawing of
-     Geometry's is loaded; any other file as its bytes. A letter key goes to the next name that starts with it.
-   - TOOLS: Open, Edit, New File, New Folder, Copy, Move (then Paste Here in another folder), Rename, Delete, Detail,
-     Sort. DEL deletes too. Every delete asks.
-   - Care: CG100+'s own files and the password's are only shown (fx_protected). A file is replaced only when the new
+   - The list is Casio's (folders first, the icon, the name, the size), with whole names. OK opens: a folder; a text in
+     the editor (textedit.c); a drawing of Geometry's is loaded. A letter key goes to the next name that starts with it.
+   - TOOLS: Open, New File, New Folder, Copy, Move (then Paste Here in another folder), Rename, Delete, Detail, Sort,
+     Hide Hidden Files (on: names that start with "." are not listed; kept). DEL deletes too. Every delete asks.
+   - Care: CG100+'s own files and those that start it are only shown (fx_protected). A file is replaced only when the new
      one is written whole and read back (fx_save); a move deletes the original only after the copy was read back; a
      folder is copied or deleted only if everything in it can be. */
 #include "os.h"
@@ -15,7 +15,7 @@
 #include "explorer.h"
 #include "cudb.h"
 #include "lock.h"
-#include "python.h"
+#include "settings.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,12 +29,12 @@
 #define DEPTH   3                       /* folders in folders (lib/files.c's limit) */
 #define NAME_IN 20                      /* letters typed for a name */
 #define CHUNK   32768
+#define NAME_W  216                     /* Casio's room for a name: 12 of its letters, "Formulae.txt" */
 #define BLUE    0x001f
 #define TMP     ".cgt"                  /* NAME.cgt: the new NAME until it is whole */
 
 static file_find_t *ent;
 static int n_ent;
-static bool small;                      /* a name here is too long for Casio's letters: the menu's, for all */
 static bool more;                       /* the folder has more than LISTED */
 static int sel, top;
 static char dir[FX_PATH + 1];           /* "" (the root), "DATA", "DATA\\OLD" */
@@ -45,6 +45,9 @@ static char held[FX_PATH + 1];          /* Copy, Move: the file or folder to pas
 static bool held_move, held_folder;
 
 static char const *const ok_cancel[2] = { "OK", "Cancel" };
+
+/* Names that start with "." are left out unless Tools > Hide Hidden Files is off */
+static bool hiding(void) { return !(set_v[SI_OSSAVE] & OSSAVE_DOTFILES); }
 
 //--- names -----------------------------------------------------------------------------
 
@@ -77,11 +80,12 @@ static bool child(char *out, char const *name) { return join(out, dir, name); }
 
 void fx_shown(char const *name, char *out, int size)
 {
-    char u[2 * FX_PATH + 2];
+    char u[3 * FX_PATH + 2];
     int k = 0;
-    for(; *name && k < (int)sizeof u - 3; name++) {
+    for(; *name && k < (int)sizeof u - 4; name++) {
         uint8_t c = (uint8_t)*name;
-        if(c < 0x80) u[k++] = (char)c;
+        if(c == '?') { memcpy(u + k, "\xef\xbf\xbd", 3); k += 3; }      /* (a letter past Latin-1, which lib/files.c hands over so) */
+        else if(c < 0x80) u[k++] = (char)c;
         else { u[k++] = (char)(0xc0 | c >> 6); u[k++] = (char)(0x80 | (c & 0x3f)); }
     }
     cudb_text(u, k, out, size);
@@ -89,10 +93,14 @@ void fx_shown(char const *name, char *out, int size)
 
 bool fx_protected(char const *path)
 {
-    if(strchr(path, '\\')) return false;            /* (all of them are in the root) */
-    if(lock_is_file(path) || !ci_cmp(path, "CGOS.g3a") || !ci_cmp(path, EACT_FILE)) return true;
-    static char const own[] = "CG100P.";            /* the settings, variables, themes, log ... */
-    for(int i = 0; own[i]; i++) if(up((uint8_t)path[i]) != own[i]) return false;
+    /* the add-in, what starts it, the loader's program, an update by cable under way (all in the root) */
+    static char const *const own[] = { "CGOS.g3a", "CUSTART.BIN", "CUHOOKS.BIN", "mpm.bin", "PUTPART.BIN", "PUTROOM.BIN",
+        EACT_FILE };
+    if(strchr(path, '\\')) return false;
+    for(unsigned i = 0; i < sizeof own / sizeof *own; i++) if(!ci_cmp(path, own[i])) return true;
+    if(ext_is(path, ".CGP")) return true;   /* V200CORE: its parts */
+    static char const mine[] = "CG100P.";           /* the settings, variables, themes, log ... */
+    for(int i = 0; mine[i]; i++) if(up((uint8_t)path[i]) != mine[i]) return false;
     return true;
 }
 
@@ -100,6 +108,10 @@ static void draw(void);
 static void say(char const *l1, char const *l2) { popup_message(l1, l2, draw); }
 static bool guarded(char const *path)
 {
+    if(!strchr(path, '\\') && lock_exists() && lock_is_file(path)) {     /* LOCK */
+        say("Delete the password in", "System first.");
+        return true;
+    }
     if(!fx_protected(path)) return false;
     say("Protected file", "CG100+ needs it.");
     return true;
@@ -122,7 +134,6 @@ static bool same(char const *path, uint8_t const *b, char const *other, int n)
     return ok;
 }
 
-static bool quiet;                      /* another app is on the screen */
 /* path is not there: the bytes b, or the file from, written to it and read back */
 static int write_new(char const *path, uint8_t const *b, char const *from, int n)
 {
@@ -132,7 +143,7 @@ static int write_new(char const *path, uint8_t const *b, char const *from, int n
     if(!b && n && !t) return -1;
     for(int at = 0; at < n && r >= 0; at += CHUNK) {
         int k = n - at > CHUNK ? CHUNK : n - at;
-        if(n > 2 * CHUNK && !quiet) {
+        if(n > 2 * CHUNK) {
             char s[2 * FILE_NAME_MAX + 2];
             fx_shown(base_of(path), s, sizeof s);
             draw();
@@ -162,14 +173,6 @@ static int put_file(char const *path, uint8_t const *b, char const *from, int n)
     return file_rename(tmp, path) < 0 && !cg_files_sandbox ? -1 : 0;       /* (NAME.cgt is whole: recover) */
 }
 int fx_save(char const *path, void const *b, int n) { return put_file(path, b, NULL, n); }
-int fx_save_quiet(char const *path, void const *b, int n)
-{
-    quiet = true;
-    int r = put_file(path, b, NULL, n);
-    quiet = false;
-    return r;
-}
-
 /* The power went during put_file: NAME there, NAME.cgt may be cut short; NAME gone, NAME.cgt is the new one, whole */
 static bool recover(void)
 {
@@ -197,6 +200,7 @@ static int by_order(void const *a, void const *b)
     return c ? c : strcmp(x->name, y->name);
 }
 
+static bool dots(char const *n) { return !strcmp(n, ".") || !strcmp(n, ".."); }
 static void read_names(void)
 {
     char pat[FX_PATH + 3];
@@ -204,7 +208,8 @@ static void read_names(void)
     int n = file_find_all(pat, ent, LISTED), k = 0;
     more = n == LISTED;
     for(int i = 0; i < n; i++)
-        if(ent[i].name[0] != '@' && ent[i].name[0] != '.') ent[k++] = ent[i];      /* (the OS's own, and hidden ones) */
+        if(ent[i].name[0] != '@' && !dots(ent[i].name) && !(ent[i].name[0] == '.' && hiding()))     /* (the OS's own, and hidden ones) */
+            ent[k++] = ent[i];
     n_ent = k;
 }
 static void read_dir(void)
@@ -212,12 +217,6 @@ static void read_dir(void)
     read_names();
     if(recover()) read_names();
     qsort(ent, n_ent, sizeof *ent, by_order);
-    small = false;
-    for(int i = 0; i < n_ent && !small; i++) {
-        char s[2 * FILE_NAME_MAX + 2];
-        fx_shown(ent[i].name, s, sizeof s);
-        small = os_text_raw_width(OSF_MATH, s) > (ent[i].folder ? at_right(350) - 36 : 212);
-    }
     mem_count_free();
 }
 static void light(char const *name)
@@ -236,10 +235,9 @@ static void again(char const *name)
 }
 
 /* s in width px, its end left out for "..." */
-static void put_cut(int x, int y, osfont_t f, uint16_t c, char const *s, int width)
+static void cut_to(char t[2 * FX_PATH + 4], osfont_t f, char const *s, int width)
 {
-    char t[2 * FX_PATH + 4];
-    snprintf(t, sizeof t - 3, "%s", s);
+    snprintf(t, 2 * FX_PATH + 1, "%s", s);
     if(os_text_raw_width(f, t) > width) {
         int fit = 0;
         for(int n = 0; s[n]; ) {
@@ -252,11 +250,58 @@ static void put_cut(int x, int y, osfont_t f, uint16_t c, char const *s, int wid
         memcpy(t, s, fit);
         strcpy(t + fit, "...");
     }
+}
+static void put_cut(int x, int y, osfont_t f, uint16_t c, char const *s, int width)
+{
+    char t[2 * FX_PATH + 4];
+    cut_to(t, f, s, width);
     os_text_raw(FR_X + x, FR_Y + y, f, c, t);
+}
+
+/* The lit name where it is too long for its room (Kin1009's idea): it moves along until a key, to its end, waits there and starts
+   again. Only its own rows are drawn: as they are without a name (kept by name_room), the name, and what is beside its room */
+#define MOVE_MS   40
+#define MOVE_PX   2
+#define MOVE_REST 1000                  /* at both ends */
+static struct { uint16_t *was; int x, y, room; uint16_t c; char s[2 * FX_PATH + 4]; } mv;
+static void name_room(int x, int y, int room, char const *s, uint16_t c)    /* before the name is drawn */
+{
+    if(!mv.was) mv.was = malloc(24 * DWIDTH * 2);
+    if(!mv.was) return;
+    mv.x = FR_X + x, mv.y = FR_Y + y, mv.c = c;
+    mv.room = room;
+    strcpy(mv.s, s);
+    memcpy(mv.was, gint_vram + DWIDTH * mv.y, 24 * DWIDTH * 2);
+}
+static void name_at(int off)
+{
+    memcpy(gint_vram + DWIDTH * mv.y, mv.was, 24 * DWIDTH * 2);
+    os_text_raw(mv.x - off, mv.y + 3, OSF_MENU, mv.c, mv.s);
+    for(int r = 0; r < 24; r++) {
+        uint16_t *v = gint_vram + DWIDTH * (mv.y + r), *w = mv.was + DWIDTH * r;
+        int e = mv.x + mv.room;
+        memcpy(v, w, mv.x * 2);
+        memcpy(v + e, w + e, (DWIDTH - e) * 2);
+    }
+}
+static int name_wait(void)
+{
+    int k = -1, end = mv.room ? os_text_raw_width(OSF_MENU, mv.s) - mv.room : 0;
+    if(end <= 0) k = key_wait();
+    else for(int off = 0; k < 0; ) {
+        k = key_wait_timeout(off == 0 || off == end ? MOVE_REST : MOVE_MS);
+        if(k >= 0) break;
+        off = off == end ? 0 : off + MOVE_PX > end ? end : off + MOVE_PX;
+        name_at(off);
+        dupdate();
+    }
+    mv.room = 0;
+    return k;
 }
 
 static void draw(void)
 {
+    mv.room = 0;
     if(sel >= n_ent) sel = n_ent - 1;
     if(sel < 0) sel = 0;
     if(sel < top) top = sel;
@@ -271,22 +316,26 @@ static void draw(void)
     }
     os_text(FR_X, FR_Y + 24, OSF_MATH, BLUE, "SMEM");
     char s[2 * FX_PATH + 4];
+    /* (after Copy or Move: what is left to do, where the eye is) */
+    char const *how = held[0] ? "[TOOLS]:Paste Here" : more ? "First 400" : "";
+    int how_x = at_right(376) - os_text_width(OSF_MENU, how);
+    if(*how) os_text(FR_X + how_x, FR_Y + 30, OSF_MENU, held[0] ? BLUE : 0x8410, how);
     if(dir[0]) {
         char p[FX_PATH + 2];
         snprintf(p, sizeof p, "\\%s", dir);
         fx_shown(p, s, sizeof s);
-        put_cut(84, 30, OSF_MENU, OS_BLACK, s, at_right(376) - 84);
+        put_cut(84, 30, OSF_MENU, OS_BLACK, s, how_x - 84 - (*how ? 8 : 0));
     }
-    if(more) os_text(FR_X + at_right(376) - os_text_width(OSF_MENU, "First 400"), FR_Y + 30, OSF_MENU, 0x8410, "First 400");
     if(!n_ent)
         os_text(FR_X + (at_right(384) - os_text_width(OSF_MATH, "No Data")) / 2 - 3, FR_Y + at_mid_y(96), OSF_MATH, 0x8c51, "No Data");
-    for(int i = top; i < top + VIS && i < n_ent; i++) {
+    for(int i = top, y = 48; i < n_ent && page_row(y, 24, 48, TO_TABS); i++, y += 24, page_row_end()) {
         file_find_t const *e = &ent[i];
-        int y = 48 + 24 * (i - top);
         bool lit = i == sel;
         mem_row(y, e->name, e->folder ? -1 : (int)e->size, e->folder, lit, n_ent > VIS);
         fx_shown(e->name, s, sizeof s);
-        int room = e->folder ? at_right(350) - 36 : 212;
+        int room = e->folder ? at_right(350) - 36 : NAME_W;
+        bool small = os_text_raw_width(OSF_MATH, s) > room;     /* (this one only: Casio's letters for the others) */
+        if(lit && small) name_room(36, y, room, s, OS_WHITE);
         put_cut(36, y + (small ? 3 : 0), small ? OSF_MENU : OSF_MATH, lit ? OS_WHITE : OS_BLACK, s, room);
     }
     mem_scrollbar(n_ent, top);
@@ -296,7 +345,6 @@ static void draw(void)
 //--- folders, everything in them ---------------------------------------------------------------
 
 typedef struct { int files, folders; uint32_t room; bool bad; } tree_t;     /* bad: something in it cannot be reached */
-static bool dots(char const *n) { return !strcmp(n, ".") || !strcmp(n, ".."); }
 static int list_in(char const *path, file_find_t **f)
 {
     char pat[FX_PATH + 3];
@@ -313,7 +361,7 @@ static void measure(char const *path, int level, int extra, int deeper, tree_t *
     for(int i = 0; i < n && !t->bad; i++) {
         char sub[FX_PATH + 1];
         if(dots(f[i].name)) continue;
-        if(f[i].cut || f[i].name[0] == '.' || f[i].name[0] == ' ' || !join(sub, path, f[i].name) || (int)strlen(sub) + extra > FX_PATH) { t->bad = true; break; }
+        if(f[i].cut || (f[i].name[0] == '.' && hiding()) || f[i].name[0] == ' ' || !join(sub, path, f[i].name) || (int)strlen(sub) + extra > FX_PATH) { t->bad = true; break; }
         t->room += (f[i].size + 4095) / 4096 * 4096;
         if(!f[i].folder) { t->files++; continue; }
         t->folders++;
@@ -364,10 +412,17 @@ static int copy_all(char const *from, char const *to, bool folder, uint32_t size
 
 //--- what TOOLS does ---------------------------------------------------------------------------
 
+/* a name in a box: what its panel has room for, a scroll bar beside it too */
+static void in_box(char out[2 * FX_PATH + 4], char const *name)
+{
+    char s[2 * FILE_NAME_MAX + 2];
+    fx_shown(name, s, sizeof s);
+    cut_to(out, OSF_MENU, s, 290);
+}
 static bool ask(char const *q, char const *name)
 {
-    char t[2 * FILE_NAME_MAX + 40], s[2 * FILE_NAME_MAX + 2];
-    fx_shown(name, s, sizeof s);
+    char t[2 * FX_PATH + 40], s[2 * FX_PATH + 4];
+    in_box(s, name);
     snprintf(t, sizeof t, "%s\n%s", TR(q), s);
     return popup_ask(t, ok_cancel, 2, draw) == 0;
 }
@@ -392,8 +447,8 @@ static void delete_one(void)
         if(t.files + t.folders) {
             /* (Cancel is lit: everything in it goes) */
             static char const *const no_yes[2] = { "Cancel", "Delete all of it" };
-            char s[2 * FILE_NAME_MAX + 2], q[2 * FILE_NAME_MAX + 60];
-            fx_shown(e->name, s, sizeof s);
+            char s[2 * FX_PATH + 4], q[2 * FX_PATH + 60];
+            in_box(s, e->name);
             snprintf(q, sizeof q, "%s\nFiles: %d  Folders: %d", s, t.files, t.folders);
             if(popup_ask(q, no_yes, 2, draw) != 1) return;
         }
@@ -409,7 +464,8 @@ static void delete_one(void)
 /* the name typed, with ext; false: BACK, or no good (said) */
 static bool ask_name(char const *label, char *base, char const *ext, char *name, char *path)
 {
-    if(!popup_filename(label, base, NAME_IN, draw)) return false;
+    int had = (int)strlen(base);            /* (a name from a computer may be longer: none of it is lost) */
+    if(!popup_filename(label, base, had > NAME_IN ? had : NAME_IN, draw)) return false;
     if(strlen(base) + strlen(ext) > FILE_NAME_MAX) { say("The name is too long.", NULL); return false; }
     snprintf(name, FILE_NAME_MAX + 1, "%s%s", base, ext);
     if(!child(path, name)) { say("The path is too long.", NULL); return false; }
@@ -452,7 +508,6 @@ static void rename_one(void)
     snprintf(ext, sizeof ext, "%s", e->folder ? "" : ext_of(e->name));      /* (the kind stays) */
     snprintf(base, sizeof base, "%s", e->name);
     base[strlen(base) - strlen(ext)] = 0;
-    if(strlen(base) > NAME_IN) base[NAME_IN] = 0;
     for(char const *c = base; *c; c++) if((uint8_t)*c >= 0x80) { base[0] = 0; break; }
     if(e->folder) {
         /* (what is in it must still be reached by its new, longer name) */
@@ -516,8 +571,8 @@ static void paste(void)
     }
     else if(at >= 0) {
         if(held_folder || ent[at].folder) { say("Already Exists", NULL); return; }
-        char q[2 * FILE_NAME_MAX + 60], s[2 * FILE_NAME_MAX + 2];
-        fx_shown(name, s, sizeof s);
+        char q[2 * FX_PATH + 60], s[2 * FX_PATH + 4];
+        in_box(s, name);
         snprintf(q, sizeof q, "[%s]\nAlready Exists\nOverwrite OK?", s);
         if(guarded(to) || popup_ask(q, ok_cancel, 2, draw) != 0) return;
         child(to, ent[at].name);                        /* (its own capitals) */
@@ -557,9 +612,11 @@ static void detail(void)
         mem_status();
         fx_shown(e->name, s, sizeof s);
         bool big = os_text_raw_width(OSF_MATH, s) <= at_right(376) - 18;
+        mv.room = 0;
+        if(!big) name_room(18, 24, at_right(376) - 18, s, OS_BLACK);
         put_cut(18, big ? 24 : 27, big ? OSF_MATH : OSF_MENU, OS_BLACK, s, at_right(376) - 18);
         char const *kind = e->folder ? "Folder" : ext_is(e->name, ".txt") || ext_is(e->name, ".md") ? "Text File"
-            : ext_is(e->name, ".g3a") ? "Add-In File" : ext_is(e->name, ".g4e") ? "eActivity File" : mem_type(e->name);
+            : ext_is(e->name, ".g3a") ? "Add-In File" : mem_type(e->name);
         if(!strcmp(kind, "Unavailable File")) kind = "Other File";
         os_text(FR_X + 18, FR_Y + 48, OSF_MATH, OS_BLACK, kind);
         if(e->folder) snprintf(t, sizeof t, "Files:%d  Folders:%d", in.files, in.folders);
@@ -568,59 +625,12 @@ static void detail(void)
         if(ok && fx_protected(path)) os_text(FR_X + 18, FR_Y + 126, OSF_MENU, BLUE, "Protected: CG100+ needs this file.");
         else os_text(FR_X + 18, FR_Y + at_bottom(192), OSF_MENU, 0x8410, "[OK]:Open");
         dupdate();
-        int k = key_wait();
+        int k = name_wait();
         if(k == K_HOME) { home = true; return; }
-        if(k == K_UP) sel = (sel + n_ent - 1) % n_ent;
-        else if(k == K_DOWN) sel = (sel + 1) % n_ent;
+        if(k == K_UP || k == K_DOWN) sel = list_step(k, sel, n_ent);
         else if(k == K_OK || k == K_EXE) { key_wait_release(); popup_from = -1; return; }
         else if(k == K_BACK || k == K_LEFT || k == K_AC) return;
     }
-}
-
-/* any file, its bytes: where, eight of them, and the letters they are. Read only */
-static void bytes(char const *path, char const *name, int size)
-{
-    enum { ROW = 8, ROWS = 10, PAGE = ROW * ROWS, HELD = 4096 };
-    uint8_t *b = malloc(HELD);
-    int from = -1, got = 0, at = 0, last = size > PAGE ? (size - PAGE + ROW - 1) / ROW * ROW : 0;
-    if(!b) { say("Not enough memory", NULL); return; }
-    while(1) {
-        if(from < 0 || at < from || at + PAGE > from + HELD) {
-            from = at > HELD / 2 ? (at - HELD / 2) / ROW * ROW : 0;
-            got = size ? file_read_part(path, from, b, HELD) : 0;
-        }
-        os_clear();
-        mem_status();
-        drect(FR_X + 40, FR_Y, FR_X + FR_W - 1, FR_Y + 22, OS_BLACK);
-        char s[2 * FX_PATH + 4];
-        fx_shown(name, s, sizeof s);
-        put_cut(43, 3, OSF_MENU, OS_WHITE, s, at_right(376) - 43);
-        for(int r = 0; r < ROWS; r++) {
-            int y = 26 + 18 * r + (r ? FR_DB * r / ROWS : 0), p = at + ROW * r;
-            if(p >= size) break;
-            char t[12];
-            snprintf(t, sizeof t, "%06X", (unsigned)p);
-            for(int i = 0; i < 6; i++) py_char(4 + PY_COL * i, y, BLUE, (uint8_t)t[i]);
-            for(int i = 0; i < ROW && p + i - from < got; i++) {
-                uint8_t c = b[p + i - from];
-                snprintf(t, sizeof t, "%02X", c);
-                py_char(76 + 27 * i, y, OS_BLACK, (uint8_t)t[0]);
-                py_char(86 + 27 * i, y, OS_BLACK, (uint8_t)t[1]);
-                py_char(298 + PY_COL * i, y, c > ' ' && c <= '~' ? OS_BLACK : 0x8c51, c > ' ' && c <= '~' ? c : '.');
-            }
-        }
-        dupdate();
-        int k = key_wait();
-        if(k == K_HOME) home = true;
-        if(k == K_HOME || k == K_BACK || k == K_AC) break;
-        if(k == K_DOWN) at += ROW;
-        if(k == K_UP) at -= ROW;
-        if(k == K_RIGHT || k == K_PGDOWN) at += PAGE;
-        if(k == K_LEFT || k == K_PGUP) at -= PAGE;
-        if(at > last) at = last;
-        if(at < 0) at = 0;
-    }
-    free(b);
 }
 
 /* its first bytes are a text's */
@@ -631,7 +641,7 @@ static bool looks_text(char const *path, int size)
     return !n || (file_read_part(path, 0, b, n) == n && ted_is_text(b, n));
 }
 
-static void open_one(bool edit)
+static void open_one(void)
 {
     file_find_t const *e = &ent[sel];
     char path[FX_PATH + 1], name[FILE_NAME_MAX + 1];
@@ -639,7 +649,6 @@ static void open_one(bool edit)
     if(!child(path, e->name)) { say("The path is too long.", NULL); return; }
     strcpy(name, e->name);
     if(e->folder) {
-        if(edit) return;
         if(depth >= DEPTH) { say("Folders go three deep", "at most."); return; }
         strcpy(dir, path);
         depth++;
@@ -648,32 +657,27 @@ static void open_one(bool edit)
         return;
     }
     if(guarded(path)) return;
-    int size = (int)e->size, raw, type = cudb_kind_of(name, true, &raw);
-    if(!edit && ext_is(name, ".g4m")) { mem_load_g4m(path, size, draw); return; }
-    if(!edit && ext_is(name, ".g4e")) { say("An eActivity page:", "open it in eActivity."); return; }
-    bool view = raw == RAW_PIC || raw == RAW_PDF || (type >= 0 && type != CT_FILE && type != CT_NOTE);
-    if(!edit && view) { home = cudb_open_path(path, name, draw); return; }
-    if(looks_text(path, size)) {
-        if(size <= TED_MAX) { home = ted_open(path, draw); again(name); return; }
-        if(edit) { say("Too long to edit here", "(64 KB at most)."); return; }
-        if(type == CT_NOTE) { home = cudb_open_path(path, name, draw); return; }
-    }
-    if(edit) say("Not a text file:", "it can't be edited.");
-    else bytes(path, name, size);
+    int size = (int)e->size;
+    if(ext_is(name, ".g4m")) { mem_load_g4m(path, size, draw); return; }
+    if(!looks_text(path, size)) { say("Not a text file:", "it can't be opened here."); return; }
+    if(size > TED_MAX) { say("Too long to open here", "(64 KB at most)."); return; }
+    home = ted_open(path, draw);
+    again(name);
 }
 
 static void tools(void)
 {
-    enum { T_PASTE, T_OPEN, T_EDIT, T_FILE, T_FOLDER, T_COPY, T_MOVE, T_RENAME, T_DELETE, T_DETAIL, T_SORT, T_N };
-    static char const *const name[T_N] = { "Paste Here", "Open", "Edit", "New File", "New Folder", "Copy", "Move", "Rename",
-        "Delete", "Detail", "Sort" };
+    enum { T_PASTE, T_OPEN, T_FILE, T_FOLDER, T_COPY, T_MOVE, T_RENAME, T_DELETE, T_DETAIL, T_SORT, T_HIDE, T_N };
+    static char const *const name[T_N] = { "Paste Here", "Open", "New File", "New Folder", "Copy", "Move", "Rename",
+        "Delete", "Detail", "Sort", "Hide Hidden Files" };
     popitem_t it[T_N];
     int id[T_N], n = 0;
     for(int i = 0; i < T_N; i++) {
         if(i == T_PASTE && !held[0]) continue;
-        if(!n_ent && i != T_PASTE && i != T_FILE && i != T_FOLDER) continue;
+        if(!n_ent && i != T_PASTE && i != T_FILE && i != T_FOLDER && i != T_HIDE) continue;
         id[n] = i;
-        it[n++] = (popitem_t){ name[i], NULL, i == T_FILE || i == T_SORT ? POP_CHEVRON : 0 };
+        it[n++] = (popitem_t){ name[i], NULL, i == T_FILE || i == T_SORT ? POP_CHEVRON
+            : i == T_HIDE ? hiding() ? POP_TOGGLE_ON : POP_TOGGLE_OFF : 0 };
     }
     bool whole = popup_whole_frame;
     popup_whole_frame = true;
@@ -682,8 +686,7 @@ static void tools(void)
     if(r < 0) return;
     switch(id[r]) {
     case T_PASTE: paste(); break;
-    case T_OPEN: open_one(false); break;
-    case T_EDIT: open_one(true); break;
+    case T_OPEN: open_one(); break;
     case T_FILE: make_file(); break;
     case T_FOLDER: make_folder(); break;
     case T_COPY: hold(false); break;
@@ -693,7 +696,7 @@ static void tools(void)
     case T_DETAIL:
         popup_from = 0;
         detail();
-        if(popup_from < 0) { popup_from = 0; open_one(false); }
+        if(popup_from < 0) { popup_from = 0; open_one(); }
         break;
     case T_SORT: {
         static char const *const by[3] = { "Name", "Size", "Kind" };
@@ -702,15 +705,15 @@ static void tools(void)
         int s = popup_choose("Sort", by, 3, sorted, draw);
         if(s >= 0) { sorted = s; qsort(ent, n_ent, sizeof *ent, by_order); light(keep); }
         break; }
+    case T_HIDE: {
+        char keep[FILE_NAME_MAX + 1] = "";
+        if(n_ent) strcpy(keep, ent[sel].name);
+        set_v[SI_OSSAVE] ^= OSSAVE_DOTFILES;
+        calc_save_settings();
+        sel = top = 0;
+        again(keep);
+        break; }
     }
-}
-
-static char key_letter(int k)
-{
-    static uint8_t const keys[26] = { K_XTT, K_FRAC, K_SQRT, K_POW, K_SQUARE, K_EXP, K_COMMA, K_SIN, K_COS,
-        K_TAN, K_LPAR, K_RPAR, K_7, K_8, K_9, K_4, K_5, K_6, K_MUL, K_DIV, K_1, K_2, K_3, K_PLUS, K_MINUS, K_0 };
-    for(int i = 0; i < 26; i++) if(keys[i] == k) return (char)('A' + i);
-    return 0;
 }
 
 int explorer_tab(void)
@@ -727,7 +730,7 @@ int explorer_tab(void)
     while(!home) {
         draw();
         dupdate();
-        int k = key_wait();
+        int k = name_wait();
         if(k == K_HOME) break;
         if(k == K_PREVTAB || k == K_NEXTTAB) { ret = k; break; }
         if(k == K_BACK || (k == K_LEFT && depth)) {
@@ -744,17 +747,18 @@ int explorer_tab(void)
         }
         if(k == K_TOOLS) { tools(); continue; }
         if(!n_ent) continue;
-        if(k == K_UP) sel = (sel + n_ent - 1) % n_ent;
-        if(k == K_DOWN) sel = (sel + 1) % n_ent;
+        if(k == K_UP || k == K_DOWN) sel = list_step(k, sel, n_ent);
         sel = list_page(k, sel, top, VIS, n_ent);
-        if(k == K_OK || k == K_EXE || (k == K_RIGHT && ent[sel].folder)) { open_one(false); key_wait_release(); continue; }
+        if(k == K_OK || k == K_EXE || (k == K_RIGHT && ent[sel].folder)) { open_one(); key_wait_release(); continue; }
         if(k == K_DEL) { delete_one(); continue; }
-        char c = key_letter(k);
+        char c = ted_letter(k);
         for(int i = 1; c && i <= n_ent; i++) {
             int j = (sel + i) % n_ent;
             if(up((uint8_t)ent[j].name[0]) == c) { sel = j; break; }
         }
     }
+    free(mv.was);
+    mv.was = NULL;
     free(ent);
     ent = NULL;
     n_ent = 0;

@@ -156,9 +156,11 @@ static bool asking(int y, char const *what)
         return false;
     }
     int tries = LOCK_TRIES - lock_fails();
-    if(L.msg == M_WRONG && tries > 0)
-        snprintf(t, sizeof t, "Wrong %s. %d %s left.", L.page == P_CODE ? "code" : "password", tries, tries == 1 ? "try" : "tries");
-    else if(L.msg == M_WRONG) snprintf(t, sizeof t, "Wrong %s", L.page == P_CODE ? "code" : "password");
+    /* (whole sentences: each has its own translation) */
+    bool code = L.page == P_CODE;
+    if(L.msg == M_WRONG && tries == 1) snprintf(t, sizeof t, code ? "Wrong code. %d try left." : "Wrong password. %d try left.", tries);
+    else if(L.msg == M_WRONG && tries > 0) snprintf(t, sizeof t, code ? "Wrong code. %d tries left." : "Wrong password. %d tries left.", tries);
+    else if(L.msg == M_WRONG) snprintf(t, sizeof t, "%s", code ? "Wrong code" : "Wrong password");
     ctext(y, OSF_MENU, L.msg == M_WRONG ? RED : OS_BLACK, L.msg == M_WRONG ? t : L.msg == M_BUSY ? "Checking..." : what);
     return true;
 }
