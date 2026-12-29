@@ -20,8 +20,8 @@ The pictures on this page are from the PC simulator.
 
 [How to use it](docs/casio/eactivity.md) · [The page format](docs/g4e.md) · [The lines of a note](docs/NOTES.md)
 
-`pages/` has everything CG100+ has to read as 448 pages, in folders by subject and grade: Vietnamese school maths and science (grades 9 to 12), C++ in English and
-Vietnamese, Computer Science, formula sheets, science and GCSE notes. Copy what is in it into the `EACT` folder of the calculator's storage (320 KB). They are made in
+`pages/` has everything CG100+ has to read as pages, in folders by subject and grade: Vietnamese school maths and science (grades 9 to 12), C++ in English and
+Vietnamese, Computer Science, formula sheets, science and GCSE notes. Copy what is in it into the `EACT` folder of the calculator's storage. They are made in
 cg100-plus by `cgos/tools/allnotes.py`. Casio's `.g3e` pages from other models don't open.
 
 ## Build
