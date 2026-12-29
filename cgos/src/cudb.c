@@ -1635,6 +1635,21 @@ bool cudb_piece_show(cudb_piece_t *p)
     piece_out(p);
     return any;
 }
+#ifdef M2_HOST
+/* how much a formula of it is wider than the page (eactnotetest.py, allnotestest.py) */
+int cudb_piece_wide(cudb_piece_t *p)
+{
+    int most = 0;
+    piece_in(p);
+    for(int r = 0; r < nvrows; r++) for(int i = 0; i < vrows[r].na; i++) {
+        atom_t const *a = &atoms[vrows[r].a0 + i];
+        int const over = a->w - (VIEW_W - 12 - indent_of(vrows[r].kind));
+        if(a->font == F_MATH && over > most) most = over;
+    }
+    piece_out(p);
+    return most;
+}
+#endif
 bool cudb_piece_wrong(cudb_piece_t *p, char why[40])
 {
     bool bad = false;

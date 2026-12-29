@@ -14,13 +14,15 @@ The pictures on this page are from the PC simulator.
 - **Notes**: LaTeX formulas, tables, drawings that move, code, links between pages, and answers you can cover.
 - **Strips**: Calculate, Graph&Table, Equation, Statistics, Distribution, Recursion, Num Ineq or Notes, each keeping its own work inside the page.
 - **Pictures**: PNG, JPEG, BMP and `.CUI` files from `My files`.
-- **Files**: one `.g4e` file for each page, in the `EACT` folder. The new file is written and checked before the old one is removed.
+- **Files**: one `.g4e` file for each page, in the `EACT` folder or in folders inside it. The new file is written and checked before the old one is removed.
 
 <p><img src="docs/shots/casio/eact-insert.png" alt="TOOLS > Insert"> <img src="docs/shots/casio/eact-page.png" alt="A strip on a page"></p>
 
 [How to use it](docs/casio/eactivity.md) · [The page format](docs/g4e.md) · [The lines of a note](docs/NOTES.md)
 
-`pages/` has the notes of CG100+ as pages. Copy them into the `EACT` folder of the calculator's storage. Casio's `.g3e` pages from other models don't open.
+`pages/` has everything CG100+ has to read as 448 pages, in folders by subject and grade: Vietnamese school maths and science (grades 9 to 12), C++ in English and
+Vietnamese, Computer Science, formula sheets, science and GCSE notes. Copy what is in it into the `EACT` folder of the calculator's storage (320 KB). They are made in
+cg100-plus by `cgos/tools/allnotes.py`. Casio's `.g3e` pages from other models don't open.
 
 ## Build
 

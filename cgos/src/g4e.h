@@ -16,6 +16,7 @@
 #define G4E_TITLE     32               /* characters of a page's title */
 #define G4E_STITLE    24               /* ... of a strip's */
 #define G4E_MEMO      120              /* ... of a memo */
+#define G4E_PATH      48               /* a page's file with its folders */
 #define G4E_NAME      8                /* a file name's letters, without .G4E */
 
 /* the chunks (the type byte); a chunk of another type is kept as it is, and written back */
@@ -70,6 +71,9 @@ int g4_parse(uint8_t const *b, uint32_t n, g4page_t *p);
 /* p -> a file's bytes (malloc'd), NULL: no memory or over G4E_MAX */
 uint8_t *g4_build(g4page_t const *p, uint32_t *n);
 
+/* The folder the pages are read from and saved in: G4E_DIR, or one in it (EACT\VN\L9LY). Its name on the screen is in its TITLE.TXT */
+extern char g4_dir[G4E_PATH - 13];
+void g4_path(char *out, char const *name, char const *ext);      /* out: G4E_PATH */
 int g4_load(char const *name, g4page_t *p);
 /* Written as NAME.G4T, read back, then put in NAME.G4E's place: a save cut off anywhere leaves the page as
    it was before or as it is now. G4E_OK, G4E_FULL (the old file is as it was) or G4E_MEMORY. */

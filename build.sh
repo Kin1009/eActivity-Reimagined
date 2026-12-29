@@ -56,4 +56,4 @@ if [ -f build-cg/parts/parts.json ]; then
     python3 ../lib/partsjson.py build-cg/parts/parts.json "$(grep -l "CGSET:$(sed -n 's/.*"set": "\([0-9a-f]*\)".*/\1/p' build-cg/parts/parts.json)" ./*.g3a | head -1 | cut -c3-)" "$id" parts.json
     ls -la ./.*.CGP
 fi
-ls -la *.g3a
+ls -la *.g3a .*.g3a 2>/dev/null || true          # (Science is .CGVNSCI.g3a, a hidden name)

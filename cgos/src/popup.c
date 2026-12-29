@@ -47,6 +47,7 @@ __attribute__((noinline)) void os_clear(void)
        the second time 2 at a time by the CPU into uncached VRAM): on every full redraw */
     theme_sel_drop();           /* THEME1: a lit row drawn before is gone */
     theme_black_drop();         /* V103THEME: ... and a black page */
+    theme_glass_drop();
     anim_clear();               /* V110MYTHEME */
     dclear(OS_WHITE);
     if(FR_Y > 0) {

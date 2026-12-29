@@ -150,6 +150,7 @@ static sdef_t const defs[SI_COUNT] = {
     [SI_BACKPIC]    = { "Background", NULL, T_TOG },         /* BACKPIC: a row of its own (sysapp.c) */
     [SI_BEHIND]     = { "Behind Menus", "Automatic\nCasio\nDarken\nDarken More", T_LIST },     /* V200DIM */
     [SI_KEYREP]     = { "Key Repeat", NULL, T_TOG },     /* V200CATBACK */
+    [SI_TOPBAR]     = { "Top Bar", "Auto-Hide\nSee-Through\nCasio", T_LIST },
 };
 
 /* Each app's list, Casio's order (OS 02.20 frames) */
@@ -359,7 +360,7 @@ static void cfg_write(void)
     for(int i = CFG_VALUES; i < SI_COUNT && i < CFG_SECOND; i++) f.v[f.n++] = set_v[i];
     for(int i = CFG_SECOND; i < SI_COUNT; i++) {
         g.v[g.n++] = set_v[i];
-        if(set_v[i] != factory[i]) cfg_third = true;
+        if(set_v[i] != (i == SI_TOPBAR ? settings_default_topbar : factory[i])) cfg_third = true;
     }
     c.sum = checksum(&c);
     f.c = c;
@@ -456,6 +457,7 @@ void settings_reset_setup(void)
 
 uint8_t settings_default_angle = 0;    /* GT5: Degree for a fresh CG100+ (the simulator's SIM_RAD: Radian) */
 uint8_t settings_default_full = 1;     /* V110FIXES: Full Screen On for a new setup, no CG100P.CFG (the simulator: only SIM_FULLDEF=1) */
+uint8_t settings_default_topbar = TOPBAR_AUTO;   /* (the simulator: Casio's unless SIM_TOPBAR says, so that the suites' screens keep their bar) */
 uint8_t settings_default_anim = 1;     /* V200ANIM: Slide for a new CG100+ and one from before the setting */
 uint8_t settings_default_start = 1;    /* V200ONB (Sayer, 26 Dec): Start in CG100+ On for a new CG100+, no settings file yet, where it can work (the simulator: only SIM_STARTDEF=1).
                                           A damaged file, or one from before: Off, or as it is there */
@@ -491,6 +493,7 @@ void calc_load_settings(void)
     memcpy(set_v, factory, SI_COUNT);
     set_v[SI_ANGLE] = settings_default_angle;
     set_v[SI_LOWER] = settings_default_lower;
+    set_v[SI_TOPBAR] = settings_default_topbar;
     if(!settings_default_anim) set_v[SI_MENUANIM] = set_v[SI_SELANIM] = set_v[SI_CARET] = set_v[SI_CARETBLINK] = 0;
     set_gridspace = 100;
     push();
@@ -910,6 +913,7 @@ static srow_t const sys_rows[] = {
     { "Theme", "Display Settings", "themes colour colours color colors dark light look appearance oled black night amoled custom personalise", W_CG, SP_DISPLAY, SI_THEME },
     { "Background", "Display Settings", "wallpaper picture photo image png bmp behind strength", W_CG, SP_DISPLAY, SI_BACKPIC },     /* BACKPIC */
     { "Full Screen", "Display Settings", "fullscreen border bigger frame", W_CG, SP_DISPLAY, CG_FULL },
+    { "Top Bar", "Display Settings", "status bar translucent transparent see through retract hide solid", W_CG, SP_DISPLAY, SI_TOPBAR },
     { "Power-off", "Display Settings", "power off poweroff animation animations effect effects screen shutdown boot", W_CG, SP_DISPLAY, SI_OFFANIM },
     { "Power Mode", "Power Properties", "speed fast faster slow slower battery saver clock performance", W_CG, SP_POWER, 2 },
     { "Start in CG100+", "Power Properties", "startup autostart launch boot", W_CG, SP_POWER, 3 },

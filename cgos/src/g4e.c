@@ -414,15 +414,16 @@ static uint8_t *file_in(char const *path, uint32_t *n, int *why)
     return b;
 }
 
-static void path_of(char *out, char const *name, char const *ext) { sprintf(out, G4E_DIR "\\%.8s.%s", name, ext); }
+char g4_dir[G4E_PATH - 13] = G4E_DIR;
+void g4_path(char *out, char const *name, char const *ext) { sprintf(out, "%s\\%.8s.%s", g4_dir, name, ext); }
 
 int g4_load(char const *name, g4page_t *p)
 {
-    char path[24];
+    char path[G4E_PATH];
     uint32_t n = 0;
     int r;
     memset(p, 0, sizeof *p);
-    path_of(path, name, "G4E");
+    g4_path(path, name, "G4E");
     uint8_t *b = file_in(path, &n, &r);
     if(!b) return r;
     r = g4_parse(b, n, p);
@@ -434,8 +435,8 @@ int g4_load(char const *name, g4page_t *p)
 bool g4_peek(char const *name, char *title, int size)
 {
     uint8_t b[G4E_HEAD + 8 + 4 * G4E_TITLE];
-    char path[24], t[2 * G4E_TITLE + 1];
-    path_of(path, name, "G4E");
+    char path[G4E_PATH], t[2 * G4E_TITLE + 1];
+    g4_path(path, name, "G4E");
     int n = file_read_part(path, 0, b, sizeof b);
     snprintf(title, size, "%s", name);
     if(n < G4E_HEAD || memcmp(b, "G4EA", 4)) return false;
@@ -604,14 +605,14 @@ static bool same(char const *path, uint8_t const *b, uint32_t n)
 
 int g4_save(g4page_t *p)
 {
-    char tmp[24], path[24];
+    char tmp[G4E_PATH], path[G4E_PATH];
     uint32_t n;
     p->saves++;
     uint8_t *b = g4_build(p, &n);
     if(!b) return G4E_MEMORY;
-    file_mkdir(G4E_DIR);
-    path_of(tmp, p->name, "G4T");
-    path_of(path, p->name, "G4E");
+    if(!strcmp(g4_dir, G4E_DIR)) file_mkdir(G4E_DIR);
+    g4_path(tmp, p->name, "G4T");
+    g4_path(path, p->name, "G4E");
     int r = 0;
     for(uint32_t at = 0; at < n && r >= 0; at += 32768)
         r = file_write_part_exact(tmp, (int)at, b + at, n - at > 32768 ? 32768 : (int)(n - at), (int)n);
@@ -627,13 +628,15 @@ int g4_save(g4page_t *p)
 void g4_recover(void)
 {
     file_find_t *f = malloc(8 * sizeof *f);
-    int n = f ? file_find(G4E_DIR "\\*.G4T", f, 8) : 0;
+    char all[G4E_PATH];
+    snprintf(all, sizeof all, "%s\\*.G4T", g4_dir);
+    int n = f ? file_find(all, f, 8) : 0;
     for(int i = 0; i < n; i++) {
-        char *dot = strchr(f[i].name, '.'), tmp[24], path[24];
+        char *dot = strchr(f[i].name, '.'), tmp[G4E_PATH], path[G4E_PATH];
         if(!dot || dot - f[i].name > G4E_NAME || f[i].folder) continue;
         *dot = 0;
-        path_of(tmp, f[i].name, "G4T");
-        path_of(path, f[i].name, "G4E");
+        g4_path(tmp, f[i].name, "G4T");
+        g4_path(path, f[i].name, "G4E");
         /* the old page is still there: the new one may be cut short. Not there: the new one was whole */
         if(file_size(path) >= 0) file_delete(tmp);
         else file_rename(tmp, path);
@@ -643,7 +646,7 @@ void g4_recover(void)
 
 bool g4_name_new(char const *title, char *name)
 {
-    char base[G4E_NAME + 1], path[24];
+    char base[G4E_NAME + 1], path[G4E_PATH];
     int k = 0;
     for(char const *s = title; *s && k < G4E_NAME; s += cudb_char_len(s)) {
         char c = *s;
@@ -658,7 +661,7 @@ bool g4_name_new(char const *title, char *name)
         int keep = G4E_NAME - (int)strlen(num);
         base[k < keep ? k : keep] = 0;
         sprintf(name, "%s%s", base, num);
-        path_of(path, name, "G4E");
+        g4_path(path, name, "G4E");
         if(file_size(path) < 0) return true;
     }
     return false;

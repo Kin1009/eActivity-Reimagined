@@ -209,6 +209,15 @@ void theme_key(void);
 extern char const theme_splash_text[];
 extern bool theme_fb_plain;
 extern bool theme_busy;             /* the busy icon is on the bar: no heart there (busy.c) */
+/* The see-through status bar (topbar.c's rows are the frame's first 23): take() keeps what is on those rows now,
+   the bar is then drawn over them as ever, and lay() lets it show through where the bar is black. Light is mixed
+   in VRAM there and then; a theme keeps the bar solid in VRAM and theme_row mixes, so what is behind gets the
+   page's colours and the background picture. opaque(): a box of the bar nothing shows through (SHIFT's icon).
+   drop(): a new screen (os_clear). take() is false with no room for the rows: the bar stays solid */
+bool theme_glass_take(void);
+void theme_glass_lay(void);
+void theme_glass_opaque(int x, int y, int w, int h);
+void theme_glass_drop(void);
 bool theme_status_bar(void);        /* V110POLISH: the frame has the status bar (its top rows are black) */
 
 /* The tags: colours no Casio screen or picture uses (themetest checks) */

@@ -968,8 +968,45 @@ static bool mostly_black(int y0, int y1)
     return 2 * black >= all;
 }
 
+#define GLASS_H 23
+#define GLASS_SOLID 0x0001          /* in glass_under: nothing shows through here */
+static uint16_t *glass_under;       /* what the bar is drawn over, its rows whole (heap, once) */
+static bool glass_on;
+static int glass_k;                 /* a theme's share of the page in the bar, in eighths */
+
 /* V110POLISH: the screen has the status bar */
-bool theme_status_bar(void) { return mostly_black(FR_Y, FR_Y + 22); }
+bool theme_status_bar(void) { return glass_on || mostly_black(FR_Y, FR_Y + 22); }
+
+bool theme_glass_take(void)
+{
+    if(!glass_under) glass_under = malloc(DWIDTH * GLASS_H * sizeof *glass_under);
+    if(glass_under) memcpy(glass_under, gint_vram + DWIDTH * FR_Y, DWIDTH * GLASS_H * sizeof *glass_under);
+    return glass_under != NULL;
+}
+
+/* Light: 3/8 of the page comes through Casio's black (white text on it: 6:1) */
+void theme_glass_lay(void)
+{
+    if(!glass_under) return;
+    glass_on = true;
+    if(theme_cur) return;
+    for(int y = 0; y < GLASS_H; y++) {
+        uint16_t *p = gint_vram + DWIDTH * (FR_Y + y) + FR_X;
+        uint16_t const *u = glass_under + DWIDTH * y + FR_X;
+        for(int x = 0; x < FR_W; x++) if(p[x] == 0x0000) p[x] = mix(u[x], 0x0000, 3);
+    }
+}
+
+void theme_glass_opaque(int x, int y, int w, int h)
+{
+    if(!glass_on || !theme_cur) return;
+    for(int r = y; r < y + h && r < GLASS_H; r++)
+        for(int c = 0; c < w; c++) glass_under[DWIDTH * r + FR_X + x + c] = GLASS_SOLID;
+}
+
+void theme_glass_drop(void) { glass_on = false; }
+
+static bool glass_row(int y) { return glass_on && y >= FR_Y && y < FR_Y + GLASS_H && y <= bar0_y1; }
 
 static bool in_pop(int x, int y);
 /* V110FIXES: the same while a popup is up: by the pixels drawn since the screen was dimmed, outside the panel (a bar
@@ -1407,6 +1444,12 @@ static void frame_bars(int *nselp)
        last 23 rows (os_tabs, at_bottom(193)). Either counts when at least half
        its pixels are black, so a screen without one keeps its page colours */
     bar0_y1 = mostly_black(FR_Y, FR_Y + 22) ? FR_Y + 22 : -1;
+    /* the see-through bar: as much of the page as leaves the bar's text 4.5:1 on it, up to 3/8. A theme with no
+       room for that (Femboy's white on rose) gets one eighth while the text keeps 3:1 */
+    if(glass_on && cur_pal) {
+        for(glass_k = 3; glass_k && !contrast_at_least(cur_pal->bar_ink, mix(cur_pal->bg, cur_pal->bar, glass_k), 45); glass_k--) {}
+        if(!glass_k && contrast_at_least(cur_pal->bar_ink, mix(cur_pal->bg, cur_pal->bar, 1), 30)) glass_k = 1;
+    }
     int t0 = FR_Y + at_bottom(193), t1 = FR_Y + FR_H - 1;
     /* V103THEME: a popup is up when the bottom row is dimmed (popup_dim's dots); else no
        popup's panel is left to keep (one closed under a redraw without os_clear) */
@@ -2473,6 +2516,15 @@ again:
             for(int i = (y >= r[3] - 1 ? r[0] + 2 : r[2] - 1) - x0; i <= r[2] - x0; i++)
                 if(i >= a && i < b && src[i] == 0x0000) dst[i] = p->dim;
         }
+    /* the see-through bar: what is behind, as the page shows it, mixed into the bar's own colour. Not on the
+       flag's stripes or the bar's rule */
+    if(glass_row(y) && glass_k && !edge_row(y) && !(bar_rule && y == bar0_y1)) {
+        static uint16_t under[DWIDTH];
+        uint16_t const *u = glass_under + DWIDTH * (y - FR_Y) + x0;
+        map_span(under, u, a, b, 0, !(x0 & 1), false);
+        if(bgpic) bg_span(under, u, a, b, x0, y, !(x0 & 1));
+        for(int i = a; i < b; i++) if(src[i] == 0x0000 && u[i] != GLASS_SOLID) dst[i] = mix(under[i], dst[i], glass_k);
+    }
     if(dim) behind_row(dst, src, x0, y);
     if(p->extras) fb_row(dst, src, x0, y, a, b);
 }
@@ -2483,6 +2535,7 @@ static uint32_t row_context(int y)
     uint32_t h = 2166136261u;
 #define MIXH(v) (h = (h ^ (uint32_t)(v)) * 16777619u)
     MIXH(FR_X); MIXH(FR_W); MIXH(theme_bar_row(y));
+    if(glass_row(y)) MIXH(sum_row(glass_under + DWIDTH * (y - FR_Y)));
     /* V103THEME (each only when it is in play: a frame's cost is per row) */
     if(bar_rule || bar2_rule) MIXH(y == bar0_y1 || y == bar1_y0);
     bool blkrow = blk_on && y >= blkr[1] && y <= blkr[3];

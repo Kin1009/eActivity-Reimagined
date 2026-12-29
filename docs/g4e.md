@@ -7,6 +7,15 @@ Pages live in the `EACT` folder of the calculator's storage, with names of 1 to 
 (`EACT\QUADRATI.G4E`). The title inside the page is what the list shows. Numbers are big-endian. Text is UTF-8.
 `tools/g4e.py` reads and writes these files on a computer; `src/g4e.c` does on the calculator.
 
+**Folders.** A folder in `EACT` is a folder in eActivity's list, and may have folders of its own: `EACT\VNPHYS\L10\02DONGHO.G4E` is as deep as it goes. A
+folder's name has 1 to 8 letters and digits too. A `TITLE.TXT` in it (one line, UTF-8) is its name on the screen, and then its pages stand in the order of
+their files' names, in rows with their whole titles; without one they stand by title, as cards. Up to 200 files and folders in a folder. A new page, a copy and
+a link (`page:NAME`) are in the folder that is open.
+
+`tools/allnotes.py OUT` makes all the pages that CG100+ has to read, in such folders, from the texts the apps are made from: Vietnam's school science and maths,
+the C++ pages in both languages, Computer Science's facts, the formula sheets and tables, the science and GCSE forms' tables and notes, the Notes app's. After a
+change to a text run it again. `tests/allnotestest.py` checks that nothing of them is lost and every formula is read and fits.
+
 ## The header (32 bytes)
 
 | at | size | what |
