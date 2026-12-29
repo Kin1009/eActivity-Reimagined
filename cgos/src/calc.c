@@ -115,6 +115,11 @@ static int sel = -1;        /* selected history line: 2i = expression i, 2i+1 = 
 static int edit = -1;       /* the history entry whose calculation line the cursor is in (edited in place), or -1 */
 #define ACTIVE (edit >= 0 ? hist[edit].expr : line)     /* the line being typed in */
 static int scroll;          /* rows of the history above the view */
+/* The status bar (Display Settings > Top Bar, the + only; Casio's is solid): vtop is the first row the history
+   is drawn on, 23 under a solid bar, 0 under a see-through one or with the bar away */
+static int vtop = 23;
+static bool clip_on;        /* (CLIP: its icon is on the bar, so the bar stays) */
+static bool bar_away;       /* Auto-Hide: the bar goes while the history is being looked through */
 static int hscroll;         /* px of the input line scrolled off to the left */
 static bool line_del;       /* V110KEYS: the last key was DEL in it */
 static bool no_cursor;      /* behind a popup, or the blink's off phase: the cursor is hidden */
@@ -398,6 +403,8 @@ static void hint_update(void)
 static void keep_visible(void)
 {
     hint_update();
+    bar_away = os_extras && !tab && sel >= 0 && set_v[SI_TOPBAR] == TOPBAR_AUTO;
+    int const pad = bar_away ? TOP - 1 : 0;      /* (rows above TOP that show the history too) */
     int H = total_height();
     int k = sel >= 0 ? sel : edit >= 0 ? 2 * edit : -1;
     /* HIST1 (measured): the input line at the bottom is scrolled 2 rows further. V110KEYS: typed in as well as empty,
@@ -413,7 +420,7 @@ static void keep_visible(void)
         if(scroll > t + h - VIEW) scroll = t + h - VIEW;
     }
     else {
-        if(t < scroll) scroll = t;
+        if(t + pad < scroll) scroll = t + pad;
         if(t + h > scroll + VIEW) scroll = t + h - VIEW;
     }
     if(scroll > most) scroll = most;
@@ -445,7 +452,7 @@ static bool tall_page(int dir)
 
 static void scrollbar(int H)          /* H: total_height() */
 {
-    int y0 = 24, y1 = BOTTOM - 2, track = y1 - y0 + 1;
+    int y0 = bar_away ? 1 : 24, y1 = BOTTOM - 2, track = y1 - y0 + 1;
     if(H > VIEW) {
         /* HIST1 (measured): with the empty input line at the bottom the thumb is as long as for 2 rows fewer */
         int len = track * VIEW / (H - (sel < 0 && edit < 0 && m2_empty(line) ? 2 : 0));
@@ -888,15 +895,15 @@ static void list_marker(int x, int L, uint16_t const *bits, bool left, bool lit)
                 if((bits[r] >> (14 - (left ? 14 - c : c))) & 1) {
                     if(c < c0) c0 = c;
                     c1 = c;
-                    if(pass && yy >= 23 && yy <= BOTTOM) gint_vram[DWIDTH * (FR_Y + yy) + FR_X + x + c] = lit ? 0xffe0 : 0x001f;
+                    if(pass && yy >= vtop && yy <= BOTTOM) gint_vram[DWIDTH * (FR_Y + yy) + FR_X + x + c] = lit ? 0xffe0 : 0x001f;
                 }
             if(pass || c1 < 0) continue;
             uint16_t halo = lit ? OS_BLACK : OS_WHITE;
-            if(yy >= 23 && yy <= BOTTOM)
+            if(yy >= vtop && yy <= BOTTOM)
                 drect(FR_X + x + c0 - (left ? 2 : 1), FR_Y + yy, FR_X + (lit && x + c1 + 2 > LIST_END ? LIST_END : x + c1 + (left ? 1 : 2)), FR_Y + yy, halo);
             if(r == 0 || r == 14) {
                 yy += r ? 1 : -1;
-                if(yy >= 23 && yy <= BOTTOM) drect(FR_X + x + c0, FR_Y + yy, FR_X + x + c1, FR_Y + yy, halo);
+                if(yy >= vtop && yy <= BOTTOM) drect(FR_X + x + c0, FR_Y + yy, FR_X + x + c1, FR_Y + yy, halo);
             }
         }
 }
@@ -915,7 +922,7 @@ static bool wide_row(expr_t const *e)
 static void list_row(entry_t *h, int y, int up, int down, int w, bool lit)
 {
     if(h->rscroll > list_scroll_max(w)) h->rscroll = list_scroll_max(w);
-    int s = h->rscroll, L = y + up, y0 = y < 23 ? 23 : y, y1 = y + up + down + 2 > BOTTOM ? BOTTOM : y + up + down + 2;
+    int s = h->rscroll, L = y + up, y0 = y < vtop ? vtop : y, y1 = y + up + down + 2 > BOTTOM ? BOTTOM : y + up + down + 2;
     if(lit && y0 <= y1) { drect(FR_X, FR_Y + y0, FR_X + LIST_END, FR_Y + y1, OS_BLACK);
                           theme_sel_rect(FR_X, FR_Y + y0, FR_X + LIST_END, FR_Y + y1); }
     m2_clip_x(0, LIST_CLIP);
@@ -952,7 +959,7 @@ static void draw_typing(expr_t *e, int L, int w, bool active)
            cursor would be left of x 318 (measured: it stays at x 318-336) */
         while(cx < at_right(318) && cx + nx + 24 < at_right(360) && hscroll > 0) { hscroll -= 24; cx += 24; }
         if(hscroll < 0) hscroll = 0;
-        m2_clip(23, BOTTOM);
+        m2_clip(vtop, BOTTOM);
     }
     else if(sel >= 0) hscroll = 0;
     int hs = active ? hscroll : 0;
@@ -1054,8 +1061,15 @@ void field_flat(expr_t const *e, cursor_t const *c, int x0, int x1, int L)
 static void note_put(int y, uint16_t fg, char const *t)
 {
     int const f = cas_on && os_text_width(OSF_MENU, t) > RIGHT ? OSF_NARROW : OSF_MENU;
-    if(page_row(y, NOTE_H - 2, 23, BOTTOM)) os_text(FR_X + RIGHT - os_text_width(f, t), FR_Y + y, f, fg, t);
+    if(page_row(y, NOTE_H - 2, vtop, BOTTOM)) os_text(FR_X + RIGHT - os_text_width(f, t), FR_Y + y, f, fg, t);
     page_row_end();
+}
+
+static void calc_status(void)
+{
+    os_status(cas_on ? &img_calc_status : ev_angle == ANGLE_DEG ? &img_calc_status_deg
+              : ev_angle == ANGLE_GRA ? &img_calc_status_gra : &img_calc_status);
+    if(cas_on) os_text_raw(FR_X + at_right(377) - os_text_raw_width(OSF_MENU, "CAS"), FR_Y + 3, OSF_MENU, OS_WHITE, "CAS");
 }
 
 static void draw_screen(void)
@@ -1063,12 +1077,19 @@ static void draw_screen(void)
     os_clear();
     hint_update();
     if(tab) { draw_list_tab(); return; }
-    os_status(cas_on ? &img_calc_status : ev_angle == ANGLE_DEG ? &img_calc_status_deg
-              : ev_angle == ANGLE_GRA ? &img_calc_status_gra : &img_calc_status);
-    if(cas_on) os_text_raw(FR_X + at_right(377) - os_text_raw_width(OSF_MENU, "CAS"), FR_Y + 3, OSF_MENU, OS_WHITE, "CAS");
-    keypad_mod_icon(FR_X + 16, FR_Y);
+    /* The top bar: Casio's is solid and goes on first. A see-through one goes on after the history, which then
+       runs up to the frame's top; Auto-Hide leaves it off while the history is looked through, except while SHIFT
+       or ALPHA is to be seen on it */
+    int const how = os_extras ? set_v[SI_TOPBAR] : TOPBAR_SOLID;
+    bool const away = how == TOPBAR_AUTO && sel >= 0 && mod == MOD_NONE && !clip_on;
+    bar_away = how == TOPBAR_AUTO && sel >= 0;
+    if(how == TOPBAR_SOLID) {
+        calc_status();
+        keypad_mod_icon(FR_X + 16, FR_Y);
+    }
+    else vtop = 0;
 
-    m2_clip(23, BOTTOM);
+    m2_clip(vtop, BOTTOM);
     int y = TOP - scroll, w, up, down;
     for(int i = 0; i < nhist; i++) {
         for(int j = 0; j < 2; j++) {
@@ -1078,7 +1099,7 @@ static void draw_screen(void)
                 int rows = long_rows;
                 int first = e->n % WRAP ? e->n % WRAP : WRAP;   /* the short row goes first */
                 for(int r = 0; r < rows; r++) {
-                    if(y + 21 + GAP <= 23 || y > BOTTOM) { y += 21 + GAP; continue; }      /* KINBIG: 135 rows, 7 of them shown */
+                    if(y + 21 + GAP <= vtop || y > BOTTOM) { y += 21 + GAP; continue; }      /* KINBIG: 135 rows, 7 of them shown */
                     int a = r ? first + (r - 1) * WRAP : 0, b = r ? a + WRAP : first;
                     expr_t part = *e;
                     part.it = e->it + a;
@@ -1086,7 +1107,7 @@ static void draw_screen(void)
                     int pw, pu, pd;
                     m2_measure(&part, &pw, &pu, &pd);
                     if(sel == 2 * i + j) {
-                        int y0 = y < 23 ? 23 : y, y1 = y + 23 > BOTTOM ? BOTTOM : y + 23;      /* KINBIG: not over the status bar */
+                        int y0 = y < vtop ? vtop : y, y1 = y + 23 > BOTTOM ? BOTTOM : y + 23;      /* KINBIG: not over the status bar */
                         drect(FR_X + RIGHT - pw, FR_Y + y0, FR_X + RIGHT - 1, FR_Y + y1, OS_BLACK);
                         theme_sel_rect(FR_X + RIGHT - pw, FR_Y + y0, FR_X + RIGHT - 1, FR_Y + y1);
                     }
@@ -1108,7 +1129,7 @@ static void draw_screen(void)
                     pu = m2_ink_up(&part);
                     if(sel == 2 * i + j) {
                         int y0 = y, y1 = y + pu + pd + 2;
-                        if(y0 < 23) y0 = 23;
+                        if(y0 < vtop) y0 = vtop;
                         if(y1 > BOTTOM) y1 = BOTTOM;
                         if(y0 <= y1) { drect(FR_X + RIGHT - pw, FR_Y + y0, FR_X + RIGHT - 1, FR_Y + y1, OS_BLACK);
                                        theme_sel_rect(FR_X + RIGHT - pw, FR_Y + y0, FR_X + RIGHT - 1, FR_Y + y1); }
@@ -1128,13 +1149,13 @@ static void draw_screen(void)
             }
             if(!j && i == edit) {                   /* edited in place: drawn as the input line is */
                 draw_typing(e, y + up, w, true);
-                m2_clip(23, BOTTOM);
+                m2_clip(vtop, BOTTOM);
                 y += up + down + GAP;
                 continue;
             }
             if(sel == 2 * i + j) {
                 int y0 = y, y1 = y + up + down + 2;
-                if(y0 < 23) y0 = 23;
+                if(y0 < vtop) y0 = vtop;
                 if(y1 > BOTTOM) y1 = BOTTOM;
                 if(y0 <= y1) {
                     drect(FR_X + x, FR_Y + y0, FR_X + x + w - 1, FR_Y + y1, OS_BLACK);
@@ -1171,6 +1192,14 @@ static void draw_screen(void)
     }
     else draw_typing(line, y + up, w, sel < 0 && edit < 0);
     m2_clip(0, FR_H - 1);
+    vtop = 23;
+    if(how != TOPBAR_SOLID && !away) {
+        bool const glass = theme_glass_take();      /* (no room: solid) */
+        calc_status();
+        if(glass) theme_glass_lay();
+        keypad_mod_icon(FR_X + 16, FR_Y);
+        if(glass && mod != MOD_NONE) theme_glass_opaque(16, 0, 23, 23);
+    }
 
     scrollbar(H);
     if(cas_on) {

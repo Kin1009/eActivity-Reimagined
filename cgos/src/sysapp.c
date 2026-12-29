@@ -1262,6 +1262,7 @@ static cgrow_t const cg_all[] = {
     { "Cursor", PG_DISPLAY, CK_OFF, SI_CARET, 0, NULL },                 /* V200CARET: a page of its own */
     { "Background", PG_DISPLAY, CK_BACK, SI_BACKPIC, 0, NULL },          /* BACKPIC (backpic.c): a picture of one's own on every screen */
     { "Picture Level", PG_DISPLAY, CK_BACKS, SI_BACKPIC, 0, NULL },        /* (while there is one) */
+    { "Top Bar", PG_DISPLAY, CK_LIST, SI_TOPBAR, 0, NULL },
     { "Smooth Cursor", PG_CURSOR, CK_LIST, SI_CARET, TG(TG_CURSOR, 1), NULL },
     { "Blink", PG_CURSOR, CK_LIST, SI_CARETBLINK, TG(TG_CURSOR, 2), NULL },
     { "Shape", PG_CURSOR, CK_LIST, SI_CARETSHAPE, TG(TG_CURSOR, 3), NULL },
@@ -1313,6 +1314,7 @@ static char const *const anim_names[ANIM_STYLES] = { "Off", "Slide", "Fade", "Zo
 static char const *const speed_names[3] = { "Fast", "Normal", "Relaxed" };
 static char const *const size_names[RT_SIZES] = { "Small", "Normal", "Large" };
 static char const *const line_names[2] = { "Smooth", "Casio" };
+static char const *const topbar_names[3] = { "Auto-Hide", "See-Through", "Casio" };
 static char const *const behind_names[BM_STYLES] = { "Automatic", "Casio", "Darken", "Darken More" };
 static char const *const start_names[SU_COUNT] = { "Your Screen", "CG100+", "Fade", "CRT", "Your Own" };   /* V200CARET: was "None": the screen you left, at once */
 static char const *const caret_names[CARET_SPEEDS] = { "Off", "Slow", "Medium", "Fast" };
@@ -1334,6 +1336,7 @@ static cglist_t const cg_lists[] = {
     { SI_LINES, 2, line_names, "Graph Lines:" }, { SI_TEXTSIZE, RT_SIZES, size_names, "Text Size:" },
     { SI_CARET, CARET_SPEEDS, caret_names, "Smooth Cursor:" }, { SI_CARETBLINK, BLINK_COUNT, blink_names, "Blink:" }, { SI_CARETSHAPE, SHAPE_COUNT, shape_names, "Shape:" },
     { SI_BEHIND, BM_STYLES, behind_names, "Behind Menus:" }, { SI_POWERMODE, 3, sys_pm_names, "Power Mode:" },
+    { SI_TOPBAR, 3, topbar_names, "Top Bar:" },
 };
 static cglist_t const *cg_list(int item)
 {

@@ -173,11 +173,18 @@ enum {
     /* BACKPIC: Display Settings > Background (bit 0: 0 Off, the default; 1 the picture in CG100P.BGP, backpic.c), and Picture Level
        (the rest: 0 Medium, 1 Soft, 2 Strong, theme.h BACK_*). + on only, and not in Light. Appended: older files load as Off, Medium */
     SI_BACKPIC,
+    /* Display Settings > Top Bar (calc.c): TOPBAR_*. + on only. Appended: older files load as Auto-Hide */
+    SI_TOPBAR,
     SI_COUNT
 };
 
 /* SI_OSSAVE's fourth bit (no value left in CG100P.CFG): Memory's Tools > Hide Hidden Files is off (explorer.c) */
 #define OSSAVE_DOTFILES 8
+
+/* SI_TOPBAR: see-through and away while Calculate's history is looked through; see-through; Casio's */
+#define TOPBAR_AUTO  0
+#define TOPBAR_CLEAR 1
+#define TOPBAR_SOLID 2
 
 /* SI_DISPLAY values */
 #define SD_FIX   0
@@ -282,6 +289,7 @@ int settings_search_pride0(void);           /* V200PRIDE: the row of the Theme p
 int settings_search_geo0(void);             /* the first Geometry row */            /* V110GEOM: a Geometry row (found by its words, GEOMETRY typed) */
 bool settings_search_open(int i, void (*draw_behind)(void));
 extern uint8_t settings_default_angle;     /* GT5: the angle with no saved settings: 0 Degree */
+extern uint8_t settings_default_topbar;    /* the Top Bar with no saved one: TOPBAR_* */
 extern uint8_t settings_default_full;      /* V110FIXES: Full Screen with no CG100P.CFG: 1 On (the simulator: only SIM_FULLDEF=1) */
 extern uint8_t settings_default_start;     /* V200ONB: Start in CG100+ with no settings file yet: 1 On (the simulator: only SIM_STARTDEF=1) */
 extern uint8_t settings_default_anim;      /* V200ANIM: Opening and Selector Animations with no saved value: 1 Slide, On (the simulator: only SIM_ANIMDEF=1) */
