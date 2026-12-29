@@ -1884,13 +1884,13 @@ static bool follow(char const *link)        /* true: the page is left for anothe
     if(!strncmp(link, "page:", 5)) {
         char const *const h = strchr(link + 5, '#');
         int k = 0;
-        char path[24], name[G4E_NAME + 1];
+        char path[G4E_PATH], name[G4E_NAME + 1];
         for(char const *p = link + 5; *p && p != h && k < G4E_NAME; p++) name[k++] = (char)(*p >= 'a' && *p <= 'z' ? *p - 32 : *p);
         name[k] = 0;
         go_head[0] = 0;
         if(h) cudb_text(h + 1, (int)strlen(h + 1), go_head, sizeof go_head);
         if(!k || !strcmp(name, pg->name)) { go_heading(go_head); return false; }
-        snprintf(path, sizeof path, G4E_DIR "\\%s.G4E", name);
+        g4_path(path, name, "G4E");
         if(nest || strpbrk(name, "\\/.*?:") || file_size(path) < 0) { popup_message("There is no page", name, draw_page); return false; }
         strcpy(go_page, name);
         return true;
@@ -2149,6 +2149,8 @@ static void page_shot(void)
     for(int i = 0; i < pg->n; i++) high += line_h(pg->ln[i]);
     if(!strcmp(s, "check")) {
         for(int i = 0; i < pg->n; i++) if(pg->ln[i]->kind == G4_RICH && cudb_piece_wrong(piece_of(pg->ln[i]), why)) printf("WRONG line %d: %s\n", i + 1, why);
+        int cudb_piece_wide(cudb_piece_t *p);
+        for(int i = 0, w; i < pg->n; i++) if(pg->ln[i]->kind == G4_RICH && (w = cudb_piece_wide(piece_of(pg->ln[i])))) printf("WIDE line %d: %d\n", i + 1, w);
         printf("HIGH %d\n", high);
         exit(0);
     }
@@ -2214,7 +2216,7 @@ static bool edit_page(void)
 typedef struct {
     char name[G4E_NAME + 1];
     char title[2 * G4E_TITLE + 1];
-    bool bad, seen;
+    bool bad, seen, folder;
     uint8_t napp, app[3];                   /* its strips: how many, the first three kinds */
     int16_t lines;                          /* -1: not read */
     uint32_t size;
@@ -2232,23 +2234,54 @@ static int by_title(void const *a, void const *b)
     return d ? d : strcmp(((pent_t const *)a)->name, ((pent_t const *)b)->name);
 }
 
+/* EACT5: folders in EACT, one in another. Folders first; the pages of one that has a TITLE.TXT (its name on the screen, UTF-8: made on
+   a computer, tools/allnotes.py) in the order of their files' names, the others by title */
+static bool dir_named;
+static bool at_top(void) { return !strcmp(g4_dir, G4E_DIR); }
+static int by_name(void const *a, void const *b) { return strcmp(((pent_t const *)a)->name, ((pent_t const *)b)->name); }
+static bool dir_title(char const *dir, char *title, int size)
+{
+    char path[2 * G4E_PATH], t[80];
+    snprintf(path, sizeof path, "%s\\TITLE.TXT", dir);
+    int n = file_read_part(path, 0, t, sizeof t);
+    for(int i = 0; i < n; i++) if(t[i] == '\n' || t[i] == '\r' || !t[i]) n = i;
+    if(n <= 0) return false;
+    cudb_text(t, n, title, size);
+    return true;
+}
 static void read_pages(void)
 {
     file_find_t *f = malloc(PAGES * sizeof *f);
-    int n = f ? file_find(G4E_DIR "\\*.G4E", f, PAGES) : 0;
+    char all[2 * G4E_PATH];
+    snprintf(all, sizeof all, "%s\\*", g4_dir);
+    int n = f ? file_find(all, f, PAGES) : 0;
     npe = 0;
+    dir_named = false;
+    for(int i = 0; i < n; i++) {
+        if(!strcmp(f[i].name, "TITLE.TXT")) dir_named = true;
+        if(!f[i].folder || strlen(f[i].name) > G4E_NAME || f[i].name[0] == '.' || strlen(g4_dir) + 1 + strlen(f[i].name) >= sizeof g4_dir) continue;
+        pent_t *p = &pe[npe++];
+        memset(p, 0, sizeof *p);
+        strcpy(p->name, f[i].name);
+        p->folder = p->seen = true;
+        snprintf(all, sizeof all, "%s\\%s", g4_dir, p->name);
+        if(!dir_title(all, p->title, sizeof p->title)) strcpy(p->title, p->name);
+    }
+    int const folders = npe;
     for(int i = 0; i < n; i++) {
         char *dot = strrchr(f[i].name, '.');
-        if(f[i].folder || !dot || dot - f[i].name > G4E_NAME) continue;
+        if(f[i].folder || !dot || dot - f[i].name > G4E_NAME || (strcmp(dot, ".G4E") && strcmp(dot, ".g4e"))) continue;
         *dot = 0;
         pent_t *p = &pe[npe++];
         snprintf(p->name, sizeof p->name, "%s", f[i].name);
+        p->folder = false;
         p->bad = !g4_peek(p->name, p->title, sizeof p->title);
         p->seen = false;
         p->size = f[i].size;
     }
     free(f);
-    qsort(pe, npe, sizeof *pe, by_title);
+    qsort(pe, folders, sizeof *pe, dir_named ? by_name : by_title);
+    qsort(pe + folders, npe - folders, sizeof *pe, dir_named ? by_name : by_title);
 }
 
 /* the rows: -1 New eActivity, a page, -2 My Files */
@@ -2257,7 +2290,7 @@ static void filter(void)
     nvis = 0;
     if(!find[0]) vis[nvis++] = -1;
     for(int i = 0; i < npe; i++) if(cudb_match(pe[i].title, find)) vis[nvis++] = i;
-    if(!find[0]) vis[nvis++] = -2;
+    if(!find[0] && at_top()) vis[nvis++] = -2;
     if(lsel >= nvis) lsel = nvis ? nvis - 1 : 0;
 }
 
@@ -2292,6 +2325,11 @@ static void draw_card(int at, int x, int y, bool on)
     char t[48] = "";
     card_frame(x, y, x + 118, y + 76, on, 0, last);
     if(e && e->seen && e->napp) for(int k = 0; k < 3 && e->app[k] < STRIPS; k++) strip_icon_half(e->app[k], x + 28 + 29 * k, y + 10);
+    else if(e && e->folder) {
+        card_fill(x + 44, y + 9, x + 56, y + 11, on ? OS_BLACK : BLUE, 0, last);
+        card_fill(x + 44, y + 12, x + 75, y + 29, on ? OS_BLACK : BLUE, 0, last);
+        card_fill(x + 46, y + 14, x + 73, y + 27, bg, 0, last);
+    }
     else if(e) for(int k = 0; k < 3; k++) card_fill(x + 30, y + 12 + 6 * k, x + 98 - 17 * k, y + 13 + 6 * k, GREY, 0, last);
     else if(i == -1) {
         card_fill(x + 50, y + 18, x + 69, y + 20, on ? OS_BLACK : BLUE, 0, last);
@@ -2301,6 +2339,7 @@ static void draw_card(int at, int x, int y, bool on)
     if(at < 10) card_number(x + 6, y + 7, at, OS_BLACK, bg, 0, last);
     card_text(x + 8, y + 36, 104, OS_BLACK, true, e ? e->title : i == -1 ? (lang_short("New Page") ? lang_short("New Page") : TR("New Page")) : TR("My Files"), 0, last);
     if(!e) snprintf(t, sizeof t, "%s", i == -1 ? "" : "PC, notes");
+    else if(e->folder) snprintf(t, sizeof t, "Folder");
     else if(e->bad) snprintf(t, sizeof t, "Damaged");
     else if(!e->seen || e->lines < 0) snprintf(t, sizeof t, "%d KB", (int)((e->size + 1023) / 1024));
     else if(e->napp) snprintf(t, sizeof t, e->lines == 1 ? "%d line, %d app" : e->napp == 1 ? "%d lines, %d app" : "%d lines, %d apps", e->lines, e->napp);
@@ -2308,26 +2347,73 @@ static void draw_card(int at, int x, int y, bool on)
     if(t[0]) os_text(pxx(x + 8), pxy(y + 57), OSF_SMALL, OS_BLACK, t);
 }
 
+/* inside a named folder: a row a page, room for its whole title. (Nothing is looked into: a folder opens at once) */
+static bool in_rows(void) { return dir_named && !at_top(); }
+static int cols(void) { return in_rows() ? 1 : LCOLS; }
+static int rows_seen(void) { return in_rows() ? 6 : LROWS; }
+static void draw_row(int at, int y, bool on)
+{
+    int const i = vis[at], last = FR_H - 1;
+    pent_t const *e = i >= 0 ? &pe[i] : NULL;
+    uint16_t const bg = on ? CARD_FILL : OS_WHITE;
+    if(on) card_fill(6, y, FR_W - 14, y + 26, bg, 0, last);
+    if(at < 10) card_number(11, y + 7, at, OS_BLACK, bg, 0, last);
+    int const x = 32;
+    if(!e) {
+        card_fill(x, y + 12, x + 12, y + 14, on ? OS_BLACK : BLUE, 0, last);
+        card_fill(x + 5, y + 7, x + 7, y + 19, on ? OS_BLACK : BLUE, 0, last);
+    }
+    else if(e->folder) {
+        card_fill(x, y + 6, x + 6, y + 7, on ? OS_BLACK : BLUE, 0, last);
+        card_fill(x, y + 8, x + 16, y + 19, on ? OS_BLACK : BLUE, 0, last);
+        card_fill(x + 2, y + 10, x + 14, y + 17, bg, 0, last);
+    }
+    else for(int k = 0; k < 3; k++) card_fill(x, y + 7 + 5 * k, x + 14 - 4 * k, y + 8 + 5 * k, on ? OS_BLACK : GREY, 0, last);
+    card_text(x + 24, y + 5, 304, OS_BLACK, false, e ? e->title : lang_short("New Page") ? lang_short("New Page") : TR("New Page"), 0, last);
+}
+
 static void draw_list(void)
 {
     static char const *const hint[] = { "EXE", "Open", "TOOLS", "More", "ALPHA", "Find", NULL };
     static char const *const found[] = { "EXE", "Open", "TOOLS", "More", "BACK", "All pages", NULL };
-    int const rows = (nvis + LCOLS - 1) / LCOLS, row = lsel / LCOLS, x0 = (FR_W - 384) / 2 + 5;
+    int const nc = cols(), nr = rows_seen(), rows = (nvis + nc - 1) / nc, row = lsel / nc, x0 = (FR_W - 384) / 2 + 5;
     if(row < ltop) ltop = row;
-    if(row >= ltop + LROWS) ltop = row - LROWS + 1;
-    for(int i = ltop * LCOLS; i < nvis && i < (ltop + LROWS) * LCOLS; i++) if(vis[i] >= 0 && !pe[vis[i]].seen) look_in(&pe[vis[i]]);
+    if(row >= ltop + nr) ltop = row - nr + 1;
+    if(nc > 1) for(int i = ltop * LCOLS; i < nvis && i < (ltop + LROWS) * LCOLS; i++) if(vis[i] >= 0 && !pe[vis[i]].seen) look_in(&pe[vis[i]]);
     os_clear();
     char t[48];
     if(find[0]) snprintf(t, sizeof t, "Search: %s", find);
-    else snprintf(t, sizeof t, "eActivity");
+    else if(at_top() || !dir_title(g4_dir, t, sizeof t)) snprintf(t, sizeof t, "%s", at_top() ? "eActivity" : strrchr(g4_dir, '\\') + 1);
     db_status(t);
     card_hints(find[0] ? found : hint);
     if(!nvis) { put(12, 72, OS_BLACK, "No title has this."); return; }
-    for(int i = ltop * LCOLS; i < nvis && i < (ltop + LROWS) * LCOLS; i++)
+    if(nc == 1) for(int i = ltop; i < nvis && i < ltop + nr; i++) draw_row(i, 28 + (i - ltop) * 27, i == lsel);
+    else for(int i = ltop * LCOLS; i < nvis && i < (ltop + LROWS) * LCOLS; i++)
         draw_card(i, x0 + i % LCOLS * 124, 28 + (i / LCOLS - ltop) * 82, i == lsel);
-    scrollbar(rows, ltop, LROWS, 28, 158);
+    scrollbar(rows, ltop, nr, 28, 158);
 }
 
+static void select_name(char const *name);
+/* into a folder, or (NULL) out of it, back on its card. false: there is nowhere to go */
+static bool go_folder(char const *name)
+{
+    char was[G4E_NAME + 1] = "";
+    if(name) snprintf(g4_dir + strlen(g4_dir), sizeof g4_dir - strlen(g4_dir), "\\%s", name);
+    else {
+        char *cut = strrchr(g4_dir, '\\');
+        if(!cut) return false;
+        snprintf(was, sizeof was, "%s", cut + 1);
+        *cut = 0;
+    }
+    find[0] = 0;
+    g4_recover();
+    read_pages();
+    filter();
+    lsel = name && npe ? 1 : 0;
+    ltop = 0;
+    if(was[0]) select_name(was);
+    return true;
+}
 static void select_name(char const *name) { for(int i = 0; i < nvis; i++) if(vis[i] >= 0 && !strcmp(pe[vis[i]].name, name)) lsel = i; }
 
 /* true: HOME */
@@ -2404,19 +2490,19 @@ static void list_tools(void)
     enum { L_RENAME = 2 };
     static popitem_t const it[] = { { "New", NULL, 0 }, { "Search", NULL, 0 }, { "Rename", NULL, 0 }, { "Duplicate", NULL, 0 }, { "Delete", NULL, 0 } };
     int i = nvis ? vis[lsel] : -1;
-    int r = popup_list("Tools", it, i >= 0 ? 5 : 2, 0, draw_list);
+    int r = popup_list("Tools", it, i >= 0 && !pe[i].folder ? 5 : 2, 0, draw_list);
     if(r == 0) { if(new_page()) leave_home = true; return; }
     if(r == 1) {
         if(ask_text("Search", find, 10, true, draw_list)) { lsel = ltop = 0; filter(); }
         return;
     }
     if(r < L_RENAME) return;
-    char path[24], name[G4E_NAME + 1];
+    char path[G4E_PATH], name[G4E_NAME + 1];
     snprintf(name, sizeof name, "%s", pe[i].name);
     if(r == 4) {
         static char const *const ok[2] = { "OK", "Cancel" };
         if(popup_ask("Delete this page?", ok, 2, draw_list) != 0) return;
-        snprintf(path, sizeof path, G4E_DIR "\\%s.G4E", name);
+        g4_path(path, name, "G4E");
         file_delete(path);
     }
     else {
@@ -2447,6 +2533,7 @@ bool ea_run(void)
     vis = malloc((PAGES + 2) * sizeof *vis);
     leave_home = false;
     find[0] = 0;
+    strcpy(g4_dir, G4E_DIR);
     lsel = ltop = 0;
     if(pe && vis) {
         g4_recover();
@@ -2464,25 +2551,26 @@ bool ea_run(void)
             char const c = nth < 0 ? key_letter(k) : 0;
             keypad_mod_clear();
             if(nth >= 0) { lsel = nth; k = K_EXE; }
-            if(k == K_BACK) { if(find[0]) { find[0] = 0; filter(); continue; } break; }
+            if(k == K_BACK) { if(find[0]) { find[0] = 0; filter(); continue; } if(go_folder(NULL)) continue; break; }
             if(k == K_LEFT && nvis) lsel = (lsel + nvis - 1) % nvis;
             if(k == K_RIGHT && nvis) lsel = (lsel + 1) % nvis;
-            if(k == K_UP && lsel >= LCOLS) lsel -= LCOLS;
+            if(k == K_UP && lsel >= cols()) lsel -= cols();
             if(k == K_DOWN && nvis) {
-                if(lsel + LCOLS < nvis) lsel += LCOLS;
-                else if(lsel / LCOLS < (nvis - 1) / LCOLS) lsel = nvis - 1;
+                if(lsel + cols() < nvis) lsel += cols();
+                else if(lsel / cols() < (nvis - 1) / cols()) lsel = nvis - 1;
             }
             if((k == K_OK || k == K_EXE) && nvis) {
                 int i = vis[lsel];
+                if(i >= 0 && pe[i].folder) { go_folder(pe[i].name); continue; }
                 if(i == -1 ? new_page() : i == -2 ? cudb_run() : open_page_file(pe[i].name)) break;
             }
             leave_home = false;
             if(k == K_TOOLS) { list_tools(); if(leave_home) break; }
-            if(k == K_DEL && nvis && vis[lsel] >= 0) {
+            if(k == K_DEL && nvis && vis[lsel] >= 0 && !pe[vis[lsel]].folder) {
                 static char const *const ok[2] = { "OK", "Cancel" };
                 if(popup_ask("Delete this page?", ok, 2, draw_list) == 0) {
-                    char path[24];
-                    snprintf(path, sizeof path, G4E_DIR "\\%s.G4E", pe[vis[lsel]].name);
+                    char path[G4E_PATH];
+                    g4_path(path, pe[vis[lsel]].name, "G4E");
                     file_delete(path);
                     read_pages();
                     filter();

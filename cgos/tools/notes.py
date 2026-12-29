@@ -745,28 +745,31 @@ def pages_of(folders):
     return out
 
 
+def link_of(all_, note, target):
+    """where a note's link goes from its eActivity page; None: nowhere"""
+    kind, _, what = target.partition(':')
+    if kind in ('practise', 'show'):
+        return None                     # (the calculator has none of these yet)
+    if kind != 'note':
+        return target
+    ref, _, head = what.partition('#')
+    subject = note.subject
+    if '/' in ref:
+        subject, ref = ref.split('/', 1)
+    for name, _, n, _, _ in all_:
+        if n is note if not ref else n.subject == subject and ref in n.ref.values():
+            return 'page:' + name + ('#' + head if head else '')
+    return None                         # (not written yet: hidden, as in the Notes app)
+
+
 def pages_build(to, folders):
     sys.path.insert(0, HERE)
     import g4e
     os.makedirs(to, exist_ok=True)
     all_, good = pages_of(folders), True
 
-    def link(note, target):
-        kind, _, what = target.partition(':')
-        if kind in ('practise', 'show'):
-            return None                     # (the calculator has none of these yet)
-        if kind != 'note':
-            return target
-        ref, _, head = what.partition('#')
-        subject = note.subject
-        if '/' in ref:
-            subject, ref = ref.split('/', 1)
-        for name, _, n, _, _ in all_:
-            if n is note if not ref else n.subject == subject and ref in n.ref.values():
-                return 'page:' + name + ('#' + head if head else '')
-        return None                         # (not written yet: hidden, as in the Notes app)
     for name, title, n, board, text in all_:
-        lines, wrong = note_page(n, text, link)
+        lines, wrong = note_page(n, text, lambda note, to: link_of(all_, note, to))
         data = g4e.page(title, [(g4e.RICH, l) for l in lines])
         with open(os.path.join(to, name + '.G4E'), 'wb') as f:
             f.write(data)

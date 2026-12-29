@@ -17,7 +17,9 @@ This builds `eactivity/EACT.g3a` and `eactivity/.CGEACT.CGP`. The calculator nee
 Pages with text, calculations, pictures, strips of other apps, and notes: LaTeX formulas, tables, drawings that move, code, links between pages, and answers to
 cover. See [docs/casio/eactivity.md](docs/casio/eactivity.md). The page format is [docs/g4e.md](docs/g4e.md).
 
-`pages/` has the notes of CG100+ as pages. Copy them into the `EACT` folder of the calculator's storage.
+`pages/` has everything CG100+ has to read as 448 pages, in folders by subject and grade: Vietnamese school maths and science (grades 9 to 12), C++ in English and
+Vietnamese, Computer Science, formula sheets, science and GCSE notes. Copy what is in it into the `EACT` folder of the calculator's storage (320 KB). They are made in
+cg100-plus by `cgos/tools/allnotes.py`.
 
 ## In step with CG100+
 
