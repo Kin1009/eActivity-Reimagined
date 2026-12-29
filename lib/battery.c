@@ -89,6 +89,7 @@ uint32_t cg_battery_adc_addr(char const *version, int api, uint8_t const *rom)
 
 #ifndef CG_BATTERY_HOST
 #include "cg.h"
+#include "cable.h"
 #include <gint/gint.h>
 
 int gint_cg100_get_CASIOWIN_API(void);
@@ -121,7 +122,7 @@ int cg_battery_level(void)
     if(cg_files_sandbox || cg_remote_open()) return 0;
     cg_clock_os();          /* CLK1: the OS's exact clock for its own code */
     cg_mark(CG_MARK_BATTERY);
-    int s = gint_world_switch(GINT_CALL((void *)k->update));
+    int s = cg_os_run(GINT_CALL((void *)k->update));
     cg_mark(0);
     s &= 0xFF;
     return (s >= 1 && s <= 3) || s == 17 || s == 18 ? s : 0;
@@ -138,7 +139,7 @@ int cg_battery_raw(void)
     if(cg_files_sandbox || cg_remote_open()) return -1;
     cg_clock_os();
     cg_mark(CG_MARK_BATTERY);
-    int v = gint_world_switch(GINT_CALL((void *)k->adc, 1));
+    int v = cg_os_run(GINT_CALL((void *)k->adc, 1));
     cg_mark(0);
     return v >= 0 && v <= 1023 ? v : -1;
 }

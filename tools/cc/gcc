@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""gcc and cc for the suites (cgos/tests/runsuites.py puts this folder first in PATH): the next one in PATH, through ccache. ccache keeps
+only what is compiled with -c, one file at a time, and most suites compile and link in one command: that is done here in two steps, each
+source by itself and then the link, with the same options. Anything else goes to the compiler as it is."""
+import os, shutil, subprocess, sys, tempfile
+me, a = os.path.dirname(os.path.abspath(__file__)), sys.argv[1:]
+rest = [p for p in os.environ.get('PATH', '').split(':') if os.path.realpath(p or '.') != os.path.realpath(me)]
+real = shutil.which(os.path.basename(sys.argv[0]), path=':'.join(rest))
+if not real: sys.exit(os.path.basename(sys.argv[0]) + ': not found')
+os.environ['PATH'] = ':'.join(rest)
+ccache = shutil.which('ccache')
+VALUE = {'-o', '-I', '-D', '-U', '-L', '-l', '-include', '-imacros', '-isystem', '-iquote', '-idirafter', '-isysroot', '-arch', '-framework', '-Xlinker', '-T', '-u', '-z'}
+LINK = ('-l', '-L', '-Wl,', '-framework', '-Xlinker', '-T', '-u', '-z')          # these and what follows are nothing to a compile (clang warns)
+ONLY = {'-shared', '-rdynamic', '-pie', '-no-pie', '-static'}
+
+
+def as_it_is(): os.execv(real, [real] + a)
+
+
+if not ccache or os.environ.get('CG_NO_CCACHE'): as_it_is()
+# the compiler by its version and its file's content, not the file's date: it may be a script that adds options, or macOS's stand-in for
+# Xcode's, which stays the same when Xcode changes (and --version, since a script that adds link options fails with -v alone)
+os.environ.setdefault('CCACHE_COMPILERCHECK', '%compiler% --version')
+os.environ.setdefault('CCACHE_EXTRAFILES', real)
+if '-c' in a: os.execv(ccache, [ccache, real] + a)
+parts, i = [], 0                # [(kind, words)]
+while i < len(a):
+    x = a[i]
+    n = 2 if x in VALUE else 1
+    w = a[i:i + n]
+    i += n
+    if x in ('-', '-E', '-S', '-x', '-v', '-fsyntax-only') or x.startswith(('@', '-M', '-save-temps', '-Xclang', '--', '-print', '-dump', '-fprofile', '-ftest-coverage')) or len(w) < n: as_it_is()
+    if x == '-o': parts.append(('out', w))
+    elif not x.startswith('-'): parts.append(('src' if x.endswith(('.c', '.cc', '.cpp', '.S')) else 'obj', w))
+    elif x in ONLY or x.startswith(LINK): parts.append(('link', w))
+    elif x[:2] in ('-D', '-U', '-I') or x.startswith(('-i',)): parts.append(('pre', w))
+    else: parts.append(('both', w))
+if not any(k == 'src' for k, _ in parts): as_it_is()
+flags = [y for k, w in parts if k in ('pre', 'both') for y in w]
+with tempfile.TemporaryDirectory(prefix='cc-') as d:
+    end, line = 0, []
+    for n, (k, w) in enumerate(parts):
+        if k == 'src':
+            o = '%s/%d-%s.o' % (d, n, os.path.basename(w[0]))
+            end = subprocess.run([ccache, real] + flags + ['-c', w[0], '-o', o]).returncode or end
+            line.append(o)
+        elif k != 'pre': line += w
+    sys.exit(end or subprocess.run([real] + line).returncode)

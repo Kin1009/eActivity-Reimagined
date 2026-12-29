@@ -1,0 +1,153 @@
+# Greedy, try all | Tham lam, vét cạn
+== Greedy idea | Tham lam
+k: greedy coins exchange argument tham lam
+@en
+Take the best-looking choice at each step and never go back. Only right if swapping in that choice never makes things worse.
+> Coins 50, 20, 10: greedy works. Coins 4, 3, 1 for 6: greedy gives 3 coins, best is 2.
+@vi
+Mỗi bước chọn phương án tốt nhất trước mắt, không quay lại. Chỉ đúng khi đổi sang lựa chọn đó không bao giờ tệ hơn.
+> Tiền 50, 20, 10: tham lam đúng. Tiền 4, 3, 1 đổi 6: tham lam 3 tờ, tốt nhất 2 tờ.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int money = 280, used = 0;
+  for (int c : {100, 50, 20, 10}) {
+    used += money / c;
+    money %= c;
+  }
+  cout << used;
+}
+@out
+5
+== Interval choice | Chọn đoạn, lịch
+k: interval scheduling activity selection end time xep lich doan thoi gian
+@en
+To fit the most activities, sort by end time and take each one that starts after the last taken ends.
+> Room booking, events, covering points with segments.
+@vi
+Để chọn nhiều hoạt động nhất: sắp theo giờ kết thúc, lấy hoạt động bắt đầu sau khi cái trước xong.
+> Xếp phòng, sự kiện, phủ điểm bằng đoạn thẳng.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  // {end, start}
+  vector<pair<int,int>> a = {
+    {4,1}, {5,3}, {6,0},
+    {7,5}, {9,8}};
+  sort(a.begin(), a.end());
+  int free = 0, n = 0;
+  for (auto [e, s] : a)
+    if (s >= free) n++, free = e;
+  cout << n;
+}
+@out
+3
+== Try all cases | Vét cạn
+k: brute force try all cases vet can duyet trau
+@en
+Check every possibility. Always correct; fast enough only for small input.
+> Part marks on hard tasks, and to test a fast solution against.
+@vi
+Xét mọi khả năng. Luôn đúng, chỉ đủ nhanh khi dữ liệu nhỏ.
+> Lấy điểm thành phần ở bài khó, và để đối chiếu với lời giải nhanh.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  // 36 animals, 100 legs
+  for (int dog=0; dog<=36; dog++) {
+    int hen = 36 - dog;
+    if (4 * dog + 2 * hen == 100)
+      cout << hen << ' ' << dog;
+  }
+}
+@out
+22 14
+== Backtracking | Quay lui
+k: backtracking permutations queens quay lui hoan vi n hau
+@en
+Build the answer one step at a time; undo the step and try the next one. Cut off paths that cannot work.
+> All permutations or subsets, N queens, puzzles. n up to about 12.
+@vi
+Xây đáp án từng bước; bỏ bước vừa chọn để thử bước khác. Cắt sớm nhánh không thể được.
+> Liệt kê hoán vị, tập con, N hậu, câu đố. n đến khoảng 12.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int n = 6, ways, c[20], d[40], e[40];
+void put(int r) {
+  if (r == n) { ways++; return; }
+  for (int k = 0; k < n; k++) {
+    if (c[k] || d[r+k] || e[r-k+n])
+      continue;
+    c[k] = d[r+k] = e[r-k+n] = 1;
+    put(r + 1);
+    c[k] = d[r+k] = e[r-k+n] = 0;
+  }
+}
+int main() {
+  put(0);
+  cout << ways;
+}
+@out
+4
+== Bit subsets | Tập con bằng bit
+k: bitmask subsets bits xor and shift tap con bit
+@en
+A number's bits can stand for a set: bit i on means item i is taken. 2^n numbers give every subset.
+> n up to 20. & keeps common bits, | joins, ^ flips, 1 << i is bit i.
+@vi
+Các bit của một số biểu diễn tập: bit i bằng 1 là chọn phần tử i. 2^n số cho mọi tập con.
+> n đến 20. & lấy giao, | lấy hợp, ^ đảo, 1 << i là bit thứ i.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int a[] = {3, 5, 8, 9}, n = 4;
+  int ways = 0;
+  for (int m=0; m < (1<<n); m++) {
+    int s = 0;
+    for (int i = 0; i < n; i++)
+      if (m >> i & 1) s += a[i];
+    ways += s == 17;
+  }
+  cout << ways;
+}
+@out
+2
+== Meet in middle | Chia đôi tập
+k: meet in the middle subset sum chia doi duyet
+@en
+Split the items in two halves, list all sums of each, then match them with binary search. O(2^(n/2)).
+> Subset sums with n up to 40, where 2^40 is too slow.
+@vi
+Chia đôi tập, liệt kê mọi tổng của mỗi nửa rồi ghép bằng tìm nhị phân. O(2^(n/2)).
+> Tổng tập con với n đến 40, khi 2^40 quá chậm.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+vector<long long>
+sums(vector<int> a) {
+  vector<long long> s = {0};
+  for (int x : a)
+    for (int i = 0, k = s.size();
+         i < k; i++)
+      s.push_back(s[i] + x);
+  return s;
+}
+int main() {
+  auto A = sums({3, 5, 8});
+  auto B = sums({9, 1, 4});
+  sort(B.begin(), B.end());
+  long long n = 0, want = 17;
+  for (auto x : A) {
+    auto r = equal_range(B.begin(),
+             B.end(), want - x);
+    n += r.second - r.first;
+  }
+  cout << n;
+}
+@out
+5

@@ -176,7 +176,7 @@ static mp_obj_t fun_bc_make_new(const mp_obj_type_t *type, size_t n_args, size_t
 }
 #endif
 
-#if MICROPY_CPYTHON_COMPAT
+#if 0      /* (CG100+: <function>, as the OS) */
 static void fun_bc_print(const mp_print_t *print, mp_obj_t o_in, mp_print_kind_t kind) {
     (void)kind;
     mp_obj_fun_bc_t *o = MP_OBJ_TO_PTR(o_in);
@@ -400,7 +400,7 @@ void mp_obj_fun_bc_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
 #define FUN_BC_MAKE_NEW
 #endif
 
-#if MICROPY_CPYTHON_COMPAT
+#if 0
 #define FUN_BC_TYPE_PRINT print, fun_bc_print,
 #else
 #define FUN_BC_TYPE_PRINT

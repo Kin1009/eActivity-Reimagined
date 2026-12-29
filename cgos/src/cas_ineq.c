@@ -75,6 +75,12 @@ static int edges(cx a, int s, cx *out, int n, bool *top, int *kind_edge)
     int64_t p, q;
     if(c_type(a) == C_POW && c_rational(c_arg(a, 1), &p, &q) && q != 1) inside = c_arg(a, 0);
     if(c_type(a) == C_FN && c_kind(a) == F_LN) inside = c_arg(a, 0);
+    /* EDXFIX9: |1/x|>2: a bottom inside the modulus is 0 there, so that x is never in */
+    if(!inside && c_type(a) == C_POW && c_rational(c_arg(a, 1), &p, &q) && p < 0) {
+        edge_pass = false;
+        n = roots(c_arg(a, 0), s, out, n, top, false);
+        edge_pass = true;
+    }
     if(inside) {
         int before = n;
         n = roots(inside, s, out, n, top, false);
@@ -150,16 +156,16 @@ static cx abs_node(cx a, int s, int *count)
 static void abs_line(cx f, int s, cx const *crit, bool const *top, int n)
 {
     int count = 0, k = 0;
-    cx A = abs_node(f, s, &count), r[2], c = 0;
+    cx A = abs_node(f, s, &count), r[3], c = 0;
     if(!A || count != 1) return;
-    for(int i = 0; i < n; i++) {
-        if(!top[i]) continue;
-        cx v = cas_simplify(cas_subst(A, s, crit[i]));
-        if(cas_error || !v) return;
-        if(c && fabs(cas_eval(c, NULL) - cas_eval(v, NULL)) > 1e-9 * (1 + fabs(cas_eval(v, NULL)))) return;
+    for(int i = 0; i < n; i++) if(top[i]) { r[k < 2 ? k : 2] = crit[i]; k++; }
+    if(k < 1 || k > 2) return;                      /* (four values with roots in them filled the store: "No Solution") */
+    cas_mark_t mark = cas_mark();
+    for(int i = 0; i < k; i++) {
+        cx v = cas_simplify(cas_subst(A, s, r[i]));
+        bool bad = cas_error || !v || (c && fabs(cas_eval(c, NULL) - cas_eval(v, NULL)) > 1e-9 * (1 + fabs(cas_eval(v, NULL))));
+        if(bad) { cas_error = 0; cas_keep(mark, NULL, 0); return; }
         c = v;
-        if(k < 2) r[k] = crit[i];
-        k++;
     }
     if(k == 2) cas_work_text("", "\x06" "0 = \x06" "1: \x06" "2 = \x06" "3 or \x06" "2 = \x06" "4", (cx[]){ A, c, c_sym(s), r[0], r[1] }, 5);
     else if(k == 1) cas_work_text("", "\x06" "0 = \x06" "1: \x06" "2 = \x06" "3", (cx[]){ A, c, c_sym(s), r[0] }, 4);
@@ -187,10 +193,8 @@ static cx periodic(cx rel, cx f, int s, int kind, cx per, bool *all)
     }
     cx crit[MAXC], shown[MAXC];
     for(int i = 0; i < n; i++) {
-        char t[24];
         crit[i] = c_flt(x[i]);
-        snprintf(t, sizeof t, "%.5g", x[i]);          /* the answer's ends to 5 s.f.: a whole piece fits a row */
-        shown[i] = c_flt(atof(t));
+        shown[i] = c_flt(c_sf(x[i], 5));              /* the answer's ends to 5 s.f.: a whole piece fits a row */
     }
     cas_work("Equation:", dec_typed(c_rel(R_EQ, c_arg(rel, 0), c_arg(rel, 1))));
     cas_work("Repeats every", per);
@@ -400,5 +404,6 @@ cx cas_solve_ineq(cx rel, int s, bool *all)
         else out[no++] = c_rel(rc ? R_LE : R_LT, c_rel(lc ? R_LE : R_LT, crit[k - 1], c_sym(s)), crit[j]);
         k = j + 1;
     }
-    return c_list(out, no);
+    cx o = c_list(out, no);
+    return cas_error ? 0 : o;                       /* (the store is full: not what is in out) */
 }

@@ -64,13 +64,6 @@ static cx trig_at(int f, cx ang)
     return isfinite(v) ? c_flt(v) : 0;
 }
 
-static double sf3(double v)
-{
-    if(v == 0 || !isfinite(v)) return v;
-    double m = pow(10, 3 - ceil(log10(fabs(v))));
-    return round(v * m) / m;
-}
-
 /* "c = 7.55 (3 s.f.)" under an exact answer that is not a whole number */
 static void decimal_line(char const *name, cx v)
 {
@@ -80,7 +73,7 @@ static void decimal_line(char const *name, cx v)
     if(!isfinite(d)) return;
     char t[48];
     snprintf(t, sizeof t, "%s = " R0 " (3 s.f.)", name);
-    cas_work_text("", t, (cx[]){ c_flt(sf3(d)) }, 1);
+    cas_work_text("", t, (cx[]){ c_flt(c_sf(d, 3)) }, 1);
 }
 
 static bool number(cx a) { return a && !cas_has_letter(a) && isfinite(cas_eval(a, NULL)); }
@@ -116,7 +109,7 @@ static void lname(int s, char *o)
 {
     if(s == S_X) strcpy(o, "x");
     else if(s == S_THETA) strcpy(o, "\xe6\x47");
-    else if(s >= 0 && s < 26) { o[0] = (char)('A' + s); o[1] = 0; }
+    else if(s >= 0 && s < 26) { o[0] = cas_letter(s); o[1] = 0; }
     else strcpy(o, "n");
 }
 
@@ -457,6 +450,7 @@ static int parity_case(cx e, int sym, int M, int odd, char const *n)
     char t[120], mm[4];
     lname(M, mm);
     snprintf(t, sizeof t, "%s %s, %s = %s: " R0, n, odd ? "odd" : "even", n, odd ? (M == 12 ? "2M + 1" : "2K + 1") : (M == 12 ? "2M" : "2K"));
+    { char *q2 = strstr(t, "= 2"); if(q2) q2[3] = mm[0]; }              /* (its letter as the values have it) */
     cas_work_text("", t, (cx[]){ g }, 1);
     cas_work_text("", p ? "= 2(" R0 ") + 1: odd" : "= 2(" R0 "): even", (cx[]){ q }, 1);
     return (int)p;
@@ -491,7 +485,9 @@ static cx nproof(cx f, char *word, int size)
     }
     if(d == 2 && !c_cmp(c[2], c[1])) {
         cx nn = c_mul(c_sym(sym), c_add(c_sym(sym), c_int(1)));
-        cas_work_text("", R0 " = " R1 R2 " + " R3, (cx[]){ e, c[2], nn, c[0] }, 4);
+        bool one = c_is(c[2], 1), none = c_is(c[0], 0);        /* CRITCALCFIX: N(N+1), not 1N(N+1) + 0 */
+        snprintf(t, sizeof t, "%s%s%s", one ? R0 " = " R2 : R0 " = " R1 R2, none ? "" : " + ", none ? "" : R3);
+        cas_work_text("", t, (cx[]){ e, c[2], nn, c[0] }, 4);
         snprintf(t, sizeof t, R0 " is even: one of %s, %s + 1 is even", n, n);
         cas_work_text("", t, (cx[]){ nn }, 1);
     }

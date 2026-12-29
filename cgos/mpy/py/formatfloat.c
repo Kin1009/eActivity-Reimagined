@@ -32,6 +32,7 @@
 #include <stdint.h>
 #include <math.h>
 #include "py/formatfloat.h"
+#include "../src/coldstr.h"
 
 /***********************************************************************
 
@@ -103,6 +104,7 @@ static const FPTYPE g_neg_pow[] = {
 };
 
 int mp_format_float(FPTYPE f, char *buf, size_t buf_size, char fmt, int prec, char sign) {
+    LATE(python);       /* (CG100+: 1.29 prints with this too, and then this one's tables may be packed still: ../src/coldstr.h) */
 
     char *s = buf;
 

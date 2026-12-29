@@ -93,17 +93,86 @@ void gt_x10_text(double v, int max, bool two, char *out, int size)
 /* The y columns on show: up to 3 of the drawn functions from tleft. With
    Settings > Derivative each is followed by its y' column (DERIV set) */
 #define DERIV 64
-#define NCOLS (2 * NFUNC)
+#define NCOLS (EQ_COLS * NFUNC)
 #define YT 128                 /* GT4: a Param row's Yt column (its Xt column has no flag) */
 #define COLROW(c) ((c) & 63)
+#define EQ_COLS 4               /* an Equation row: a column for each y it has at one x, column q: q << EQ_Q */
+#define EQ_Q 8
+
+/* The y's of an Equation row at the x's last asked for (each key draws the whole table again), and how many columns each row has:
+   the most y's at any of the x's looked at. Both go with what they were worked out from. On the heap, about 2 KB */
+#define EQ_SEEN 32
+static struct eq_seen {
+    uint32_t key;
+    int next, ntx;
+    uint8_t cols[NFUNC];                /* + 1; 0: not looked at yet */
+    struct { double x, y[EQ_COLS]; int8_t row, n; } at[EQ_SEEN];
+} *seen;
+void gt_eq_forget(void) { free(seen); seen = NULL; }
+static bool eq_tabled(int i) { return os_extras && !gt_dyna && gt_fn[i].on && gt_fn[i].type == GT_EQ && !m2_empty(gt_fn[i].e); }
+static int eq_ys(int i, double x, double *ys)
+{
+    if(seen) for(int k = 0; k < EQ_SEEN; k++) if(seen->at[k].row == i + 1 && seen->at[k].x == x) {
+        memcpy(ys, seen->at[k].y, sizeof seen->at[k].y);
+        return seen->at[k].n;
+    }
+    int n = gt_eq_ys(i, x, ys, EQ_COLS);
+    if(seen && !work_halted()) {
+        seen->at[seen->next].x = x; seen->at[seen->next].row = (int8_t)(i + 1); seen->at[seen->next].n = (int8_t)n;
+        memcpy(seen->at[seen->next].y, ys, sizeof seen->at[0].y);
+        seen->next = (seen->next + 1) % EQ_SEEN;
+    }
+    return n;
+}
+/* what is kept is of these rows, letters and settings, and of this many x's */
+static void eq_look(void)
+{
+    uint32_t const key = gt_content_key();
+    if(seen && seen->key == key && seen->ntx == gt_ntx) return;
+    if(!seen && !(seen = malloc(sizeof *seen))) return;
+    memset(seen, 0, sizeof *seen);
+    seen->key = key;
+    seen->ntx = gt_ntx;
+}
+int gt_eq_cols(int i)
+{
+    if(!eq_tabled(i)) return 0;
+    if(seen && seen->cols[i]) return seen->cols[i] - 1;
+    /* a long table: 16 of its x's, spread out */
+    double ys[EQ_COLS];
+    int most = gt_ntx ? 1 : gt_eq_ys(i, 1, ys, EQ_COLS) < 0 ? 0 : 1, step = gt_ntx > 16 ? gt_ntx / 16 : 1;
+    for(int r = 0; r < gt_ntx && most < EQ_COLS; r += step) {
+        int n = eq_ys(i, gt_tx[r], ys);
+        if(n < 0) { most = 0; break; }
+        if(n > most) most = n;
+    }
+    if(seen && !work_halted()) seen->cols[i] = (uint8_t)(most + 1);
+    return most;
+}
+double gt_eq_col(int i, int q, double x, bool *ok)
+{
+    double ys[EQ_COLS];
+    int n = eq_ys(i, x, ys);
+    *ok = q < n;
+    return *ok ? ys[q] : 0;
+}
+/* a cell with no value: ERROR, but empty where an Equation row has fewer y's than columns */
+static char const *no_value(int c, double x)
+{
+    bool ok = false;
+    if(gt_fn[COLROW(c)].type == GT_EQ && c >> EQ_Q) gt_eq_col(COLROW(c), 0, x, &ok);
+    return ok ? "" : "ERROR";
+}
 static int table_funcs(int *out)
 {
     int n = 0;
+    if(os_extras) eq_look();
     for(int i = 0; i < gt_nfn; i++) {
         /* GT4: r= rows give an r column, Param rows Xt and Yt (measured) */
         bool on = gt_fn[i].on && !m2_empty(gt_fn[i].e);
         if(on && gt_fn[i].type == GT_R) { out[n++] = i; continue; }
         if(on && gt_fn[i].type == GT_PARAM) { out[n++] = i; out[n++] = i | YT; continue; }
+        for(int q = 0, w = gt_eq_cols(i); q < w; q++) out[n++] = i | q << EQ_Q;
         if(gt_yfn(i)) {
             out[n++] = i;
             if(gt_derivative) out[n++] = i | DERIV;
@@ -118,6 +187,7 @@ static double col_value(int c, double x, bool *ok)
     func_t const *f = &gt_fn[COLROW(c)];                  /* GT4: theta / T for r= and Param */
     if(f->type == GT_R) return gt_eval_any(f->e, 27, x, ok);
     if(f->type == GT_PARAM) return (c & YT) ? (f->e2 ? gt_eval_any(f->e2, 19, x, ok) : (*ok = false, 0)) : gt_eval_any(f->e, 19, x, ok);
+    if(f->type == GT_EQ) return gt_eq_col(COLROW(c), c >> EQ_Q, x, ok);
     if(!(c & DERIV)) return gt_fval_any(c, x, ok);
     bool o1, o2;
     double h = 1e-6 * (fabs(x) > 1 ? fabs(x) : 1);
@@ -170,15 +240,27 @@ static bool linking;               /* GT4: Graph-Link: no tab bar, no value belo
 static void table_cells(bool split);
 static expr_t *line_e;                  /* V110AUDITGRAPH: the x being typed on the bottom line */
 static cursor_t line_c;
-static void table_screen(bool tabs)
+static void table_screen_now(bool tabs)
 {
     bool split = gt_set.with_table;          /* GT4: Table with Graph */
     if(split && gt_split_graph_on && !linking) { gt_split_screen(); return; }    /* V1APPS3: the graph window is the active one */
+    work_span_t was = work_part(0, split, 2);
     if(split) gt_split_graph();
     else os_clear();
+    work_whole(was);
     os_status(&img_status_list);
+    work_part(split, 2, 2);
     table_cells(split);
+    work_whole(was);
     if(tabs) os_tabs(&img_gt_tabs_table);
+}
+static void table_screen(bool tabs)         /* V200STOP */
+{
+    if(work_leaving) return;
+    work_begin();
+    work_meter(METER_LEFT);
+    table_screen_now(tabs);
+    work_leave(work_end());
 }
 /* V1APPS3: the table at the right of the active half window (draw_graph) */
 void gt_split_rhs(void)
@@ -208,6 +290,7 @@ static void table_cells(bool split)
         int ty = nf ? gt_fn[COLROW(f[0])].type : GT_Y;
         if(c && gt_fn[COLROW(cols[c])].type == GT_R) snprintf(h, sizeof h, "r%d", COLROW(cols[c]) + 1);
         if(c && gt_fn[COLROW(cols[c])].type == GT_PARAM) snprintf(h, sizeof h, "%ct%d", cols[c] & YT ? 'Y' : 'X', COLROW(cols[c]) + 1);
+        if(c && gt_fn[COLROW(cols[c])].type == GT_EQ) snprintf(h, sizeof h, "Eq%d", COLROW(cols[c]) + 1);
         if(!c && ty == GT_R) snprintf(h, sizeof h, "\xE6\x47");
         int nudge = !c && ty == GT_R ? -1 : 0;        /* (measured: the theta sits 1 px left of where an x would) */
         if(!c && ty == GT_PARAM) snprintf(h, sizeof h, "T");
@@ -221,18 +304,20 @@ static void table_cells(bool split)
         double x = gt_tx[ri];
         for(int c = 0; c < nc; c++) {
             int x0 = sh + 48 + 84 * c + FR_DR * c / 3, x1 = x0 + 71;
+            work_done(r * nc + c, 4 * nc);
             bool s = (ri == gt_trow && c == selc) && !(split && gt_split_graph_on);
             char t[32];
             uint16_t col = c ? gt_fcol(COLROW(cols[c])) : OS_BLACK;
             bool ok = true;
             double v = c ? col_value(cols[c], x, &ok) : x;
-            if(ok) gt_cell_text(v, t, sizeof t); else snprintf(t, sizeof t, "ERROR");
+            if(ok) gt_cell_text(v, t, sizeof t); else snprintf(t, sizeof t, "%s", no_value(cols[c], x));
+            if(work_halted()) ok = t[0] = 0;        /* V200STOP: not worked out */
             if(s) {
                 drect(FR_X + x0, FR_Y + y - 3, FR_X + x1, FR_Y + y + 17, col);
                 col = OS_WHITE;
                 if(ok && v != 0 && (fabs(v) < 0.01 || fabs(v) >= 1e10)) gt_x10_text(v, 20, true, big, sizeof big);     /* V110AUDITGRAPH (measured) */
                 else if(ok) ev_num_text(v, 10, (char)0x87, big, sizeof big);
-                else snprintf(big, sizeof big, "ERROR");
+                else snprintf(big, sizeof big, "%s", t);
             }
             int w = os_text_width(OSF_MENU, t);
             os_text(FR_X + x1 + 1 - w, FR_Y + y, OSF_MENU, col, t);
@@ -491,6 +576,7 @@ static void table_csv(void)
         char *h = csv_head[c + 1];
         if(gt_fn[COLROW(k)].type == GT_R) snprintf(h, 9, "r%d", row);
         else if(gt_fn[COLROW(k)].type == GT_PARAM) snprintf(h, 9, "%ct%d", k & YT ? 'Y' : 'X', row);
+        else if(gt_fn[COLROW(k)].type == GT_EQ) snprintf(h, 9, "Eq%dY%d", row, (k >> EQ_Q) + 1);
         else if(k & DERIV) snprintf(h, 9, "dY%ddX", row);
         else snprintf(h, 9, "Y%d", row);
     }
@@ -594,8 +680,8 @@ void gt_split_key(int k)
 }
 static int split_table_tools(void)
 {
-    popitem_t it[10];
-    int map[10], n = 0;
+    popitem_t it[11];
+    int map[11], n = 0;             /* (V200CRASH: all eleven, CSV too; it was 10) */
     it[n] = (popitem_t){ "Switch Active Window", NULL, 0 }; map[n++] = 100;
     it[n] = (popitem_t){ "Set Table Domain", NULL, 0 }; map[n++] = 0;
     it[n] = (popitem_t){ "Graph Points", NULL, 0 }; map[n++] = 101;
@@ -667,8 +753,8 @@ picked:
 void gt_table_key(int k)
 {
     int f[NCOLS], nf = table_funcs(f);
-    if(k == K_DOWN && gt_ntx) gt_trow = (gt_trow + 1) % gt_ntx;
-    if(k == K_UP && gt_ntx) gt_trow = (gt_trow + gt_ntx - 1) % gt_ntx;
+    if(k == K_DOWN && gt_ntx) gt_trow = list_step(k, gt_trow, gt_ntx);
+    if(k == K_UP && gt_ntx) gt_trow = list_step(k, gt_trow, gt_ntx);
     if(k == K_RIGHT && gt_tcol < nf) gt_tcol++;
     if(k == K_LEFT && gt_tcol > 0) gt_tcol--;
     /* PGDOWN: to the last row on show, then a screen at a time */
@@ -682,6 +768,7 @@ void gt_table_key(int k)
         else { gt_trow -= 4; gt_ttop -= 4; }
         if(gt_trow < 0) gt_trow = 0;
     }
+    page_on(k, gt_trow, gt_ntx);        /* V200HOLD */
     /* V110AUDITGRAPH (measured): EXE and OK open the View Window with [Draw] (the points), AC asks to delete the
        table, DEL deletes the row; on an x every key that types starts a new one */
     if(!linking && (k == K_EXE || k == K_OK)) {
@@ -701,13 +788,26 @@ void gt_table_key(int k)
     table_view();
 }
 
+/* only Equation rows that give no column (x^2=4, 1<y<3) */
+static bool eq_alone(void)
+{
+    int n = 0;
+    double ys[EQ_COLS];
+    for(int i = 0; i < gt_nfn && os_extras; i++) if(gt_fn[i].on && !m2_empty(gt_fn[i].e)) {
+        if(gt_fn[i].type != GT_EQ || gt_eq_ys(i, 1, ys, EQ_COLS) >= 0) return false;
+        n++;
+    }
+    return n > 0;
+}
 /* GT4: a row that is on and cannot be tabled: an X= row, or a y= row with a
    domain or a family (measured: "Invalid Graph Type", then the Function tab) */
 /* UX6: with Error Reasons (extras), the row the Table cannot show; NULL otherwise */
 char const *gt_table_invalid_why(void)
 {
     static char t[40];
-    if(!os_extras || !set_reasons) return NULL;
+    if(!os_extras) return NULL;
+    if(eq_alone()) return "It has no y for a table";       /* CRITGRAPHFIX: said always: Casio's three words are about other types */
+    if(!set_reasons) return NULL;
     for(int i = 0; i < gt_nfn; i++) {
         if(!gt_fn[i].on || m2_empty(gt_fn[i].e)) continue;
         if(gt_fn[i].type == GT_X || (gt_fn[i].type == GT_Y && gt_has_form(i))) {
@@ -720,6 +820,8 @@ char const *gt_table_invalid_why(void)
 
 bool gt_table_invalid(void)
 {
+    /* CRITGRAPHFIX (+ on): equations with no y (x^2=4) alone: a table of x and nothing beside it; with a row that has one, that row's */
+    if(eq_alone()) return true;
     for(int i = 0; i < gt_nfn; i++) {
         if(!gt_fn[i].on || m2_empty(gt_fn[i].e)) continue;
         if(gt_fn[i].type == GT_X) return true;
@@ -738,7 +840,7 @@ int gt_live_cols(int *out, int max)
     return n;
 }
 /* column c of the card's: col, or x (-1) */
-void gt_live_col(live_t *l, int c, int col)
+void gt_live_col(livecard_t *l, int c, int col)
 {
     if(col < 0) {
         int const t = tlist;
@@ -756,13 +858,14 @@ void gt_live_col(live_t *l, int c, int col)
     }
     else if(ty == GT_R) snprintf(l->head[c], sizeof l->head[c], "r%d", row + 1);
     else if(ty == GT_PARAM) snprintf(l->head[c], sizeof l->head[c], "%ct%d", col & YT ? 'Y' : 'X', row + 1);
+    else if(ty == GT_EQ) snprintf(l->head[c], sizeof l->head[c], "Eq%d", row + 1);
     else snprintf(l->head[c], sizeof l->head[c], "y%s%d", col & DERIV ? "'" : "", row + 1);
     l->ccol[c] = col < 0 ? OS_BLACK : gt_fcol(row);
     for(int r = 0; r < l->n; r++) {
         bool ok = true;
         double v = col < 0 ? gt_tx[r] : col_value(col, gt_tx[r], &ok);
         if(ok) gt_cell_text(v, l->cell[r][c], sizeof l->cell[r][c]);
-        else snprintf(l->cell[r][c], sizeof l->cell[r][c], "ERROR");
+        else snprintf(l->cell[r][c], sizeof l->cell[r][c], "%s", no_value(col, gt_tx[r]));
     }
     gt_tdirty = true;               /* (the app's own table is filled again) */
 }

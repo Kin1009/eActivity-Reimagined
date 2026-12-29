@@ -1271,6 +1271,14 @@ int off_frame(int ms, uint16_t *out, int rows[2])
 #if !defined(BOOT_NO_PLAY) && !defined(BOOT_HOOK)
 #include "offfx.h"
 #define STEP_ROWS 4
+/* V200ANIM: the still alone (offstyle.c: with the other effects, and at the start) */
+bool boot_still_step(uint16_t *first, int step)
+{
+    if(step == 0) { still_begin(); return true; }
+    if(step > H / STEP_ROWS) return false;
+    still_rows_to(first, (step - 1) * STEP_ROWS, step * STEP_ROWS);
+    return true;
+}
 static bool crt_prep(uint16_t *first, int step)
 {
     int const rows = H / STEP_ROWS;
@@ -1293,5 +1301,5 @@ static bool crt_begin(uint16_t const *first)
     off_frame(0, (uint16_t *)first, r);         /* (the first picture is on the panel already) */
     return true;
 }
-off_effect_t const off_crt = { "CG100+", OFF_HOLD_MS, OFF_MS, crt_prep, crt_begin, off_frame, off_end };
+off_effect_t const off_crt = { "CG100+", OFF_HOLD_MS, OFF_MS, false, crt_prep, crt_begin, off_frame, off_end };
 #endif

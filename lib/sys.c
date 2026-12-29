@@ -6,15 +6,20 @@
 
 #include <gint/clock.h>
 #include <gint/cpu.h>
+#include <gint/dma.h>
 #include <gint/drivers/r61524.h>
 #include <gint/hardware.h>
 #include <gint/kmalloc.h>
+#include <gint/mpu/tmu.h>
 #include <gint/timer.h>
 #include <stdlib.h>
 #include <string.h>
 #include <gint/usb.h>
 #if defined(GINT_CU) && GINT_CU >= 1
 #include <gint/cu.h>
+#include <gint/intc.h>
+#include <gint/mpu/intc.h>
+#include <gint/mpu/keysc.h>
 #include "idle.h"
 #endif
 
@@ -105,10 +110,21 @@ static void chord_step(int ms)
     }
 }
 
+/* V200CATBACK (idle.h): when a key was last down, as far as anybody looked: every tick, and the sleeps */
+static volatile uint32_t g_down_at;
+static bool matrix_down(void)
+{
+    for(int i = 0; i < 6; i++)
+        if(KEYSC[i]) { g_down_at = cg_ms(); return true; }
+    return false;
+}
+void cg_keys_unsettled(void) { g_down_at = cg_ms(); }
+
 void (*cg_tick_hook)(void);
 static int tick(void)
 {
     g_ms += g_tick;
+    matrix_down();
     chord_step(g_tick);
     if(cg_tick_hook) cg_tick_hook();
     return TIMER_CONTINUE;
@@ -139,6 +155,27 @@ uint32_t cg_ms(void)
         return cu_clock_ms() - g_cu0;
 #endif
     return g_ms;
+}
+
+/* V200G3D: between two ticks, from how far the tick's own timer has counted down */
+uint32_t cg_us(void)
+{
+#if defined(GINT_CU) && GINT_CU >= 1
+    if(g_cu)
+        return (uint32_t)cu_clock_us();
+#endif
+    uint32_t ms, all, left;
+    if(g_timer < 0)
+        return g_ms * 1000;
+    do {
+        ms = g_ms;
+        all = g_timer < 3 ? SH7305_TMU.TMU[g_timer].TCOR : SH7305_ETMU[g_timer - 3].TCOR;
+        left = g_timer < 3 ? SH7305_TMU.TMU[g_timer].TCNT : SH7305_ETMU[g_timer - 3].TCNT;
+    } while(ms != g_ms);
+    uint32_t us = g_tick * 1000;
+    if(!all || left > all)
+        return ms * 1000;
+    return ms * 1000 + (uint32_t)((uint64_t)us * (all - left) / all);
 }
 
 /* BATLOG1: how long the CPU has slept (the key waits' sleeps and cg_sleep_ms)
@@ -196,11 +233,60 @@ static void idle_tick(void)
 extern uint8_t cg_remote_rows[12];
 static bool any_down(void)
 {
-    for(int i = 0; i < 6; i++)
-        if(KEYSC[i]) return true;
+    if(matrix_down()) return true;
     for(int i = 0; i < 12; i++)
         if(cg_remote_rows[i]) return true;
     return false;
+}
+static bool settled(void) { return cg_ms() - g_down_at >= CG_KEY_SETTLE_MS; }
+#endif
+
+#if defined(GINT_CU) && GINT_CU >= 1
+/* V200CATBACK: the sleep that a key ends. gint's own (cu_wait_ms) looks at the keys, then arms the interrupt, and knows of a sleep to end only
+   from a moment on: a key that went down or was told of in between ended nothing, and was seen when the time was up, a second later, or
+   never. Here the sleep is known first, then the interrupt is armed, then the keys are looked at: whatever comes when, one of them has it.
+   (cu_keywake_available() has checked the OS's set-up and taken the event: this handler takes its place and does the same with it) */
+extern void cu_csleep_once(cpu_csleep_t *ics);
+static cpu_csleep_t *volatile g_sleep;
+static uint8_t volatile g_woke;
+static void woke(int why)
+{
+    g_woke |= why;
+    if(g_sleep) cpu_csleep_cancel(g_sleep);
+}
+static void key_mask(void)
+{
+    ((uint8_t volatile *)SH7305_INTC.MSK)[4 * 5] = 0x80;
+    intc_priority(INTC_KEYSC, 0);
+}
+static void key_told(void)
+{
+    key_mask();
+    SH7305_KEYSC.KIUINTREG = 0x4800 | (SH7305_KEYSC.KIUINTREG & 0xff);
+    woke(CU_WAKE_KEY);
+}
+static int time_up(void) { woke(CU_WAKE_TIMEOUT); return TIMER_STOP; }
+/* any: another interrupt ends it too */
+static int wait_for_key(int ms, bool any)
+{
+    static bool taken;
+    if(!taken && !(taken = intc_handler_function(0xbe0, GINT_CALL(key_told)))) return cu_wait_ms(ms > g_tick ? g_tick : ms, CU_WAIT_ANY);
+    cpu_csleep_t ics;
+    cpu_csleep_init(&ics);
+    g_woke = 0;
+    g_sleep = &ics;
+    int t = timer_configure(TIMER_ETMU, (uint64_t)ms * 1000, GINT_CALL(time_up));
+    if(t < 0) { g_sleep = NULL; return cu_wait_ms(ms > g_tick ? g_tick : ms, CU_WAIT_ANY); }
+    timer_start(t);
+    intc_priority(INTC_KEYSC, 4);
+    if(!any_down()) do cu_csleep_once(&ics); while(!g_woke && !any);
+    cpu_atomic_start();
+    g_sleep = NULL;
+    int why = g_woke;
+    if(!(why & CU_WAKE_TIMEOUT)) timer_stop(t);
+    if(!(why & CU_WAKE_KEY)) key_mask();
+    cpu_atomic_end();
+    return why ? why : CU_WAKE_OTHER;
 }
 #endif
 
@@ -211,9 +297,13 @@ _Static_assert(CG_WAKE_TIMEOUT == CU_WAKE_TIMEOUT && CG_WAKE_KEY == CU_WAKE_KEY
     && CG_WAKE_OTHER == CU_WAKE_OTHER, "lib/idle.h's wake reasons are gint's");
 #endif
 
+void (*cg_idle_hook)(void);
+
 void cg_idle_for(int ms)
 {
 #if defined(GINT_CU) && GINT_CU >= 1
+    static bool looked;
+    if(!looked && (ms < 0 || ms >= 100) && !any_down()) { looked = true; cg_panel_learn(); }      /* V200TEAR */
     if(!g_cu || g_timer < 0) {
         idle_tick();
         return;
@@ -221,25 +311,50 @@ void cg_idle_for(int ms)
     cg_clock_wait();
     cg_remote_idle();
     bool down = any_down(), kw_ok = cu_keywake_available(), armed;
+    extern bool key_all_up;                 /* (keys.c) */
+    key_all_up = !down;
     /* V110FIXES: every tick only while a host talks; a link nobody uses sleeps as with no cable (a
        message's interrupt ends the sleep) */
-    ms = cg_idle_plan(&g_kw, ms, down, kw_ok, cg_remote_busy(),
+    ms = cg_idle_plan(&g_kw, ms, down || !settled(), kw_ok, cg_remote_busy(),
         cg_clock_level() == CG_CLOCK_HIGH, g_tick, CG_CLOCK_DROP_MS, &armed);
     if(ms <= 0)
         return;
+    /* (V200CATBACK: not settled: the scanner may tell of a key or not, and says nothing about itself either way) */
+    bool learn = settled();
+    if(!learn) armed = !down && kw_ok && g_kw.kw == CG_KW_WORKS;
+    if(cg_idle_hook) cg_idle_hook();
     uint32_t t0 = cg_ms();
     timer_pause(g_timer);
-    int why = cu_wait_ms(ms, CU_WAIT_ANY | (armed ? CU_WAIT_KEY : 0));
+    int why = armed ? wait_for_key(ms, true) : cu_wait_ms(ms, CU_WAIT_ANY);
     timer_start(g_timer);
     g_slept += cg_ms() - t0;
     bool now_down = any_down();
     if(down || now_down)
         chord_step((int)(cg_ms() - t0));
-    cg_idle_learn(&g_kw, armed, kw_ok, why, now_down);
+    if(learn) cg_idle_learn(&g_kw, armed, kw_ok, why, now_down);
 #else
     (void)ms;
     idle_tick();
 #endif
+}
+
+/* V200POWER: see cg.h */
+void cg_nap(int ms, int poll)
+{
+    if(ms <= 0) return;
+#if defined(GINT_CU) && GINT_CU >= 1
+    if(g_cu) {
+        bool armed = g_kw.kw == CG_KW_WORKS && !any_down() && cu_keywake_available();
+        if(!armed && ms > poll) ms = poll;
+        if(armed && ms > g_tick && !settled()) ms = g_tick;     /* (V200CATBACK: the scanner may miss that one, idle.h) */
+        uint32_t t0 = cg_ms();
+        if(armed) wait_for_key(ms, false);              /* (the tick does not end it) */
+        else cu_wait_ms(ms, 0);
+        g_slept += cg_ms() - t0;
+        return;
+    }
+#endif
+    cg_sleep_ms(ms > poll ? poll : ms);
 }
 
 void cg_idle(void)
@@ -263,6 +378,9 @@ void cg_update_rect(int x0, int y0, int x1, int y1)
     if(y1 > DHEIGHT - 1) y1 = DHEIGHT - 1;
     if(x1 < x0 || y1 < y0)
         return;
+    int w = x1 - x0 + 1;
+    dma_transfer_wait(0);
+    cg_panel_wait(y0, y1, 60 * w, 400 * w + 4000);      /* V200TEAR */
     r61524_display_rect(gint_vram, x0, x1, y0, y1);
 }
 
@@ -316,6 +434,8 @@ uint32_t cg_load_tag(uint32_t tag)
 
 /* fxlibc leaves %f/%e/%g out of printf unless asked (it saves space) */
 extern void __printf_enable_fp(void);
+
+uint8_t cg_start_keys[12];
 
 bool cg_init(void)
 {
@@ -387,6 +507,7 @@ bool cg_init(void)
     /* V103POWER: only when a key is down. Its three clean scans 10 ms apart were 30 ms
        of every start (cgemu, the start in CG100+ at power-on: 2213 to 2243 ms) with
        nothing held; a key still down (ON, EXE from the menu) is waited for as before. */
+    keys_raw(cg_start_keys);
     if(key_any_down())
         key_wait_release();
     keys_update();

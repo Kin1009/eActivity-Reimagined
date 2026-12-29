@@ -427,13 +427,39 @@ def stored(bid):
     return os.path.join(STORE, "builds", bid + ".g3a")
 
 
-def keep_build(data):
+def parts_of(path, data):
+    """V200CORE: [(name on the calculator, bytes)]: the files this build's parts are in (docs/ARCHITECTURE.md). They fit no other
+    build's core, so they go with it. They are beside CGOS.g3a, or in a folder of their own beside a stored or another build."""
+    m = re.search(rb"CGSET:([0-9a-f]{8})", data)
+    if not m:
+        return []
+    folder, name = os.path.split(os.path.abspath(path))
+    kind = re.match(r"CGOS-(\w+)\.g3a$", name)
+    for d in (path[:-4] + ".parts", os.path.join(folder, "parts-" + kind.group(1)) if kind else folder):
+        found = [(f, open(os.path.join(d, f), "rb").read()) for f in sorted(os.listdir(d)) if re.match(r"\.?CG\w*\.CGP$", f)] if os.path.isdir(d) else []
+        found = [(f, b) for f, b in found if b[16:24] == m.group(1)]
+        if found:
+            return found
+    return []
+
+
+def keep_build(data, parts=()):
     bid = file_id(data)
     os.makedirs(os.path.join(STORE, "builds"), exist_ok=True)
     p = stored(bid)
     if not os.path.exists(p):
         open(p, "wb").write(data)
+    for f, b in parts:
+        os.makedirs(p[:-4] + ".parts", exist_ok=True)
+        open(os.path.join(p[:-4] + ".parts", f), "wb").write(b)
     return bid
+
+
+def send_build(link, data, parts):
+    """The parts, then the core: until that is there the old one runs, and says that they are from another version."""
+    for f, b in parts:
+        upload(link, b, f)
+    upload(link, data, "CGOS.g3a")
 
 
 def repo_root():
@@ -586,8 +612,9 @@ def cmd_reload(args):
     bad = preflight(data)
     if bad:
         raise RigError("refusing %s: %s" % (path, "; ".join(bad)))
-    bid = keep_build(data)
-    say("build %s (%s, %d B)" % (bid, path, len(data)))
+    parts = parts_of(path, data)
+    bid = keep_build(data, parts)
+    say("build %s (%s, %d B, and %d parts, %d B)" % (bid, path, len(data), len(parts), sum(len(b) for _, b in parts)))
     devs = usb_devices()
     if not any(k == "link" for _, k, _ in devs):
         why = "not connected" if not devs else "connected without CG100+ running"
@@ -602,7 +629,7 @@ def cmd_reload(args):
         link.release_all()
         time.sleep(6)
         try:
-            upload(link, data, "CGOS.g3a")
+            send_build(link, data, parts)
         except RigError as e:
             msg = str(e)
             if msg.startswith("toobig"):
@@ -620,7 +647,8 @@ def cmd_reload(args):
             prev = st.get("current")
             if prev and prev != bid and os.path.exists(stored(prev)):
                 say("  putting the previous build %s back" % prev)
-                upload(link, open(stored(prev), "rb").read(), "CGOS.g3a")
+                old = open(stored(prev), "rb").read()
+                send_build(link, old, parts_of(stored(prev), old))
                 st["bad"] = bid
                 save_state(st)
                 raise RigError("build %s failed (%s); %s is back on the calculator" % (bid, problem, prev))
@@ -644,12 +672,13 @@ def cmd_flash(args):
     bad = preflight(data)
     if bad:
         raise RigError("refusing %s: %s" % (path, "; ".join(bad)))
-    bid = keep_build(data)
+    parts = parts_of(path, data)
+    bid = keep_build(data, parts)
     push = os.path.join(CG, "bin", "cg100-push")
     if not any(k == "flash" for _, k, _ in usb_devices()):
         say("waiting up to 10 min for USB Flash: on the calculator, unplug and plug in the cable "
             "(from the OS's HOME) and pick USB Flash")
-    r = subprocess.run([push, "%s=CGOS.g3a" % stored(bid)], env=dict(os.environ, CG100_WAIT="600"))
+    r = subprocess.run([push] + ["%s=%s" % (os.path.join(stored(bid)[:-4] + ".parts", f), f) for f, _ in parts] + ["%s=CGOS.g3a" % stored(bid)], env=dict(os.environ, CG100_WAIT="600"))
     if r.returncode:
         return defer("rig flash %s" % stored(bid), "put build %s on by USB Flash" % bid, "not in USB Flash mode")
     st = state()

@@ -205,13 +205,33 @@ static bool reg_read(A, int field, int r)
 enum { EV_A = 0xaa, EV_B = 0xcc, EV_C = 0xf0 };
 static lin_t ev_sum(int set) { lin_t x = l_zero(); for(int i = 0; i < 8; i++) if(set >> i & 1) x = l_add(x, &reg[i], 1); return x; }
 /* x_eqx_stats.h's VQ list, in order: the event X, given Y (0xff: everything) */
-static struct { uint8_t x, y; char const *t, *joint, *given; } const vq[18] = {
+typedef struct { uint8_t x, y; char const *t, *joint, *given; } vq_t;
+static vq_t const vq0[18] = {
     { 0, 0, "", "", "" }, { EV_A, 0xff, "P(A)", "", "" }, { EV_B, 0xff, "P(B)", "", "" }, { EV_C, 0xff, "P(C)", "", "" },
     { EV_A | EV_B, 0xff, "P(A" CUP "B)", "", "" }, { EV_A | EV_B | EV_C, 0xff, "P(A" CUP "B" CUP "C)", "", "" },
 #define VC(X, Y, x, y) { X, Y, "P(" x "|" y ")", "P(" x CAP y ")", "P(" y ")" }, { Y, X, "P(" y "|" x ")", "P(" y CAP x ")", "P(" x ")" }, \
         { X, 0xff & ~Y, "P(" x "|" y "')", "P(" x CAP y "')", "P(" y "')" }, { Y, 0xff & ~X, "P(" y "|" x "')", "P(" y CAP x "')", "P(" x "')" }
     VC(EV_A, EV_B, "A", "B"), VC(EV_A, EV_C, "A", "C"), VC(EV_B, EV_C, "B", "C"),
 };
+#define VQN 35
+/* after them the same with "not" before the event: not B, given C (9MA0/31 Oct20 Q1d) */
+static __attribute__((noinline)) vq_t const *vq_of(int k)
+{
+    static vq_t r;
+    static char t[2][24];
+    if(k < 18) return &vq0[k];
+    r = vq0[k - 17];
+    for(int i = 0; i < 2; i++) {
+        char const *s = i ? r.joint : r.t;
+        if(k == 21 || k == 22) snprintf(t[i], sizeof t[i], "P((%s')", s + 2);        /* P((AuB)') */
+        else snprintf(t[i], sizeof t[i], "%.3s'%s", s, *s ? s + 3 : "");
+    }
+    r.x = ~r.x;
+    r.t = t[0]; r.joint = t[1];
+    return &r;
+}
+#define vq(k) (*vq_of(k))
+static bool vq_c(int k) { if(k > 17) k -= 17; return k == 3 || k == 5 || k > 9; }       /* it needs C */
 
 /* every corner of what the letters can be (each region 0 or more): f is called with the letters' values */
 static int corners(void (*f)(double const *u, void *), void *ctx)
@@ -342,11 +362,11 @@ static bool t_venn(A, uint8_t const *ch)
     int in = ch[9] & 3, g[2] = { ch[10], ch[12] }, q = ch[14];
     double gv[2] = { 0, 0 };
     for(int k = 0; k < 2; k++) {
-        if(g[k] > 17) g[k] = 0;
+        if(g[k] >= VQN) g[k] = 0;
         if(!g[k]) { if(a[11 + 2 * k][0]) return fail("Missing Value", "Given: pick what this is", 10 + 2 * k); continue; }
         if(!sprob(a, 11 + 2 * k, &gv[k])) return false;
     }
-    if(!C && ((in > 1) || q == 3 || q == 5 || q > 9 || g[0] == 3 || g[0] == 5 || g[0] > 9 || g[1] == 3 || g[1] == 5 || g[1] > 9))
+    if(!C && (in > 1 || vq_c(q) || vq_c(g[0]) || vq_c(g[1])))
         return fail("Missing Value", "C has no regions: fill them in", 2);
     char n1_[24], n2_[24];
     int e1 = ev_of(ch[15], "A", "B", "C", n1_, sizeof n1_), e2 = ev_of(ch[16], "A", "B", "C", n2_, sizeof n2_);
@@ -363,10 +383,10 @@ static bool t_venn(A, uint8_t const *ch)
     /* the circles, as they stand */
     head("Add the regions in each circle");
     for(int k = 1; k <= (C ? 3 : 2); k++) {
-        lin_t s = ev_sum(vq[k].x);
+        lin_t s = ev_sum(vq(k).x);
         l_txt(&s, x1, sizeof x1);
         char pre[24];
-        snprintf(pre, sizeof pre, "%s=", vq[k].t);
+        snprintf(pre, sizeof pre, "%s=", vq(k).t);
         if(vT != 1) { frac_line(pre, x1, Ts, ""); char pl[30]; snprintf(pl, sizeof pl, "%s", plab(pre)); frac_answer(pl, x1, Ts, ""); }
         else { sa("%s%s", pre, x1); }
     }
@@ -396,13 +416,13 @@ static bool t_venn(A, uint8_t const *ch)
         if(step == 2 || step == 3) {
             int k = step - 2;
             if(!g[k]) continue;
-            lin_t n = ev_sum(vq[g[k]].x & vq[g[k]].y), d = ev_sum(vq[g[k]].y), n1 = put_in(n, false), d1 = put_in(d, false), e;
-            if(vq[g[k]].y == 0xff) { d = d1 = l_zero(); d.c[VMAX] = d1.c[VMAX] = vT; }
+            lin_t n = ev_sum(vq(g[k]).x & vq(g[k]).y), d = ev_sum(vq(g[k]).y), n1 = put_in(n, false), d1 = put_in(d, false), e;
+            if(vq(g[k]).y == 0xff) { d = d1 = l_zero(); d.c[VMAX] = d1.c[VMAX] = vT; }
             l_txt(&n1, x1, sizeof x1); l_txt(&d1, x2, sizeof x2); prob_txt(gv[k], x3, sizeof x3);
             char pre[24], post[60];
-            snprintf(pre, sizeof pre, "%s=", vq[g[k]].t); snprintf(post, sizeof post, "=%s", x3);
-            if(vq[g[k]].y != 0xff) frac_line(pre, vq[g[k]].joint, vq[g[k]].given, "");
-            if(vq[g[k]].y == 0xff && vT == 1) { sy("%s%s%s", pre, x1, post); }
+            snprintf(pre, sizeof pre, "%s=", vq(g[k]).t); snprintf(post, sizeof post, "=%s", x3);
+            if(vq(g[k]).y != 0xff) frac_line(pre, vq(g[k]).joint, vq(g[k]).given, "");
+            if(vq(g[k]).y == 0xff && vT == 1) { sy("%s%s%s", pre, x1, post); }
             else frac_line(pre, x1, x2, post);
             e = l_add(n, &d, -gv[k]);
             if(!add_eq(e, 0)) return venn_clash(11 + 2 * k);
@@ -494,15 +514,15 @@ static bool t_venn(A, uint8_t const *ch)
     }
     if(q) {
         ext_t x = { 0 };
-        x.n = ev_sum(vq[q].x & vq[q].y);
-        x.d = ev_sum(vq[q].y);
-        bool cond = vq[q].y != 0xff;
+        x.n = ev_sum(vq(q).x & vq(q).y);
+        x.d = ev_sum(vq(q).y);
+        bool cond = vq(q).y != 0xff;
         lin_t n1 = put_in(x.n, false), d1 = put_in(x.d, false), d2 = put_in(x.d, true);
         if(!cond) { d1 = d2 = l_zero(); d1.c[VMAX] = d2.c[VMAX] = vT; }
-        head(vq[q].t);
+        head(vq(q).t);
         char pre[30], post[60] = "";
-        snprintf(pre, sizeof pre, "%s=", vq[q].t);
-        if(cond) frac_line(pre, vq[q].joint, vq[q].given, "");
+        snprintf(pre, sizeof pre, "%s=", vq(q).t);
+        if(cond) frac_line(pre, vq(q).joint, vq(q).given, "");
         l_txt(&n1, x1, sizeof x1); l_txt(&d1, x2, sizeof x2);
         if(!corners(ext_at, &x) || !x.k || x.zero) return fail("Math ERROR", "The part after 'given' can be 0", 14);
         if(!l_const(&d1) && l_const(&d2)) {
@@ -774,7 +794,7 @@ static bool t_joint(A)
     }
     part_head("The probabilities add to 1");
     int len = 0;
-    for(int i = 0; i < n; i++) { prob_txt(g[0] / g[i], u, sizeof u); len += snprintf(t + len, sizeof t - len, "%s%sa", i ? "+" : "", i ? u : ""); }
+    for(int i = 0; i < n; i++) { prob_txt(g[0] / g[i], u, sizeof u); len = txt_add(t, sizeof t, len, "%s%sa", i ? "+" : "", i ? u : ""); }
     strncat(t, "=1", sizeof t - strlen(t) - 1);
     line(t, false);
     prob_txt(g[0] * sum, u, sizeof u);

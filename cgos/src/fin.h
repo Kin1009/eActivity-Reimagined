@@ -44,6 +44,7 @@ bool fin_can_work(int mode, int item);
 void fin_work(char const *title, char const *what, int mode, int item);
 
 /* dates */
+double fin_round(double v, int places);  /* halves away from 0, as money is rounded by hand */
 int32_t fin_day(fdate_t d);             /* days from 1 March 0000 */
 fdate_t fin_date(int32_t day);
 bool fin_date_ok(int y, int m, int d);

@@ -1,7 +1,8 @@
-/* CG100+: Database > Chemistry: AQA A-level Chemistry 7405's calculations (sci.h says how the forms work; the
+/* CG100+: Chemistry on HOME: AQA A-level Chemistry 7405's calculations (sci.h says how the forms work; the
    specification's sections and the form for each are in docs/reports/REPORT-sci-chem.md). Constants are AQA's:
    R 8.31, L 6.022e23, Kw 1.00e-14, water 4.18; Ar and the spectra tables from its Data Booklet. */
 #include "sci.h"
+#include "txtadd.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -327,34 +328,13 @@ static bool mean_titre(void)
     if(best < 2) return sci_fail("No concordant titres", "None are within 0.10 cm" S3 " of each other");
     char u[100] = "";
     int o = 0;
-    for(int j = 0; j < n; j++) if(t[j] >= lo - 1e-9 && t[j] <= lo + 0.10 + 1e-6) o += snprintf(u + o, sizeof u - o, "%s%.2f", o ? "+" : "", t[j]);
+    for(int j = 0; j < n; j++) if(t[j] >= lo - 1e-9 && t[j] <= lo + 0.10 + 1e-6) o = txt_add(u, sizeof u, o, "%s%.2f", o ? "+" : "", t[j]);     /* (V200CRASH: five of 26 digits) */
     sci_line("Concordant titres (within 0.10 cm" S3 "): %d of %d", best, n);
     sci_line("Mean=" SFRAC("%s", "%d") "=%s cm" S3, u, best, sci_n(sum / best, -7));
     sci_ans("Mean titre", sum / best, "cm" S3, -2);
     return true;
 }
 
-
-/* chemistry's: a second reading, and what the % is of a result worked out from them */
-sci_field_t const sci_unc_f[] = {
-    { 'u', "Uncertainty each time", "uncertainty", NULL, SF_POS, .ph = "(or the total)" },
-    { 'n', "Number of readings", "readings", NULL, SF_DEF | SF_EXACT | SF_POS | SF_WHOLE, .def = 1, .say = "Readings counted: %s (a titre has 2)" },
-    { 'x', "Value measured", "value", NULL, SF_POS },
-    { 'P', "Percentage uncertainty", "%", SU_PC, SF_POS, .lo = 0, .hi = 100 },
-    { 'v', "2nd one's uncertainty", "uncertainty", NULL, SF_POS, .ph = "(if there is one)" },
-    { 'm', "2nd one's readings", "readings", NULL, SF_DEF | SF_EXACT | SF_POS | SF_WHOLE, .def = 1, .say = "Readings of the 2nd: %s" },
-    { 'y', "2nd value measured", "value", NULL, SF_POS },
-    { 'Q', "2nd % uncertainty", "%", SU_PC, SF_POS, .lo = 0, .hi = 100 },
-    { 'T', "Total % uncertainty", "total %", SU_PC, SF_POS, .lo = 0, .hi = 100 },
-    { 'r', "Result found from it", "result", NULL, SF_POS, .ph = "(optional)" },
-    { 'R', "Uncertainty in result", "uncertainty", NULL, SF_POS },
-};
-char const *const sci_unc_e[] = { "P=100*n*u/x", "Q=100*m*v/y", "T=P+Q", "R=(P+Q)*r/100", "?Q:R=P*r/100", 0 };
-bool sci_uncertain(void)
-{
-    if(sci_has('v') != sci_has('y') && !sci_has('Q')) return sci_fail("Not enough values", sci_has('v') ? "Fill in the 2nd value measured" : "Fill in the 2nd one's uncertainty");
-    return sci_solve_eqs();
-}
 
 /* how far n percentages typed as in column c may be from 100 by rounding: half a last place each */
 static double pc_slack(int c)
@@ -2621,19 +2601,6 @@ static bool absorbance(void)
     return true;
 }
 
-sci_field_t const sci_rf_f[] = {
-    { 's', "Distance of the spot", "spot", SU_LEN, SF_POS, 1 },
-    { 'f', "Distance of solvent", "solvent", SU_LEN, SF_POS, 1 },
-    { 'R', "Rf", "Rf", NULL, SF_POS },
-};
-char const *const sci_rf_e[] = { "R=s/f", 0 };
-bool sci_rf(void)
-{
-    if(sci_has('s') && sci_has('f') && sci_v('s') > sci_v('f')) return sci_fail("Check the values:", "The spot can't pass the solvent front");
-    if(sci_has('R') && sci_v('R') > 1) return sci_fail("Check the values:", "Rf is never above 1");
-    return sci_solve_eqs();
-}
-
 /* high-resolution mass spectra: every CHNO formula with that precise Mr */
 static sci_field_t const pre_f[] = {
     { 'M', "Precise Mr", "Mr", NULL, SF_POS },
@@ -2685,7 +2652,7 @@ static sci_form_t const amount[] = {
     SCI_FORM("Moles", "mole mol concentration molar mass amount avogadro constant mr dm solution volume particles atoms molecules number relative formula molecular g dm solubility dissolved ions number atoms", moles_f, moles_e, .calc = moles,
         .note = "Fill in what the question gives, leave the rest empty.|Change a unit with LEFT and RIGHT on its row.|Mr takes a formula: CuSO\xe5\xd4.5H\xe5\xd2O (ALPHA types letters)."),
     SCI_FORM("Reacting Mass, Yield", "reacting mass masses percentage yield theoretical product reactant density equation ratio stoichiometry calculate produced formed needed hydrolysed burned mass product", react_f, react_e,
-        .note = "In equation: the numbers in front in the balanced equation.|A liquid: its volume and density.|Percentage yield empty: found from the product's mass, or 100."),
+        .note = "In equation: the numbers in front in the balanced equation.|A liquid: its volume and density.|Percentage yield empty: found from the product's mass, or 100.", .list = "Reacting Mass"),
     SCI_FORM("Limiting Reactant", "limiting excess reagent reactant which runs out yield product limiting reagent", limit_f, NULL, .calc = limiting),
     SCI_FORM("Titration", "standard solution titration titre burette pipette flask concentration dilute diluted volumetric acid alkali thiosulfate iodine manganate redox percentage purity neutralisation neutralise mass copper iron sample alloy bleach iron tablets second titration", titr_f, titr_e, .calc = titration,
         .note = "Burette: the solution of known concentration. Sample: what is in the conical flask.|Made up to: when the sample was taken out of a bigger flask (25.0 from 250 cm" S3 ").|Volume diluted: a solution put in that flask, eg 10.0 cm" S3 " of bleach.|Two equations: iodine made by the sample, then titrated.|Two titrations: find the moles of one substance with the first. Then the second, with One, less another: both in the same volume."),
@@ -2695,18 +2662,18 @@ static sci_form_t const amount[] = {
     SCI_FORM("Dilution", "dilution dilute diluted diluting water added concentration volume", dil_f, dil_e),
     SCI_FORM("Ideal Gas pV=nRT", "ideal gas equation constant molar mass syringe pv nrt pressure volume temperature vapour kpa kelvin moles mr volatile liquid", gas_f, gas_e,
         .note = "SI units are used: Pa, m" S3 ", K.|Another substance: moles of a gas made from, or needed by, something else in the equation."),
-    SCI_FORM("Gas Volume (24 dm" S3 ")", "gas volume molar 24 room temperature rtp", gas24_f, gas24_e, .note = "1 mol of any gas is 24 dm" S3 " at 20 \x9c" "C and 1 atmosphere (GCSE)."),
+    SCI_FORM("Gas Volume (24 dm" S3 ")", "gas volume molar 24 room temperature rtp", gas24_f, gas24_e, .note = "1 mol of any gas is 24 dm" S3 " at 20 \x9c" "C and 1 atmosphere (GCSE).", .list = "Gas Volume"),
     SCI_FORM("Reacting Gas Volumes", "gas gases volume volumes reacting same temperature pressure excess left remaining total mixture burned combustion oxygen air cooled avogadro", gv_f, NULL, .calc = gas_volumes, .grid = &gv_g,
-        .note = "All at the same temperature and pressure: volumes are in the ratio of the equation.|Number: the one in front in the equation, 6.5 too. Leave out solids.|Water is a liquid when the mixture has cooled below 100 \x9c" "C.|Burned in air: the volume of air in row B, and 21 in % of B."),
+        .note = "All at the same temperature and pressure: volumes are in the ratio of the equation.|Number: the one in front in the equation, 6.5 too. Leave out solids.|Water is a liquid when the mixture has cooled below 100 \x9c" "C.|Burned in air: the volume of air in row B, and 21 in % of B.", .list = "Reacting Gases"),
     SCI_FORM("CxHy from Gas Volumes", "hydrocarbon formula cxhy gas volumes combustion oxygen used carbon dioxide alkali contraction eudiometry", chv_f, chv_e, .calc = cxhy,
-        .note = "Only for a hydrocarbon burned completely.|Alkali takes out the CO\xe5\xd2: what is left is oxygen.|All volumes at the same temperature and pressure, the water a liquid."),
+        .note = "Only for a hydrocarbon burned completely.|Alkali takes out the CO\xe5\xd2: what is left is oxygen.|All volumes at the same temperature and pressure, the water a liquid.", .list = "CxHy from Volumes"),
     SCI_FORM("Combustion Analysis", "combustion analysis burned completely compound carbon hydrogen oxygen carbon dioxide water mass moles empirical molecular formula deduce", comb_f, NULL, .calc = combustion,
-        .note = "All the C goes into CO\xe5\xd2, all the H into H\xe5\xd2O (2 in each).|The oxygen in the compound is what is left of its mass.|Only C, H and O. Anything else: Empirical Formula with the masses."),
+        .note = "All the C goes into CO\xe5\xd2, all the H into H\xe5\xd2O (2 in each).|The oxygen in the compound is what is left of its mass.|Only C, H and O. Anything else: Empirical Formula with the masses.", .list = "Combustion Data"),
     SCI_FORM("Empirical Formula", "empirical formula molecular percentage composition mass water crystallisation hydrated anhydrous salt hydrate heated constant x simplest ratio percentage mass composition", emp_f, NULL, .calc = empirical, .grid = &emp_g,
         .note = "One element in a row, with its % or its mass.|One % may be empty: the rest up to 100.|Water of crystallisation: two rows, the salt and H\xe5\xd2O, with their masses."),
     SCI_FORM("Molecular Formula", "molecular formula empirical mr mass spectrum peak m z molecular ion electrospray", molec_f, NULL, .calc = molecular),
     SCI_FORM("n or M in a Formula", "value x number n in formula from mr hydrated anhydrous water crystallisation salt alkane alkene alcohol cnh2n homologous series identify metal unknown group deduce ester chain", nin_f, NULL, .calc = number_in,
-        .note = "Rest of it: the formula without the unknown part: Na\xe5\xd2" "CO\xe5\xd3 for Na\xe5\xd2" "CO\xe5\xd3.nH\xe5\xd2O, (NO\xe5\xd3)\xe5\xd2 for M(NO\xe5\xd3)\xe5\xd2.|CH\xe5\xd3(CH\xe5\xd2)n in a triester: the rest has the three CH\xe5\xd3, and Number of (CH\xe5\xd2)n is 3."),
+        .note = "Rest of it: the formula without the unknown part: Na\xe5\xd2" "CO\xe5\xd3 for Na\xe5\xd2" "CO\xe5\xd3.nH\xe5\xd2O, (NO\xe5\xd3)\xe5\xd2 for M(NO\xe5\xd3)\xe5\xd2.|CH\xe5\xd3(CH\xe5\xd2)n in a triester: the rest has the three CH\xe5\xd3, and Number of (CH\xe5\xd2)n is 3.", .list = "n or M in Formula"),
     SCI_FORM("Mr from a Formula", "mr relative molecular formula mass percentage by mass element percentage mass relative formula mass", mr_f, NULL, .calc = mr_only,
         .note = "ALPHA types letters; small letters come by themselves (NaOH).|UP or DOWN changes the letter before the cursor: Co or CO.|Water of crystallisation: CuSO\xe5\xd4.5H\xe5\xd2O with the point."),
     SCI_FORM("Overall Yield", "overall yield several steps stages two stage synthesis percentage multi step route", steps_f, steps_e, .note = "Each step's yield is a part of the one before: multiply them."),
@@ -2714,54 +2681,54 @@ static sci_form_t const amount[] = {
         .note = "One substance in a row: its moles, or its mass and Mr (or formula).|A mixture in the ratio of an equation: its numbers as the moles.|One mole fraction is known: A, with its row empty. The others' ratio goes in B, C and D (N\xe5\xd2 1, H\xe5\xd2 3).|Mole fraction=moles" "/total moles."),
     SCI_FORM("Atom Economy", "atom economy percentage desired product waste sustainable", atom_f, NULL, .calc = atom_economy),
     SCI_FORM("Balance an Equation", "balance balanced balancing equation ionic half redox chemical symbol half equation redox equation", no_f, NULL, .calc = balance, .grid = &bal_g,
-        .note = "One formula in a row. OK on Side changes it to Product.|A charge: ^ then 2- (SO\xe5\xd4\xe5\xc2\xe5\xcc is SO4^2-).|An electron: E by itself."),
+        .note = "One formula in a row. OK on Side changes it to Product.|A charge: ^ then 2- (SO\xe5\xd4\xe5\xc2\xe5\xcc is SO4^2-).|An electron: E by itself.", .list = "Balance Equation"),
     SCI_FORM("% Uncertainty", "percentage uncertainty error apparatus balance thermometer burette pipette reading total", sci_unc_f, sci_unc_e, .calc = sci_uncertain, .note = "Readings: 2 for a difference (a titre, a temperature change, a mass by difference), 1 for one reading or a total uncertainty.|An uncertainty and its value in the same unit.|Two pieces of apparatus: fill in the 2nd, the percentages are added.|Result: the uncertainty in what was worked out from it."),
 };
 static sci_form_t const atomic[] = {
     SCI_FORM("Relative Atomic Mass", "relative atomic mass isotope isotopes isotopic abundance ar mass spectrum percentage", iso_f, NULL, .calc = isotopes, .grid = &iso_g,
-        .note = "A mass or an abundance can be the unknown when Ar is given.|Percentages: two abundances can be unknown with Ar.|One in %, the others in a ratio: Percentages, and the ratio in its own column."),
+        .note = "A mass or an abundance can be the unknown when Ar is given.|Percentages: two abundances can be unknown with Ar.|One in %, the others in a ratio: Percentages, and the ratio in its own column.", .list = "Ar from Isotopes"),
     SCI_FORM("Time of Flight", "time flight tof mass spectrometer kinetic energy ion tube detector speed velocity ke", tof_f, tof_e, .note = "KE=mv" S2 "/2 with m in kg, v=d/t.|Mass of one ion=Mr/1000/L."),
-    SCI_FORM("Protons and Electrons", "protons neutrons electrons number particles ion atomic mass fundamental atomic number", ions_f, NULL, .calc = particles),
+    SCI_FORM("Protons and Electrons", "protons neutrons electrons number particles ion atomic mass fundamental atomic number", ions_f, NULL, .calc = particles, .list = "Protons, Electrons"),
     SCI_FORM("Precise Mr", "precise mr high resolution mass spectrometry molecular formula", pre_f, NULL, .calc = precise, .note = "Finds every formula of C, H, N and O with this Mr.|Use the precise Ar the question gives."),
 };
 static sci_form_t const energ[] = {
     SCI_FORM("Calorimetry q=mc" S_DELTA "T", "calorimetry enthalpy change combustion neutralisation solution heat temperature rise q mc specific capacity calorimeter bomb energy released vaporisation boiling boil melting melt heater electrical power kw time supplied spirit burner molar heat change temperature change", cal_f, cal_e, .calc = calorimetry,
         .note = "Heat gained by the water or solution: + when it warms up.|" S_DELTA "H=-q/n: warming is exothermic, " S_DELTA "H negative.|Boiling or melting, by a heater: What is heated, The substance. " S_DELTA "H=+q/n, heat=power" S_X "time.|Moles that reacted: of the one not in excess.|Neutralisation is for 1 mol of water formed: H\xe5\xd2SO\xe5\xd4 makes 2."),
-    SCI_FORM("Hess: Formation Data", "hess law enthalpy change formation cycle reaction standard heat enthalpies formation heat reaction", hess_f, NULL, .calc = cycle, .grid = &hess_g, .arg = 0, .note = "One substance in a row, OK on Side changes it.|An element's enthalpy of formation is 0.|Leave one value empty to find it, with " S_DELTA "H filled in."),
-    SCI_FORM("Hess: Combustion Data", "hess law enthalpy change combustion cycle reaction", hess_f, NULL, .calc = cycle, .grid = &hess_g, .arg = 1, .note = "One substance in a row, OK on Side changes it.|CO\xe5\xd2, H\xe5\xd2O and O\xe5\xd2 are 0.|Leave one value empty to find it, with " S_DELTA "H filled in."),
+    SCI_FORM("Hess: Formation Data", "hess law enthalpy change formation cycle reaction standard heat enthalpies formation heat reaction", hess_f, NULL, .calc = cycle, .grid = &hess_g, .arg = 0, .note = "One substance in a row, OK on Side changes it.|An element's enthalpy of formation is 0.|Leave one value empty to find it, with " S_DELTA "H filled in.", .list = "Hess: Formation"),
+    SCI_FORM("Hess: Combustion Data", "hess law enthalpy change combustion cycle reaction", hess_f, NULL, .calc = cycle, .grid = &hess_g, .arg = 1, .note = "One substance in a row, OK on Side changes it.|CO\xe5\xd2, H\xe5\xd2O and O\xe5\xd2 are 0.|Leave one value empty to find it, with " S_DELTA "H filled in.", .list = "Hess: Combustion"),
     SCI_FORM("Hess: Same Products", "hess law enthalpy change solution dissolving dissolve cycle anhydrous hydrated salt hydration water indirectly acid carbonate", hess_f, NULL, .calc = cycle, .grid = &hess_g, .arg = 4,
-        .note = "When both sides turn into the same thing: two salts that dissolve, two solids that react with acid.|MgCl2 to MgCl2.4H2O: Reactant 1 and its enthalpy of solution, Product 1 and its own.|Leave one value empty to find it, with " S_DELTA "H filled in."),
+        .note = "When both sides turn into the same thing: two salts that dissolve, two solids that react with acid.|MgCl2 to MgCl2.4H2O: Reactant 1 and its enthalpy of solution, Product 1 and its own.|Leave one value empty to find it, with " S_DELTA "H filled in.", .list = "Hess: Same Product"),
     SCI_FORM("Bond Enthalpies", "bond enthalpy enthalpies mean energy energies broken made breaking reaction atomisation vaporisation atoms cycle bond energy", bond_f, NULL, .calc = cycle, .grid = &bond_g, .arg = 2, .note = "One kind of bond in a row: how many, and its enthalpy.|Broken: in the reactants. Made: in the products.|Atomisation (6 C atoms: 6 and its value) or vaporisation of a reactant takes heat in: put it with Broken. A product that condenses: with Made.|Another step of the cycle: its " S_DELTA "H the way the arrow goes, + or -.|Leave one value empty to find it, with " S_DELTA "H filled in."),
     SCI_FORM("Stability of Benzene", "benzene hydrogenation stability cyclohexene delocalisation enthalpy kekule stable", benz_f, benz_e, .calc = benzene,
-        .note = "Expected: as if it had separate double bonds, 3" S_X " cyclohexene.|The difference is what delocalisation makes it more stable by."),
+        .note = "Expected: as if it had separate double bonds, 3" S_X " cyclohexene.|The difference is what delocalisation makes it more stable by.", .list = "Benzene Stability"),
     SCI_FORM("Born-Haber Cycle", "born haber lattice enthalpy bond dissociation electron affinity ionisation energy atomisation formation cycle second electron affinity", bh_f, bh_e, .calc = ionic, .arg = 0,
         .note = "MgCl\xe5\xd2: 1 metal ion, 2 non-metal ions.|Atomisation is for 1 mol of atoms made. The bond dissociation (bond enthalpy) of Cl2 or O2 makes 2: it has its own row.|1st electron affinities are negative."),
-    SCI_FORM("Enthalpy of Solution", "enthalpy solution dissolving hydration lattice dissociation dissolves ions cycle", soln_f, soln_e, .calc = ionic, .arg = 1, .note = "The - ion's hydration is for one ion: CaBr\xe5\xd2 has 2."),
+    SCI_FORM("Enthalpy of Solution", "enthalpy solution dissolving hydration lattice dissociation dissolves ions cycle", soln_f, soln_e, .calc = ionic, .arg = 1, .note = "The - ion's hydration is for one ion: CaBr\xe5\xd2 has 2.", .list = "Solution Enthalpy"),
     SCI_FORM("Entropy Change", "entropy change absolute s standard entropy", entr_f, NULL, .calc = cycle, .grid = &hess_g, .arg = 3, .note = "One substance in a row, OK on Side changes it."),
     SCI_FORM("Gibbs Free Energy", "gibbs free energy change g feasible feasibility temperature entropy enthalpy spontaneous minimum temperature temperature at which feasible", gibbs_f, gibbs_e, .calc = gibbs, .note = S_DELTA "G=" S_DELTA "H-T" S_DELTA "S.|Feasible when " S_DELTA "G is 0 or less."),
     SCI_FORM("Gibbs from a Table", "gibbs free energy change enthalpy formation entropy data table feasible", gt_f, NULL, .calc = gibbs_table, .grid = &gt_g, .note = "One substance in a row with its " S_DELTA "fH and S.|OK on Side changes it."),
     SCI_FORM(S_DELTA "G Against T Graph", "gibbs free energy graph gradient intercept temperature entropy enthalpy", gline_f, gline_e, .note = S_DELTA "G=" S_DELTA "H-T" S_DELTA "S is y=c+mx: the gradient is -" S_DELTA "S, the intercept at T=0 is " S_DELTA "H."),
 };
 static sci_form_t const kinet[] = {
-    SCI_FORM("Rate Equation", "rate constant equation new concentration k order units reaction initial units k", rate_f, NULL, .calc = rate_eq, .note = "rate=k[A]\xe5\xc1[B]\xe5\xc2: set each order first.|The rate changes and one concentration does: call it A, with the one before.|The unit of k comes with the answer."),
+    SCI_FORM("Rate Equation", "rate constant equation new concentration k order units reaction initial units k overall order", rate_f, NULL, .calc = rate_eq, .note = "rate=k[A]\xe5\xc1[B]\xe5\xc2: set each order first.|The rate changes and one concentration does: call it A, with the one before.|The unit of k comes with the answer."),
     SCI_FORM("Orders from Rates", "order orders reaction initial rate rates experiment table deduce constant k initial rate method order respect", no_f, NULL, .calc = orders, .grid = &ord_g, .note = "One experiment in a row. Leave a column empty if it is not there.|One value may be empty in a row: it is found."),
     SCI_FORM("Rate from a Graph", "initial rate reaction gradient tangent graph concentration time zero order curve rate from graph", grad_f, grad_e, .calc = gradient, .note = "Two points far apart on the tangent or the straight line."),
     SCI_FORM("Arrhenius Equation", "arrhenius equation activation energy ea constant k rate temperature pre exponential factor ln", arr_f, arr_e, .note = "A has the unit of k: change it with LEFT and RIGHT."),
     SCI_FORM("Arrhenius: Two k", "arrhenius activation energy ea two temperatures rate constants", arr2_f, arr2_e, .calc = arr_two),
-    SCI_FORM("ln k Graph: Gradient", "arrhenius ln k gradient graph activation energy intercept", lnk_f, lnk_e, .note = "ln k=-Ea/R" S_X "1/T+ln A: gradient -Ea/R, intercept ln A.|1/T in K\xe5\xcc\xe5\xc1."),
+    SCI_FORM("ln k Graph: Gradient", "arrhenius ln k gradient graph activation energy intercept", lnk_f, lnk_e, .note = "ln k=-Ea/R" S_X "1/T+ln A: gradient -Ea/R, intercept ln A.|1/T in K\xe5\xcc\xe5\xc1.", .list = "ln k Gradient"),
     SCI_FORM("ln k Graph: Data", "arrhenius ln k table plot graph activation energy", lnt_f, NULL, .calc = ln_table, .grid = &lnt_g, .graph = ln_graph),
 };
 static sci_form_t const equil[] = {
-    SCI_FORM("Kc", "kc equilibrium homogeneous constant concentration amount moles mixture units start initial terms x change", kc_f, NULL, .calc = equilibrium, .grid = &eq_g, .arg = 0,
+    SCI_FORM("Kc", "kc equilibrium homogeneous equilibrium constant concentration amount moles mixture units start initial terms x change", kc_f, NULL, .calc = equilibrium, .grid = &eq_g, .arg = 0,
         .note = "Number: the one in front in the equation; empty is 1.|Start and one equilibrium amount: the others are found.|A product with no start counts as 0.|A reactant's start empty: found from what was made of a product (its start 0).|Leave out water or a solid that is not in Kc."),
     SCI_FORM("Kp", "kp equilibrium constant partial pressure mole fraction total pressure gas units start initial terms x", kp_f, NULL, .calc = equilibrium, .grid = &eq_g, .arg = 1,
         .note = "Number: the one in front in the equation; empty is 1.|Start and one equilibrium amount: the others are found.|p=mole fraction" S_X "total pressure."),
-    SCI_FORM("K of Another Equation", "kc kp equilibrium constant reverse reversed halved equation new reverse equation reversed reaction", krel_f, NULL, .calc = k_related, .note = "Halved equation: 0.5.|Its unit: kPa\xe5\xcc\xe5\xc2 is kPa to the power -2."),
+    SCI_FORM("K of Another Equation", "kc kp equilibrium constant reverse reversed halved equation new reverse equation reversed reaction", krel_f, NULL, .calc = k_related, .note = "Halved equation: 0.5.|Its unit: kPa\xe5\xcc\xe5\xc2 is kPa to the power -2.", .list = "K of New Equation"),
 };
 static sci_form_t const acids[] = {
     SCI_FORM("pH and " H_, "ph hydrogen ion concentration convert oh hydroxide", ph_f, ph_e),
-    SCI_FORM("pH of a Strong Acid", "ph strong acid hydrochloric sulfuric nitric diprotic concentration dilute", strong_f, strong_e, .calc = strong_ph, .arg = 0),
-    SCI_FORM("pH of a Strong Base", "ph strong base alkali sodium hydroxide kw oh barium strontium", base_f, base_e, .calc = strong_ph, .arg = 1, .note = "Kw is 1.00" S_X "10\xe5\xcc\xe5\xc1\xe5\xc4 at 25 \x9c" "C: type the question's own if it gives one."),
+    SCI_FORM("pH of a Strong Acid", "ph strong acid hydrochloric sulfuric nitric diprotic concentration dilute", strong_f, strong_e, .calc = strong_ph, .arg = 0, .list = "pH of Strong Acid"),
+    SCI_FORM("pH of a Strong Base", "ph strong base alkali sodium hydroxide kw oh barium strontium", base_f, base_e, .calc = strong_ph, .arg = 1, .note = "Kw is 1.00" S_X "10\xe5\xcc\xe5\xc1\xe5\xc4 at 25 \x9c" "C: type the question's own if it gives one.", .list = "pH of Strong Base"),
     SCI_FORM("Kw of Pure Water", "kw ionic product water neutral ph temperature", water_f, water_e, .calc = pure_water, .note = "In pure water " H_ "=" OH_ "."),
     SCI_FORM("Weak Acid: Ka, pH", "weak acid ka pka ph dissociation constant ethanoic propanoic concentration dilute", weak_f, weak_e, .calc = weak, .note = "Half-equivalence of a titration: pH=pKa."),
     SCI_FORM("Buffer", "buffer solution ph weak acid salt sodium ethanoate added potassium hydroxide acidic", buf_f, buf_e, .calc = buffer,
@@ -2772,22 +2739,20 @@ static sci_form_t const acids[] = {
 static sci_form_t const redox[] = {
     SCI_FORM("Cell EMF", "emf cell electrode potential standard ecell electrochemical voltage half cell potential", emf_f, emf_e, .calc = emf, .note = "EMF=E(right)-E(left). The more positive electrode is reduced."),
     SCI_FORM("Cell from Half-Cells", "cell representation notation conventional half cells emf electrode potentials reacts reduced oxidised oxidising reducing agent feasible equation overall species fuel", no_f, NULL, .calc = cell_from, .grid = &hc_g,
-        .note = "One half-equation in a row, without the electrons, H\xe5\xcb and H\xe5\xd2O (they are added, as in acid): Fe^3+ and Fe^2+, or Cr2O7^2- and Cr^3+.|The more positive E goes on the right and is reduced.|A phase boundary is |, the salt bridge ||. Pt where there is no metal."),
+        .note = "One half-equation in a row, without the electrons, H\xe5\xcb and H\xe5\xd2O (they are added, as in acid): Fe^3+ and Fe^2+, or Cr2O7^2- and Cr^3+.|The more positive E goes on the right and is reduced.|A phase boundary is |, the salt bridge ||. Pt where there is no metal.", .list = "Cell: Half-Cells"),
     SCI_FORM("Oxidation State", "oxidation state number states redox complex ions ligand ammonia cyanide transition metal", ox_f, NULL, .calc = oxidation, .note = "Complexes: Cr(NH3)6^3+. NH\xe5\xd3, H\xe5\xd2O and CO count 0, Cl and CN -1.|A charge: ^ then 2- (Cr\xe5\xd2O\xe5\xd7\xe5\xc2\xe5\xcc is Cr2O7^2-)."),
 };
 static sci_form_t const analys[] = {
     SCI_FORM("Colour: " S_DELTA "E=hf", "colour light absorbed wavelength frequency energy planck transition d electrons excited visible", colour_f, colour_e),
-    SCI_FORM("Conc. from Absorbance", "colorimeter colorimetry absorbance calibration curve line graph concentration coloured colour", absb_f, absb_e, .calc = absorbance, .note = "Two points far apart on the calibration line, 0 and 0 if it goes through the origin."),
+    SCI_FORM("Conc. from Absorbance", "colorimeter colorimetry absorbance calibration curve line graph concentration coloured colour", absb_f, absb_e, .calc = absorbance, .note = "Two points far apart on the calibration line, 0 and 0 if it goes through the origin.", .list = "Absorbance, Conc."),
     SCI_FORM("Rf Value", "rf chromatography tlc retention solvent front spot thin layer", sci_rf_f, sci_rf_e, .calc = sci_rf),
     { .name = "Infrared Table", .keys = "infrared ir spectrum spectroscopy wavenumber absorption bond data", .page = ir_p },
     { .name = "Proton NMR Table", .keys = "nmr proton hydrogen chemical shift spectrum data ppm", .page = h1_p },
-    { .name = "Carbon-13 NMR Table", .keys = "nmr carbon 13c chemical shift spectrum data ppm", .page = c13_p },
+    { .name = "Carbon-13 NMR Table", .keys = "nmr carbon 13c chemical shift spectrum data ppm", .page = c13_p, .list = "C-13 NMR Table" },
 };
 static sci_group_t const groups[] = {
-    SCI_GROUP("Amount of Substance", amount), SCI_GROUP("Atomic Structure", atomic), SCI_GROUP("Energetics", energ), SCI_GROUP("Kinetics", kinet),
+    SCI_GROUP("Amount of Substance", amount, .list = "Moles and Amounts"), SCI_GROUP("Atomic Structure", atomic), SCI_GROUP("Energetics", energ), SCI_GROUP("Kinetics", kinet),
     SCI_GROUP("Equilibria", equil), SCI_GROUP("Acids and Bases", acids), SCI_GROUP("Redox and Cells", redox), SCI_GROUP("Analysis", analys),
 };
-/* a conical flask, half full */
-sci_subject_t const sci_chem = { "Chemistry", groups, N_(groups),
-    { 0x03fe00, 0x03fe00, 0x018c00, 0x018c00, 0x018c00, 0x018c00, 0x030600, 0x060300, 0x0c0180, 0x1800c0, 0x300060, 0x300060, 0x600030, 0x600030, 0x7ffff0, 0x3fffe0 },
-    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x07ff00, 0x0fff80, 0x0fff80, 0x1fffc0, 0x1fffc0, 0, 0 } };
+sci_subject_t const sci_chem = { "Chemistry", groups, N_(groups) };
+SCI_KEEP(sci_chem);

@@ -37,7 +37,15 @@ void cg_quit(void);
    (GINT_CU) it is real time from a free-running 32768 Hz timer, file access
    and the OS's power-off included. */
 uint32_t cg_ms(void);
+/* V200G3D: microseconds, about 30 at a time whatever the tick is: for measuring how long a piece of work takes
+   (it wraps after 71 minutes: only use differences) */
+uint32_t cg_us(void);
 void cg_sleep_ms(int ms);
+/* V200POWER: a pause inside work (between an animation's frames): asleep for ms, less when a key goes down. While the key interrupt can't be used (a key is held) at most poll: look at the keys, call again.
+   The tick goes on */
+void cg_nap(int ms, int poll);
+/* V200REAL: called before each sleep of a key wait, if set (CG100+: its watchdog, stall.c). Short, no OS calls */
+extern void (*cg_idle_hook)(void);
 /* BATLOG1: ms the CPU has slept since cg_init(): in the key waits (cg_idle,
    cg_idle_for) and cg_sleep_ms. cg_ms() minus this is the time it was awake
    (the OS's power-off is neither: count it apart). */
@@ -60,9 +68,36 @@ void cg_idle(void);
    a key is held, it wakes every tick as cg_idle() does). On any other gint it
    is cg_idle(). key_wait() and key_wait_timeout() wait this way. */
 void cg_idle_for(int ms);
+void cg_keys_unsettled(void);   /* V200CATBACK (idle.h): somebody else had the keys: for a moment they are looked at every tick */
 /* BAT1: send only this box of the VRAM to the display (corners included),
    e.g. a blinking cursor, instead of the whole frame with dupdate(). */
 void cg_update_rect(int x0, int y0, int x1, int y1);
+
+//--- The panel (lib/panel.c) --------------------------------------------------
+/* V200TEAR: the glass is refreshed from the panel's memory, a row at a time from the top, about 60 times a second. dupdate(),
+   cg_update_rect() and the calls below begin when the refresh can't meet the write on its way, so no picture is seen half old and
+   half new (at most about half a refresh later; on a panel that doesn't say where its refresh is, at once). An add-in that uses the first two
+   has nothing to do. Send one piece per picture: two pieces can be seen one refresh apart. */
+/* rows of a full-width picture (its row 0 is fb), a multiple of 4 of them from a multiple of 4, by DMA. wait: until it is there, else
+   panel's calls wait for it (don't draw into these rows before) */
+void cg_panel_send(uint16_t const *fb, int y, int rows, bool wait);
+/* before pixels sent another way: rows y0-y1 from the top in one go, each taking lo to hi ns */
+void cg_panel_wait(int y0, int y1, int lo, int hi);
+/* false: pictures go out at once, as without this file (to compare: tear/) */
+void cg_panel_step(bool on);
+/* how long a refresh is, in ms, rounded up: more pictures than one in this time are not seen (17 if not known) */
+int cg_panel_ms(void);
+/* watch the panel for two refreshes to learn its pace; done by itself in the first key wait. Once a session */
+void cg_panel_learn(void);
+typedef struct {
+    int state;                  /* 1: in step; -1: the panel does not say its line; 0: not looked yet */
+    int id, lines, ns, row_ns;  /* 0xDA; lines of a refresh, the blank ones too; ns a line; ns a row by DMA */
+    uint32_t us, waits, waited; /* a refresh; how often a picture was timed, and us waited for it in all */
+} cg_panel_info_t;
+cg_panel_info_t cg_panel_info(void);
+/* an add-in that also sends pictures from an interrupt has its own of these: the panel is the caller's until give (false: not now) */
+bool cg_panel_take(void);
+void cg_panel_give(void);
 /* "02.20.0000" */
 char const *cg_os_version(void);
 /* Free heap in bytes (malloc can give about this much in total). */
@@ -82,17 +117,18 @@ extern volatile bool cg_abort_meant;
    cg_remote is set to false first; cg_quit() closes it. Key presses arrive
    through keys_update() / key_wait() like real ones.
    BAT1: the USB module draws current while open, so the link is only open
-   while a cable is in. V110FIXES: lib/linkplan.h has when. */
+   while a cable is in. V110FIXES: lib/linkplan.h has when. V200CABLE: and only from a
+   key wait, if cg_link_wanted() (lib/cable.h: who has the cable). */
 extern bool cg_remote;
 bool cg_remote_start(void);
 /* One block of cg100-remote's LZ format; returns the unpacked size or -1 */
 int cg_lz_unpack(uint8_t const *s, int slen, uint8_t *dst, int dmax);
 void cg_remote_stop(void);
 bool cg_remote_connected(void);
+/* ... and is being talked to: a message in the last two minutes, or a replay */
+bool cg_remote_used(void);
 /* CLK1: the USB module is powered (link open, host or not): never a raised clock */
 bool cg_remote_open(void);
-/* ... or closed only while the OS runs (a file save), its cable still in: it opens again by itself */
-bool cg_remote_kept(void);
 /* V110FIXES: around everything that enters the OS (a world switch): the USB module is off in
    between, whatever a host is doing. They nest; the link opens again by linkplan.h's rules */
 void cg_remote_hold(void);
@@ -105,27 +141,10 @@ void cg_remote_row(uint16_t *dst, int y);   /* weak: a row of the panel as shown
 enum { CG_MARK_LINK = 1, CG_MARK_FILE, CG_MARK_BATTERY, CG_MARK_IDLE };
 extern volatile uint32_t *cg_mark_at;
 void cg_mark(int id);
-/* USB1: the cable (VBUS), from the remote link's looks (only while cg_remote_start() is on).
-   cg_usb_cable: one is in now (read from the port). cg_usb_plugged: true once for a cable put in since
-   the last call (not one already in at the first look). cg_usb_probe_ms: look this often
-   with no cable (default 1 s; 0: default). cg_usb_next: ms to the next look (-1: none).
-   cg_usb_look_now: the next idle looks at once. */
-int cg_usb_cable(void);         /* 1, 0, or -1: not known on this OS (usbflash.h) */
-bool cg_usb_in(void);           /* ... the port read on any OS */
-bool cg_usb_plugged(void);
-void cg_usb_probe_ms(int ms);
-int cg_usb_next(void);
-void cg_usb_look_now(void);
-/* USB1: the OS's own Select Connection Mode box (its USB Flash and the rest), over this
-   add-in's screen; the link is closed around it. false: not a known OS, nothing done.
-   Redraw the screen after it. cg_usb_popup_addr: its address, 0 if not known. */
-bool cg_usb_popup(void);
-uint32_t cg_usb_popup_addr(void);
-/* USB1: the box's rows at once: mode 1 USB Flash, 2 OS Update, as the OS runs them after its box
-   (the OS's own screens and messages). false: not a known OS, or Exam Mode; nothing done.
-   NOT RUN ON A REAL CALCULATOR YET. */
-bool cg_usb_mode(int mode);
-bool cg_usb_mode_known(void);
+/* V200REAL: counts every look at the keys (any of the functions below), for a watch over a program that hangs */
+extern volatile uint32_t cg_key_looks;
+/* V200SELFTEST: true: every key counts as up, the cable's too (keys_raw() still says how they are) */
+extern bool cg_keys_off;
 
 //--- Keys ---------------------------------------------------------------------
 
@@ -185,6 +204,19 @@ static inline int key_repeat_gap(int held_ms, bool accel)
     return KEY_REPEAT_NEXT_MS - (KEY_REPEAT_NEXT_MS - KEY_REPEAT_FAST_MS) * (held_ms - KEY_ACCEL_FROM_MS)
         / (KEY_ACCEL_TO_MS - KEY_ACCEL_FROM_MS);
 }
+/* V200HOLD: with key_accel, a key that does not repeat by itself (PAGE UP, PAGE DOWN, + and - as zoom) repeats when the
+   program asks for it, each time it was given the key and did something that can go on: the next one comes
+   KEY_HOLD_FIRST_MS after the press, then every KEY_HOLD_NEXT_MS, if the key is still down. Not asked (the end of the
+   list, a screen where the key is a switch): the key stays one press. */
+#define KEY_HOLD_FIRST_MS 400
+#define KEY_HOLD_NEXT_MS  150
+void key_hold_on(void);
+/* V200CATBACK: with key_type_repeats (off unless the program sets it), a key that typed something goes on typing while it is held, as on
+   a PC: the program calls key_type_on(the key) each time it has typed it. DEL's delay and pace (KEY_REPEAT_FIRST_MS, KEY_REPEAT_NEXT_MS):
+   an ordinary press is let go long before. One at a time: a repeat that is due while the program still draws is one, not several */
+extern bool key_type_repeats;
+void key_type_on(int code);
+void key_type_off(void);
 bool key_repeats(int code);
 /* KEYS1: set by the program: DEL repeats too (keys.c) */
 extern bool key_del_repeats;
@@ -195,6 +227,9 @@ bool key_repeat(int code);
    how long (ms) that key has been held since it went down; 0 for a fresh
    press. Graph&Table pans further the longer an arrow is held. */
 int key_held_ms(void);
+/* V200GLIDE: ms until the repeat of the key being held is due (0: it is due), -1: no key is repeating, or it was let go
+   (as key_fresh_down() or keys_update() last saw it). What a program does for show between two repeats ends in that time */
+int key_repeat_left(void);
 extern uint32_t key_last_at;     /* V110FIXES: cg_ms() of the last press (0: none) */
 /* Code of a key that was just pressed, or -1. */
 int key_any_pressed(void);
@@ -202,8 +237,10 @@ bool key_any_down(void);
 /* V200SNAP: the matrix this moment (12 rows; from an interrupt too), a key in it, and: these were down already, any
    other key down at the next scan is a new press */
 void keys_raw(uint8_t rows[12]);
+extern uint8_t cg_start_keys[12];       /* V200SELFTEST: what was down as cg_init() began to wait for the release */
 bool key_in(uint8_t const rows[12], int code);
 void keys_known(uint8_t const rows[12]);
+void keys_seen(uint8_t rows[12]);      /* V200CATBACK: as the last scan found it */
 bool key_fresh_down(void);       /* V110MYTHEME: a key went down since the last key wait; it stays the next key */
 /* Wait for the next key press (with repeat) and return its code. */
 int key_wait(void);
@@ -311,10 +348,16 @@ int file_read(char const *name, void *buf, int max);
 /* Reads up to size bytes starting at offset (for streaming a big file);
    returns the number read, 0 at or past the end. */
 int file_read_part(char const *name, int offset, void *buf, int size);
+/* V200GIAC: where a file is in flash, for something that is used in place: pages[0..n-1] the addresses of its 4 KiB pieces from offset (a
+   multiple of 4096) on, as many as it has; its first size bytes in head. Both in P1 memory. The file's size, or negative. The OS moves files when
+   storage is written: the addresses are good until the next call of the OS, and no longer (cg_codemap_pages, codemap.h) */
+int file_pages(char const *name, void *head, int size, int offset, uint32_t *pages, int n);
+/* ... and for whoever has read such a file through once: a file's name (or NULL), and true once a call here has written, renamed or deleted it
+   (set it false again yourself). A computer's changes over the cable don't come through here */
+extern char const *cg_file_watch;
+extern bool cg_file_touched;
 /* Storage files matching a pattern ("*.g3a"), in the OS's order, as MPM
-   lists add-ins. Returns how many were written to out, or an error. Names are as a
-   computer wrote them ("Minecraft-fx.g3a"); a longer one than FILE_NAME_MAX is cut
-   (it keeps its place in the list, but can't be opened). */
+   lists add-ins. Returns how many were written to out, or an error. */
 #define FILE_NAME_MAX 40
 typedef struct { char name[FILE_NAME_MAX + 1]; uint32_t size; } file_entry_t;
 int file_list(char const *pattern, file_entry_t *out, int max);
@@ -363,6 +406,14 @@ extern bool (*cg_file_busy)(int what);
 /* RIG1: true while the rig replays keys over the cable: writes and deletes do
    nothing and return 0 (lib/remote.c "sandbox"; a restart ends it) */
 extern bool cg_files_sandbox;
+/* V200SELFTEST: while this is set it is asked first about every call here, and what it returns is the call's answer (nothing reaches
+   storage then), unless that is CG_FILE_REAL. buf, size, offset, total as the call has them (an even size, where the OS wants one);
+   CG_OP_FIND and CG_OP_FINDALL: name is the pattern, buf the caller's array, size its places */
+enum { CG_OP_READ, CG_OP_WRITE, CG_OP_SIZE, CG_OP_DELETE, CG_OP_WRITE_PART, CG_OP_READ_PART, CG_OP_FIND, CG_OP_MKDIR, CG_OP_FINDALL,
+    CG_OP_RENAME, CG_OP_CREATE, CG_OP_WRITE_AT, CG_OP_PAGES };
+typedef struct { int op; char const *name, *to; void *buf; int size, offset, total; } cg_file_call_t;
+#define CG_FILE_REAL (-32768)
+extern int (*cg_file_fake)(cg_file_call_t const *c);
 
 /* Save data with a length and a checksum, so a damaged or foreign file is
    refused instead of loaded. save_read() returns the size, or an error
@@ -396,11 +447,7 @@ cg_protect_t cg_protect_info(void);
 #if defined(GINT_CU) && GINT_CU >= 1
 #include <gint/cu.h>
 #endif
-#if defined(GINT_CU_FLASH) && defined(CG_GIAC) && CG_GIAC
-/* V1GIAC: a giac build (~4.6 MB) is over the loader's RAM limit, so it only ever runs from flash
-   (a loader without flash mode refuses it: "It's too big"). */
-static inline bool cg_flash_mode(void) { return true; }
-#elif defined(GINT_CU_FLASH)
+#if defined(GINT_CU_FLASH)
 static inline bool cg_flash_mode(void)
 {
     return gint_cu_flash_pages != 0 && gint_cu_flash_table != 0

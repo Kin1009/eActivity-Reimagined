@@ -30,6 +30,7 @@ static char const *const c_row[FM_MODES][14] = {
 static bool c_pays[FV_COUNT] = { [FV_PV] = true, [FV_PMT] = true, [FV_PRC] = true };        /* the sign a 0 has */
 static int c_btn;                       /* the answer card's lit button */
 static int c_bar;                       /* the bar looked at */
+static uint32_t c_typed;                /* the rows typed since the card was opened: a 0 there is meant */
 
 /* money that is paid or got, on this form */
 static bool c_signed(int v)
@@ -56,17 +57,16 @@ static void c_number(double v, int sig, char *t, int size) { if(v) ev_num_text(v
 static void c_money(double v, char *t, int size)
 {
     if(fabs(v) >= 1e9 || (v && fabs(v) < 0.005)) { c_number(v, 8, t, size); return; }
-    snprintf(t, size, "%s%.2f", v < 0 ? "\x87" : "", fabs(v));
+    snprintf(t, size, "%s%.2f", v < 0 ? "\x87" : "", fin_round(fabs(v), 2));
     char *p = strstr(t, ".00");
     if(p) *p = 0;
 }
 static void c_date(fdate_t d, char *t, int size)
 {
-    static char const mon[] = "JanFebMarAprMayJunJulAugSepOctNovDec", day[] = "WedThuFriSatSunMonTue";
-    char a[4] = "", b[4] = "";
+    char a[8], b[8];
     if(!d.y) { strcpy(t, "0"); return; }
-    memcpy(a, day + 3 * (fin_day(d) % 7), 3);
-    memcpy(b, mon + 3 * (d.m - 1), 3);
+    lang_nth(a, sizeof a, "Wed Thu Fri Sat Sun Mon Tue", (int)(fin_day(d) % 7));
+    lang_nth(b, sizeof b, "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec", d.m - 1);
     snprintf(t, size, "%s %d %s %d", a, d.d, b, d.y);
 }
 static void c_value(frow_t const *r, char *t, int size)
@@ -123,6 +123,7 @@ static void c_open(int m)
     lmode = m;
     mode_to(m);
     tab = 1; srow = -2;
+    c_typed = 0;
     /* (one memory for each letter: a loan is money got, whatever was saved before) */
     if(m == FM_AMT) { fin_v[FV_PV] = fabs(fin_v[FV_PV]); c_pays[FV_PV] = false; }
     else if(!fin_v[FV_PV]) c_pays[FV_PV] = true;
@@ -135,7 +136,7 @@ static void c_list(void)
         int k = key_wait(), n = card_key(k, FM_MODES);
         if(k == K_SHIFT || k == K_ALPHA) { keypad_type(&(cursor_t){ NULL, 0 }, k); continue; }
         keypad_mod_clear();
-        if(n >= 0) c_open(n);
+        if(n >= 0) os_key_last = K_EXE, c_open(n);       /* (as with EXE: its animation too) */
         else if(k == K_HOME || (k == K_BACK && os_from_search)) go_home = true;
         else if(k == K_UP) lmode = (lmode + 6) % 9;
         else if(k == K_DOWN) lmode = (lmode + 3) % 9;
@@ -235,6 +236,42 @@ static bool c_answer(void)
     tab = T_ANSWER;
     return true;
 }
+/* CRITDATAFIX: the first row the answer needs that is still 0 and wasn't typed as 0; -1: none. Rows it can do without aren't asked for */
+static int c_missing(void)
+{
+    frow_t const *r = modes[mode].row;
+    int want = c_wanted(), it = item[mode];
+#define EMPTY(i) ((i) != want && !fin_v[r[i].v] && !(c_typed >> (i) & 1))
+    if(mode == FM_CMPD) {
+        if(EMPTY(0)) return 0;
+        if(EMPTY(1)) return 1;
+        /* money in and money out: finding n or I% takes two of the three */
+        int have = 0, first = -1;
+        for(int i = 2; i <= 4; i++) {
+            if(i == want) continue;
+            if(!EMPTY(i)) have++;
+            else if(first < 0 || first == 3) first = i;     /* (a regular payment is asked for last) */
+        }
+        return have >= (want < 2 ? 2 : 1) ? -1 : first;
+    }
+    static uint16_t const need[FM_MODES] = { [FM_SI] = 7, [FM_CASH] = 0, [FM_AMT] = 0x3b, [FM_CNVT] = 7, [FM_COST] = 7, [FM_DEPR] = 5, [FM_BOND] = 0x38 };
+    unsigned m = need[mode];
+    if(mode == FM_DEPR && (it == 1 || it == 3)) m |= 2;     /* fixed percent, declining balance: the rate */
+    if(mode == FM_DEPR && it == 4) m |= 8;
+    if(mode == FM_BOND && it != 1) m &= it == 2 ? 8 : ~0x10u;       /* (the interest so far: the coupon alone) */
+    if(mode == FM_DAYS && it) m |= 4;
+    for(int i = 0; i < modes[mode].nrow; i++) if((m >> i & 1) && EMPTY(i)) return i;
+#undef EMPTY
+    return -1;
+}
+/* EXE on "? Find this" goes on to an empty row under it; from anywhere else, the row to fill is named */
+static void c_ask(bool exe)
+{
+    int i = c_missing();
+    if(i < 0) { c_answer(); return; }
+    if(!exe || i < srow) popup_message("Fill in this row first:", c_row[mode][i], c_draw);
+    srow = i;
+}
 static void c_find(int i) { item[mode] = (uint8_t)i; done = -1; }
 static void c_form_edit(int first)
 {
@@ -248,6 +285,7 @@ static void c_form_edit(int first)
     conic_updown = NULL;
     pay = c_typing_pay;
     if(srow == at && at < modes[mode].nrow - 1) { fin_v[v] = was; return; }     /* (BACK) */
+    c_typed |= 1u << at;
     if(sign && fin_v[v] < 0) pay = true;
     if(sign) { fin_v[v] = pay ? -fabs(fin_v[v]) : fin_v[v]; c_pays[v] = pay; if(!fin_v[v]) fin_v[v] = 0; }
     srow = at == c_step(0, -1) ? at : c_step(at, 1);
@@ -266,13 +304,14 @@ static void c_pick_list(int first)
     if(conic_go_home) go_home = true;
     if(ok) { cash_list = (uint8_t)(v - 1); done = -1; srow = c_step(srow, 1); }
 }
-/* a date: month, day and year side by side, the day of the week under them */
+/* a date: day, month and year side by side (CRITDATAFIX: month first only where the Country says it is), the day of the week under them */
 static void c_pick_date(int first)
 {
     static char const *const name[3] = { "Month", "Day", "Year" }, *const h[] = { "EXE", "Next", "<>", "Move", "BACK", "Leave it", NULL },
         *const he[] = { "EXE", "Done", "<>", "Move", "BACK", "Leave it", NULL };
     fdate_t *d = &fin_d[modes[mode].row[srow].v];
-    int v[3] = { d->m, d->d, d->y }, at = 0;
+    int const us = country_cur == CTRY_US, M = us ? 0 : 1, D = us ? 1 : 0;
+    int v[3] = { us ? d->m : d->d, us ? d->d : d->m, d->y }, at = 0;
     bool fresh = true;                  /* (the next digit starts it again) */
     int k = first;
     while(1) {
@@ -286,8 +325,8 @@ static void c_pick_date(int first)
         else if(k == K_RIGHT || k == K_DOWN) { at = (at + 1) % 3; fresh = true; }
         else if(k == K_HOME) { go_home = true; return; }
         else if(k == K_BACK) return;
-        fdate_t now = { (int16_t)v[2], (uint8_t)v[0], (uint8_t)v[1] };
-        bool good = fin_date_ok(v[2], v[0], v[1]);
+        fdate_t now = { (int16_t)v[2], (uint8_t)v[M], (uint8_t)v[D] };
+        bool good = fin_date_ok(v[2], v[M], v[D]);
         if((k == K_EXE || k == K_OK) && first < -1) {
             if(at < 2) { at++; fresh = true; }
             else if(good) { *d = now; done = -1; srow = c_step(srow, 1); return; }
@@ -301,10 +340,10 @@ static void c_pick_date(int first)
             int w = i == 2 ? 96 : 62;
             char t[8] = "";
             if(v[i]) snprintf(t, sizeof t, "%d", v[i]);
-            card_say(x + 4, 60, OSF_MENU, OS_BLACK, 0, name[i]);
+            card_say(x + 4, 60, OSF_MENU, OS_BLACK, 0, name[i == M ? 0 : i == D ? 1 : 2]);
             card_frame(x, 80, x + w, 111, i == at, 23, FR_H - 1);
             put(x + 10, 84, OSF_MATH, OS_BLACK, t);
-            if(i == at) { int cx = x + 11 + os_text_width(OSF_MATH, t); box(cx, 85, cx + 1, 106, OS_BLACK); }
+            if(i == at) card_cursor(x + 11 + os_text_width(OSF_MATH, t), 85, 18);
             x += w + 12;
         }
         char t[48];
@@ -338,8 +377,8 @@ static void c_form(void)
         else if(k == K_PGDOWN) srow = c_step(0, -1);
         else if(k == K_BACK && door && os_from_search) go_home = true;
         else if(k == K_BACK || k == K_PREVTAB) { tab = 0; lmode = mode; door = false; }
-        else if(k == K_NEXTTAB || (ok && srow == want)) c_answer();
-        else if(k == K_TOOLS) { int was = mode; tools(); if(mode != was) srow = -2; }
+        else if(k == K_NEXTTAB || (ok && srow == want)) c_ask(ok);
+        else if(k == K_TOOLS) { int was = mode; tools(); if(mode != was) srow = -2, c_typed = 0; }
         else if(k == K_SETTINGS) {
             int n;
             uint8_t const *it = settings_items(SA_FIN, &n);
@@ -451,7 +490,7 @@ static void c_answer_draw(void)
             if(i == w || q->kind != R_NUM || !fin_v[q->v]) continue;
             char one[64];
             c_value(q, t, 24);
-            snprintf(one, sizeof one, "%s %s%s", c_row[mode][i], t, c_percent(q->v) ? "%" : "");
+            snprintf(one, sizeof one, "%s %s%s", TR(c_row[mode][i]), t, c_percent(q->v) ? "%" : "");
             card_say(14, y, OSF_MENU, OS_BLACK, 0, one);
             y += 20;
             if(y > 136) break;
@@ -503,7 +542,7 @@ static void c_answer_tab(void)
             settings_run(it, c, draw_setup);
             done = -1;
         }
-        if(done != mode || mode != was) { tab = tab == T_ANSWER ? 1 : tab; if(mode != was) srow = -2; }
+        if(done != mode || mode != was) { tab = tab == T_ANSWER ? 1 : tab; if(mode != was) srow = -2, c_typed = 0; }
     }
 }
 
@@ -552,7 +591,7 @@ static void c_bars_draw(void)
         if(h > p) box(X, y1 - h, E, y1 - p - 1, BLUE);
         c_number(u, 3, t, sizeof t);
         card_say((X + E) / 2 + 1, y1 + 3, OSF_SMALL, OS_BLACK, 1, t);
-        snprintf(t, sizeof t, "%.0f", V);
+        snprintf(t, sizeof t, "%.0f", fin_round(V, 0));
         if(V < 1e6 && (nb <= 6 || i == c_bar) && os_text_width(OSF_SMALL, t) <= w) card_say((X + E) / 2 + 1, y1 - h - 13, OSF_SMALL, OS_BLACK, 1, t);
     }
     box(x0, y1, x1, y1, OS_BLACK);

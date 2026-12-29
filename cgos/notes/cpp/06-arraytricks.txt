@@ -1,0 +1,195 @@
+# Prefix, pointers | Tiền tố, hai trỏ
+== Prefix Sum Array | Mảng tổng tiền tố
+k: prefix sum cumulative range sum mang cong don tien to tong doan
+@en
+p[i] is the sum of the first i items. The sum of items l..r is p[r] - p[l-1]. Build O(n), ask O(1).
+> Many range sums, counting segments with a given sum (keep p in a map).
+@vi
+p[i] là tổng i phần tử đầu. Tổng đoạn l..r là p[r] - p[l-1]. Dựng O(n), hỏi O(1).
+> Hỏi tổng nhiều đoạn, đếm đoạn có tổng cho trước (lưu p vào map).
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int a[] = {0, 3, 1, 4, 1, 5};
+  long long p[6] = {0};
+  for (int i = 1; i <= 5; i++)
+    p[i] = p[i - 1] + a[i];
+  int l = 2, r = 4;
+  cout << p[r] - p[l - 1];
+}
+@out
+6
+== Suffix array sum | Mảng hậu tố
+k: suffix sum maximum from the end mang hau to
+@en
+s[i] is the sum (or max, min, gcd) of items i..n. Built from the end.
+> "Without item i": join the prefix before i and the suffix after it.
+@vi
+s[i] là tổng (hoặc max, min, ƯCLN) của các phần tử i..n. Dựng từ cuối lên.
+> "Bỏ phần tử i": ghép tiền tố trước i với hậu tố sau i.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  // gcd after removing one item
+  vector<int> a = {12, 18, 7, 24};
+  int n = a.size();
+  vector<int> p(n + 1), s(n + 1);
+  for (int i = 0; i < n; i++)
+    p[i + 1] = __gcd(p[i], a[i]);
+  for (int i = n - 1; i >= 0; i--)
+    s[i] = __gcd(s[i + 1], a[i]);
+  int best = 0;
+  for (int i = 0; i < n; i++)
+    best = max(best,
+               __gcd(p[i],
+                     s[i + 1]));
+  cout << best;
+}
+@out
+6
+== Difference array | Mảng hiệu
+k: difference array range add update mang hieu cong doan
+@en
+To add v to every item l..r: d[l] += v and d[r+1] -= v. A prefix sum of d gives the result.
+> Many range additions, then read once. Busiest moment from start and end times.
+@vi
+Cộng v vào mọi phần tử l..r: d[l] += v và d[r+1] -= v. Cộng dồn d ra kết quả.
+> Cộng nhiều đoạn rồi mới đọc. Tìm lúc đông nhất từ giờ đến, giờ đi.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int n = 5, d[7] = {0};
+  int q[][3] =
+    {{1, 3, 2}, {2, 5, 1}};
+  for (auto &x : q)
+    d[x[0]] += x[2],
+    d[x[1] + 1] -= x[2];
+  for (int i = 1, s = 0; i <= n; i++)
+    cout << (s += d[i]);
+}
+@out
+23311
+== 2D prefix sum | Tiền tố 2 chiều
+k: 2d prefix sum rectangle submatrix hinh chu nhat con
+@en
+p[i][j] is the sum of the rectangle from (1,1) to (i,j). Any rectangle is four lookups.
+> Sum of sub-rectangles of a grid, squares of one colour.
+@vi
+p[i][j] là tổng hình chữ nhật từ (1,1) đến (i,j). Tổng hình bất kì chỉ cần 4 lần tra.
+> Tổng hình chữ nhật con, tìm hình vuông cùng màu.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int a[4][4] = {{0}, {0, 1, 2, 3},
+    {0, 4, 5, 6}, {0, 7, 8, 9}};
+  int p[4][4] = {0};
+  for (int i = 1; i < 4; i++)
+    for (int j = 1; j < 4; j++)
+      p[i][j] = a[i][j] + p[i - 1][j]
+        + p[i][j - 1] - p[i-1][j-1];
+  // rows 2..3, columns 2..3
+  cout << p[3][3] - p[1][3]
+        - p[3][1] + p[1][1];
+}
+@out
+28
+== Two pointers | Hai con trỏ
+k: two pointers opposite ends pair sum hai con tro cap tong
+@en
+Start at both ends of a sorted array and move one end at each step. O(n).
+> Pairs with a given sum, the closest sum, palindromes.
+@vi
+Đặt hai con trỏ ở hai đầu mảng đã sắp, mỗi bước dịch một đầu. O(n).
+> Tìm cặp có tổng cho trước, tổng gần nhất, xâu đối xứng.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  vector<int> a =
+    {1, 3, 4, 6, 8, 11};
+  int want = 10, pairs = 0;
+  int i = 0, j = a.size() - 1;
+  while (i < j) {
+    int s = a[i] + a[j];
+    if (s < want) i++;
+    else if (s > want) j--;
+    else pairs++, i++, j--;
+  }
+  cout << pairs;
+}
+@out
+1
+== Sliding window | Cửa sổ trượt
+k: sliding window longest subarray cua so truot doan con dai nhat
+@en
+Grow the right end; while the window breaks the rule, move the left end. O(n).
+> Longest or shortest segment with a sum at most S, or with no repeated letter.
+@vi
+Nới đầu phải; khi đoạn vi phạm điều kiện thì dời đầu trái. O(n).
+> Đoạn dài nhất, ngắn nhất có tổng không quá S, không lặp kí tự.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  // longest with sum <= 8 (all >= 0)
+  int a[] = {3, 1, 2, 7, 1, 1, 1};
+  int s = 0, best = 0;
+  for (int l=0, r=0; r < 7; r++) {
+    s += a[r];
+    while (s > 8) s -= a[l++];
+    best = max(best, r - l + 1);
+  }
+  cout << best;
+}
+@out
+3
+== Merge two lists | Trộn hai dãy
+k: merge two sorted arrays tron hai day
+@en
+Two sorted lists: take the smaller front item each time. O(n + m).
+> Joining results, common items of two sorted lists.
+@vi
+Hai dãy đã sắp: mỗi lần lấy phần tử đầu nhỏ hơn. O(n + m).
+> Ghép kết quả, tìm phần tử chung của hai dãy đã sắp.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  vector<int> a = {1, 4, 7};
+  vector<int> b = {2, 3};
+  int i = 0, j = 0;
+  while (i < 3 || j < 2)
+    if (j == 2 ||
+        (i < 3 && a[i] <= b[j]))
+      cout << a[i++];
+    else cout << b[j++];
+}
+@out
+12347
+== Kadane | Đoạn con lớn nhất
+k: kadane maximum subarray sum doan con tong lon nhat
+@en
+Best sum ending here = max(item, best before + item). Keep the largest seen. O(n).
+> The largest sum of a segment, also in 2D by fixing two rows.
+@vi
+Tổng tốt nhất kết thúc tại đây = max(phần tử, tổng trước + phần tử). Giữ giá trị lớn nhất. O(n).
+> Tổng đoạn con lớn nhất, cả trên bảng 2 chiều khi cố định hai hàng.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int a[] = {-2,1,-3,4,-1,2,1,-5,4};
+  long long cur = 0;
+  long long best = LLONG_MIN;
+  for (int x : a) {
+    cur = max<long long>(x, cur + x);
+    best = max(best, cur);
+  }
+  cout << best;
+}
+@out
+6

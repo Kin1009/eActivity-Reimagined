@@ -21,6 +21,7 @@
    Result: rows 24 apart from 54; cells x 51-122 (51-218 with a complex
    root) with the value ending at x1 + 1, brackets at x 39 and x1 + 7; the
    selected value exactly at the bottom right (ending at x 384). */
+#include "parts.h"
 #include "equation.h"
 #include "theme.h"
 #include "catalog.h"
@@ -102,6 +103,11 @@ static void eq_sel(int x0, int y0, int x1, int y1)
 int eq_put(int x, int y, osfont_t f, uint16_t c, char const *s)
 {
     return os_text(FR_X + x, FR_Y + y, f, c, s) - FR_X;
+}
+
+void eq_title(char const *s)
+{
+    eq_put(0, 24, os_text_width(OSF_MATH, s) > FR_W ? OSF_LARGE : OSF_MATH, EQ_BLUE, s);
 }
 
 static void part(int x, int y, bopti_image_t const *img, int left, int top, int w, int h)
@@ -289,7 +295,7 @@ static void show_root(value_t re, value_t im, bool decimal, expr_t *out)
 static char const *const type_names[3] = { "Simultaneous", "Polynomial", "Solver" };
 
 /* The second tab's name, written over the one in the picture */
-static void tab_name(char const *name)
+void eq_tab_name(char const *name)
 {
     int w0 = os_text_raw_width(OSF_MENU, "Unknowns"), w = os_text_width(OSF_MENU, name);
     int wide = lang_cur ? os_text_width(OSF_MENU, "Unknowns") + 1 : w0, x = 233 + (w0 - wide) / 2;      /* V200LANG */
@@ -308,15 +314,14 @@ static void draw_type(void)
     int nt = ntypes();
     if(tsel < ttop) ttop = tsel;
     if(tsel > ttop + 2) ttop = tsel - 2;
-    for(int r = 0; r < 3 && ttop + r < nt; r++) {
-        int k = ttop + r, y = 48 + 48 * r;
+    for(int k = ttop, y = 48; k < nt && page_row(y, 48, 48, TO_TABS); k++, y += 48, page_row_end()) {
         bool s = (k == tsel);
         /* UX9: with the extras' scroll bar the lit row stops short of it, so that it shows from the first screen
            (V101FIX: list_end) */
         if(s) { eq_bar(0, y, list_end(nt > 3), y + 47, OS_BLACK);
                 eq_sel(0, y, list_end(nt > 3), y + 47); }
-        menu_number(1, y + 17, k, s ? OS_WHITE : OS_BLACK);
-        eq_put(MENU_X, y + 15, OSF_MENU, s ? OS_WHITE : OS_BLACK, k < 3 ? type_names[k] : xq_type_name(k - 3));
+        menu_number(y, 48, k, s);
+        eq_put(MENU_X, y + 15, OSF_MENU, k >= 3 && solve_off() ? OS_OFF_INK(s) : s ? OS_WHITE : OS_BLACK, k < 3 ? type_names[k] : xq_type_name(k - 3));
         if(k < 3) part(at_right(295), y, &img_eq_icons, 0, 48 * (k + (s ? 3 : 0)), 84, 48);
         else xq_type_icon(k - 3, at_right(295), y, s);
     }
@@ -327,17 +332,12 @@ static void draw_type(void)
     }
     eq_tab_bar(TB_TYPE);
     /* the second tab's name follows the item lit (only "Unknowns" was captured) */
-    if(tsel != TYPE_SIMUL) tab_name(tsel == TYPE_POLY ? "Degree" : "Setup");
+    if(tsel != TYPE_SIMUL) eq_tab_name(tsel == TYPE_POLY ? "Degree" : "Setup");
 }
 
 //--- Unknowns / Degree -----------------------------------------------------------------
 
 #define NUMBERS 5               /* 2 to 6 */
-/* CG100+ (+ on): Simultaneous has a last row, Any (equations of any kind, x_eqx.c), which asks its own 2 to 6 */
-#define ANY_ROW NUMBERS
-static bool any_pick;           /* Any's list is shown */
-static int any_num;             /* what was picked there; 0: nothing yet */
-static int nnumbers(void) { return os_extras && type == TYPE_SIMUL && !any_pick ? NUMBERS + 1 : NUMBERS; }
 
 /* A choice of the Degree list: a5 X^5 + a4 X^4 + dots + a0 = 0 (the OS's
    codes: its subscript 1 comes from another page than the other digits) */
@@ -359,45 +359,41 @@ static void degree_label(int n, char *out, int size)
 
 static void draw_number(void)
 {
-    int cur = any_pick ? any_num : tab[type].num, nn = nnumbers();
+    table_t const *t = &tab[type];
     if(nsel < ntop) ntop = nsel;
     if(nsel > ntop + 3) ntop = nsel - 3;
     eq_blank();
-    eq_put(0, 24, OSF_MATH, EQ_BLUE, any_pick ? "Simultaneous: Any" : type_names[type]);
+    eq_put(0, 24, OSF_MATH, EQ_BLUE, type_names[type]);
     eq_put(0, 48, OSF_MATH, OS_BLACK, type == TYPE_SIMUL ? "Number of Unknowns?" : "Degree of Polynomial?");
     eq_put(0, 72, OSF_MATH, OS_BLACK, type == TYPE_SIMUL ? "Current Number" : "Current Degree");
     eq_put(324, 72, OSF_MATH, OS_BLACK, ":");
-    if(cur) {
+    if(t->num) {
         char s[4];
-        snprintf(s, sizeof s, "%d", cur);
+        snprintf(s, sizeof s, "%d", t->num);
         eq_put(342, 72, OSF_MATH, OS_BLACK, s);
     }
-    for(int k = 0; k < 4; k++) {
-        int i = ntop + k, y = 96 + 24 * k;
+    for(int i = ntop, y = 96; i < NUMBERS && page_row(y, 24, 96, TO_TABS); i++, y += 24, page_row_end()) {
         bool s = (i == nsel);
         uint16_t fg = s ? OS_WHITE : OS_BLACK;
         if(s) { eq_bar(0, y, list_end(true), y + 23, OS_BLACK); eq_sel(0, y, list_end(true), y + 23); }     /* V101FIX */
         char label[96];
-        if(type == TYPE_SIMUL && i == ANY_ROW) eq_put(18, y, OSF_MATH, fg, "Any");
-        else if(type == TYPE_SIMUL) {
+        if(type == TYPE_SIMUL) {
             snprintf(label, sizeof label, "%d", i + 2);
             eq_put(18, y, OSF_MATH, fg, label);
-            snprintf(label, any_pick ? 2 * (i + 2) : (int)sizeof label, any_pick ? "x,y,z,t,u,v" : "Unknowns");      /* (the first i + 2 letters) */
-            eq_put(54, y, OSF_MATH, fg, label);
+            eq_put(54, y, OSF_MATH, fg, "Unknowns");
         }
         else {
             degree_label(i + 2, label, sizeof label);
             eq_put(18, y, OSF_MATH, fg, label);
         }
     }
-    /* four of the five (six with Any) in view: 76 of the track's 96 rows (it
-       runs to the bottom) */
+    /* four of the five in view: 76 of the track's 96 rows (it runs to the
+       bottom) */
     int track = at_bottom(96);
-    int y0 = 96 + track * ntop / nn, y1 = y0 + track * 4 / nn - 1;
+    int y0 = 96 + track * ntop / NUMBERS, y1 = y0 + track * 4 / NUMBERS - 1;
     eq_bar(LIST_SB_X, y0, LIST_SB_X, y1, OS_BLACK);
     eq_bar(LIST_SB_X - 1, y0 + 1, LIST_SB_X + 1, y1 - 1, OS_BLACK);
     eq_tab_bar(type == TYPE_SIMUL ? TB_UNKNOWNS : TB_DEGREE);
-    if(any_pick) tab_name("Setup");
 }
 
 static void clear_table(table_t *t)
@@ -821,20 +817,24 @@ static bool general_lines(table_t const *t, int n)
 static void solve(void)
 {
     table_t const *t = &tab[type];
-    int n = t->num, rc;
+    int n = t->num, rc, how;
     res_dec = false;
     if(type == TYPE_SIMUL) {
+        work_begin();                       /* V200STOP */
         rc = linear_surd((value_t const (*)[EQ_MAXVAR + 1])t->c, n, sol, NULL);
         if(rc < 0) rc = eq_linear((value_t const (*)[EQ_MAXVAR + 1])t->c, n, sol);
         for(int i = 0; i < n; i++) for(int j = 0; j <= n; j++) res_dec |= !t->c[i][j].exact;
         if(rc == EQ_INFINITE && !general_lines(t, n)) rc = EQ_MATH;
+        if((how = work_end())) { work_break(how, draw_editor); return; }
         if(rc == EQ_MATH) { eq_error("Math ERROR", NULL, draw_editor); return; }
         res_kind = rc;
         res_roots = res_rows = rc == EQ_NONE ? 1 : n;
         res_complex = false;
     }
     else {
+        work_begin();
         rc = eq_poly(t->c[0], n, &poly);
+        if((how = work_end())) { work_break(how, draw_editor); return; }
         if(rc != EQ_OK) { eq_error("Math ERROR", NULL, draw_editor); return; }
         bool root = false;
         for(int i = 0; i <= n; i++)
@@ -1034,6 +1034,7 @@ static void draw_lines(void)
     eq_put(0, 72, OSF_MATH, OS_BLACK, "Many Solutions");
 }
 
+static bool work_offered(void);
 static void draw_result(void)
 {
     eq_blank();
@@ -1083,7 +1084,158 @@ static void draw_result(void)
     int mult;
     row_value(res_sel, &re, &im, &mult);
     draw_detail(re, im, res_decimal || !root_pi);
+    if(work_offered()) {                /* (as on the Solver's result) */
+        int w = os_text_width(OSF_MENU, "TOOLS: Working");
+        if(at_right(377) - w > 192) eq_put(at_right(377) - w, 24, OSF_MENU, 0x7bef, "TOOLS: Working");
+    }
     eq_tab_bar(TB_RESULT);
+}
+
+//--- Working ------------------------------------------------------------------------------
+/* V200UX: TOOLS > Show Working on Polynomial's result, as on the Solver's and on an answer in Calculate: solve()'s lines for the
+   coefficients typed. Worked out when it is asked for. CRITCALCFIX: Simultaneous too, with two or three unknowns: simult()'s lines */
+#include "cas.h"
+extern char working_title[48];
+void working_view(expr_t const *q, expr_t *const *work, int nwork);     /* calc.c */
+static bool work_offered(void) { return os_extras && (type == TYPE_POLY || type == TYPE_SIMUL) && res_kind == EQ_OK && !res_complex && tab[type].num <= 3; }
+
+/* the least whole number that clears the coefficients' fractions and decimals (1: none to clear, or roots and pi) */
+static int clears(value_t const *c, int n)
+{
+    for(int m = 1; m <= 1000; m++) {
+        int i = 0;
+        while(i <= n && fabs(c[i].d * m - round(c[i].d * m)) < 1e-9 * m) i++;
+        if(i > n) return m;
+    }
+    return 1;
+}
+/* the equation times m: for solve() ("(2)x^(2)+(-3)x+(1)") and as it is shown (2x²-3x+1=0) */
+static expr_t *poly_line(int m, char *t, int size)
+{
+    static char const *const power[4] = { "", "x", "x^(2)", "x^(3)" };
+    int const n = tab[type].num;
+    int len = 0;
+    expr_t *e = m2_new(NULL, 0, false);
+    for(int i = 0; e && i <= n && len < size; i++) {
+        char v[80] = "0";
+        value_t const c = tab[type].c[0][i];
+        ev_show(c, c.exact ? 1 : 2, e);
+        m2_to_ascii(e, v, sizeof v);
+        len += snprintf(t + len, size - len, "%s%d*(%s)%s", i ? "+" : "", m, v, power[n - i]);
+    }
+    if(!e || len >= size) { m2_free(e); return NULL; }
+    cas_reset();
+    cx p = cas_parse(t);
+    if(p && !cas_error) p = cas_expand(p);
+    if(!p || cas_error) { m2_free(e); return NULL; }
+    m2_clear(e);
+    cas_show(p, e);
+    m2_insert_string(&(cursor_t){ e, e->n }, "=0");
+    return e;
+}
+/* Simultaneous: "simult(1*(1)*x+1*(1)*Y=1*(3),...)" into t, and the equations as they are shown */
+static expr_t *simul_line(char *t, int size)
+{
+    table_t const *g = &tab[type];
+    int len = snprintf(t, size, "simult(");
+    expr_t *e = m2_new(NULL, 0, false), *one = m2_new(NULL, 0, false);
+    bool ok = e && one;
+    for(int r = 0; ok && r < g->num; r++) {
+        int const from = len, m = clears(g->c[r], g->num);
+        for(int j = 0; j <= g->num && len < size; j++) {
+            char v[80] = "0";
+            value_t const c = g->c[r][j];
+            m2_clear(one);
+            ev_show(c, c.exact ? 1 : 2, one);
+            m2_to_ascii(one, v, sizeof v);
+            len += snprintf(t + len, size - len, "%s%d*(%s)%s%s", !j ? "" : j == g->num ? "=" : "+", m, v, j < g->num ? "*" : "", j == g->num ? "" : j ? var_letter[j] : "x");
+        }
+        ok = len < size - 2;
+        if(!ok) break;
+        cas_reset();
+        cx q = cas_parse(t + from);
+        ok = q && !cas_error && c_type(q) == C_REL;
+        if(!ok) break;
+        m2_clear(one);
+        cas_show(c_rel(R_EQ, cas_expand(c_arg(q, 0)), c_arg(q, 1)), one);
+        if(r) m2_insert_string(&(cursor_t){ e, e->n }, ", ");
+        append(e, one);
+        t[len++] = r + 1 < g->num ? ',' : ')';
+        t[len] = 0;
+    }
+    m2_free(one);
+    if(!ok) { m2_free(e); return NULL; }
+    return e;
+}
+/* "x=3 or x=2" */
+static expr_t *roots_line(void)
+{
+    expr_t *e = m2_new(NULL, 0, false), *v = m2_new(NULL, 0, false);
+    for(int i = 0; e && v && i < res_roots; i++) {
+        value_t re, im;
+        int mult;
+        row_value(i, &re, &im, &mult);
+        show_real(re, false, v);
+        m2_insert_string(&(cursor_t){ e, e->n }, i ? " or \x90=" : "\x90=");
+        append(e, v);
+    }
+    m2_free(v);
+    return e;
+}
+static void show_work(void)
+{
+    char cmd[420], whole[420];
+    int const m = clears(tab[type].c[0], tab[type].num);
+    expr_t *q = NULL, *first = NULL, *out = m2_new(NULL, 0, false);
+    int code = EV_OK, n = 0, how;
+    bool const keep = cas_keep_ans;
+    value_t const ans = ev_ans;
+    cas_keep_ans = true;
+    work_begin();
+    bool const simul = type == TYPE_SIMUL;
+    bool ok = out && cas_here() && (q = simul ? simul_line(cmd, sizeof cmd) : poly_line(1, cmd + 6, sizeof cmd - 12));
+    cas_work_lower = m2_lower;              /* CRITCALCFIX: y, as in the row above it */
+    if(ok && simul) ok = cas_line(cmd, out, &code) && code == EV_OK;
+    else if(ok && m > 1 && (first = poly_line(m, whole, sizeof whole - 12))) memcpy(cmd + 6, whole, strlen(whole) + 1);
+    if(ok && !simul) {
+        memcpy(cmd, "solve(", 6);
+        strcat(cmd, "=0,x)");
+        ok = cas_line(cmd, out, &code) && code == EV_OK;
+    }
+    cas_work_lower = false;
+    how = work_end();
+    cas_keep_ans = keep;
+    ev_ans = ans;
+    expr_t **row = ok && !how ? malloc((cas_work_nrows + 2) * sizeof *row) : NULL;
+    if(how) work_break(how, draw_result);
+    else if(!row) popup_message("Memory ERROR", NULL, draw_result);
+    else {
+        if(first) {                     /* "×2: x²-6x+2=0" */
+            char t[12];
+            snprintf(t, sizeof t, "\xa9%d: ", m);
+            m2_insert_string(&(cursor_t){ first, 0 }, t);
+            row[n++] = first;
+            first = NULL;
+        }
+        for(int i = 0; i < cas_work_nrows; i++) row[n++] = cas_work_rows[i];
+        cas_work_nrows = 0;
+        /* (solve() ends a quadratic with its roots itself: "x = 2 or x = 3") */
+        char last[24] = "";
+        if(n) m2_to_linear(row[n - 1], last, sizeof last);
+        if(!simul && strncmp(last, "x = ", 4) && strncmp(last, "\x90 = ", 4) && (row[n] = roots_line())) n++;
+        snprintf(working_title, sizeof working_title, simul ? "Working: Simultaneous" : "Working: Polynomial");
+        working_view(q, row, n);
+        working_title[0] = 0;
+    }
+    for(int i = 0; i < n; i++) m2_free(row[i]);
+    free(row);
+    for(int i = 0; i < cas_work_nrows; i++) m2_free(cas_work_rows[i]);
+    free(cas_work_rows);
+    cas_work_rows = NULL;
+    cas_work_nrows = 0;
+    m2_free(q);
+    m2_free(first);
+    m2_free(out);
 }
 
 //--- Menus -------------------------------------------------------------------------------
@@ -1131,7 +1283,10 @@ static void editor_tools(void)
     /* HOMES2: Polynomial's extra tools (CG100+ extras only), on the coefficients typed */
     static popitem_t const tools[5] = { { "Edit", NULL, 0 }, { "Delete All", NULL, 0 },
         { "Divide", NULL, POP_CHEVRON }, { "Factor Theorem", NULL, 0 }, { "Root Patterns", NULL, POP_CHEVRON } };
-    int r = menu("Tools", tools, os_extras && type == TYPE_POLY ? 5 : 2, 0, draw_editor);
+    popitem_t t[5];
+    memcpy(t, tools, sizeof t);
+    if(os_extras && type == TYPE_POLY && solve_off()) for(int i = 2; i < 5; i++) t[i].flags |= POP_OFF;
+    int r = menu("Tools", t, os_extras && type == TYPE_POLY ? 5 : 2, 0, draw_editor);
     if(r >= 2) {
         if(xq_poly(r - 2, tab[type].c[0], tab[type].num, draw_editor)) go_home = true;
         return;
@@ -1155,15 +1310,14 @@ static void open_type(void)
     else {
         screen = SCR_NUMBER;
         nsel = ntop = 0;
-        any_pick = false;
     }
 }
 
 static void key_type(int k)
 {
     if(k == K_TOOLS && os_extras) { bool x_formula_menu(void (*)(void)); go_home = x_formula_menu(draw_type); }
-    if(k == K_UP) tsel = (tsel + ntypes() - 1) % ntypes();
-    if(k == K_DOWN) tsel = (tsel + 1) % ntypes();
+    if(k == K_UP) tsel = list_step(k, tsel, ntypes());
+    if(k == K_DOWN) tsel = list_step(k, tsel, ntypes());
     int at = menu_num_key(k, ntypes());
     if(at >= 0) tsel = at;
     if(at >= 0 || forward(k)) open_type();
@@ -1171,15 +1325,10 @@ static void key_type(int k)
 
 static void key_number(int k)
 {
-    if(k == K_UP) nsel = (nsel + nnumbers() - 1) % nnumbers();
-    if(k == K_DOWN) nsel = (nsel + 1) % nnumbers();
-    if(k == K_BACK || k == K_PREVTAB) {
-        if(any_pick) { any_pick = false; nsel = ANY_ROW; }
-        else screen = SCR_TYPE;
-    }
+    if(k == K_UP) nsel = list_step(k, nsel, NUMBERS);
+    if(k == K_DOWN) nsel = list_step(k, nsel, NUMBERS);
+    if(k == K_BACK || k == K_PREVTAB) screen = SCR_TYPE;
     if(forward(k)) {
-        if(any_pick) { any_num = nsel + 2; go_home = xq_any(any_num); return; }
-        if(nsel == ANY_ROW) { any_pick = true; nsel = ntop = 0; return; }
         choose_number(nsel + 2);
         screen = SCR_EDITOR;
     }
@@ -1199,8 +1348,8 @@ static void key_editor(int k)
        value and EXE goes on to the next cell: edit_cell) */
     if(k == K_EXE) { solve(); return; }
     if(type == TYPE_SIMUL) {
-        if(k == K_UP) t->row = (t->row + t->num - 1) % t->num;
-        if(k == K_DOWN) t->row = (t->row + 1) % t->num;
+        if(k == K_UP) t->row = list_step(k, t->row, t->num);
+        if(k == K_DOWN) t->row = list_step(k, t->row, t->num);
         /* V110AUDITMATHS (measured): LEFT and RIGHT go on to the row before or after, and round the ends */
         if(k == K_LEFT || k == K_RIGHT) {
             int all = t->num * ncols(), at = t->row * ncols() + t->col;
@@ -1239,10 +1388,14 @@ static void key_result(int k)
         return;
     }
     if(res_kind == EQ_NONE) return;
-    if(k == K_UP) res_sel = (res_sel + res_rows - 1) % res_rows;
-    if(k == K_DOWN) res_sel = (res_sel + 1) % res_rows;
+    if(k == K_UP) res_sel = list_step(k, res_sel, res_rows);
+    if(k == K_DOWN) res_sel = list_step(k, res_sel, res_rows);
     if(res_sel != old) res_decimal = res_dec;
     if(k == K_FORMAT) res_decimal = !res_decimal;
+    if(k == K_TOOLS && work_offered()) {
+        static popitem_t const it[1] = { { "Show Working", NULL, 0 } };
+        if(menu("Tools", it, 1, 0, draw_result) == 0) show_work();
+    }
 }
 
 static void eq_pack(void), eq_unpack(void);     /* SAVE1: at the end of this file */
@@ -1282,8 +1435,6 @@ os_next_t eq_run(void)
         clear_table(&tab[1]);
         eq_unpack();
     }
-    if(!os_extras) any_pick = false;                /* (the + may have been turned off since) */
-    if(nsel >= nnumbers()) nsel = ntop = 0;
     vars_app_hook(eq_pack);
     if(preset >= 0 && preset < 3) { tsel = preset; screen = SCR_TYPE; open_type(); }
     preset = -1;
@@ -1335,8 +1486,7 @@ static void eq_pack(void)
 {
     vpack_t w;
     vp_begin(&w, EQ_STATE);
-    vp_u8(&w, screen); vp_u8(&w, type); vp_u8(&w, tsel);
-    vp_u8(&w, any_pick ? ANY_ROW : nsel); vp_u8(&w, any_pick ? 0 : ntop);       /* Any's own list: Any lit in the first */
+    vp_u8(&w, screen); vp_u8(&w, type); vp_u8(&w, tsel); vp_u8(&w, nsel); vp_u8(&w, ntop);
     vp_u8(&w, res_sel); vp_u8(&w, res_top); vp_u8(&w, res_decimal);
     for(int t = 0; t < 2; t++) {
         table_t const *x = &tab[t];
@@ -1357,7 +1507,9 @@ static void eq_unpack(void)
     if(!t2) return;
     int s = vr_u8(&r), ty = vr_u8(&r), ts = vr_u8(&r), ns = vr_u8(&r), nt = vr_u8(&r);
     int rs = vr_u8(&r), rt = vr_u8(&r), rd = vr_u8(&r);
-    bool ok = s <= SCR_SOLVER && ty <= TYPE_SOLVER && ts <= TYPE_SOLVER && ns <= ANY_ROW && nt < NUMBERS
+    if(ns == NUMBERS) ns = nt = 0;          /* saved on Any's row, which is in Simultaneous (Curves) now */
+    if(nt >= NUMBERS) nt = 0;
+    bool ok = s <= SCR_SOLVER && ty <= TYPE_SOLVER && ts <= TYPE_SOLVER && ns < NUMBERS && nt < NUMBERS
            && (ty < 2 || s == SCR_SOLVER || s == SCR_TYPE);
     for(int t = 0; t < 2; t++) {
         table_t *x = &t2[t];

@@ -12,6 +12,7 @@
    the OS's level, and a return to the caller. It is called here exactly as the
    file calls are (files.c): one gint_world_switch(), the remote link closed
    around it (the code pages stay mapped meanwhile: codemap.h). */
+#include "backlight.h"
 #include "power.h"
 #include <string.h>
 
@@ -172,6 +173,7 @@ uint32_t cg_power_events_addr(char const *version, int api, uint8_t const *rom)
 
 #ifndef CG_POWER_HOST
 #include "cg.h"
+#include "cable.h"
 #include <gint/kmalloc.h>
 #include <gint/cu.h>
 #include <gint/gint.h>
@@ -200,7 +202,7 @@ static void off_in_os(void (*power_off)(int), int message, uint8_t volatile *eve
     uint8_t old = events ? *events & WAKE_EVENTS : 0;
     /* TBO2: the cable's interrupt is off while an add-in runs, so one plugged
        in then is noted only once PowerOff turns it on: the first off after it
-       came straight back (seen on an fx-CG100). It is a level, not an edge
+       came straight back (reported in #149). It is a level, not an edge
        (3 = high, a cable in; 2 = low, it is out again), and the OS's handler
        turns it around as it notes the cable: done here instead, before it. */
     if(events && (*CABLE_IN & 2) && (*CABLE_SENSE & 0x3000) == 0x3000) {
@@ -240,13 +242,17 @@ bool cg_power_off_with(int message)
        0x80306FFC..0x80307006; the off message path does not). The applied
        byte is whatever was last set (0 or 1 after a dim, lib/backlight.c's
        own levels), so the Backlight Level setting could come back changed:
-       make the two agree first, so the copy changes nothing. */
-    if(!message && !memcmp(cg_os_version(), "02.20.0000", 10)) {
+       make the two agree first, so the copy changes nothing.
+       DIMWAKE: a user level that is 0 already (an off outside CG100+ while the
+       light was dimmed) would be what ON sets: the OS's default instead. */
+    if(!memcmp(cg_os_version(), "02.20.0000", 10)) {
+        if(*OS_LEVEL_USER == 0) *OS_LEVEL_USER = OS_LEVEL_DEFAULT;
         uint8_t u = *OS_LEVEL_USER;
-        if(u >= 1 && u <= 5) *OS_LEVEL_APPLIED = u;
+        if(!message && u <= 5) *OS_LEVEL_APPLIED = u;
     }
 
     cg_clock_os();          /* CLK1: the OS's exact clock before its power-off */
+    cg_screen_stop("Screen Receiver ended: the calculator goes off");
     cg_remote_hold();
     /* V110FIXES: dark until the add-in's screen is up. Only with a screen to put up, and only from
        physical RAM (the loader's) with the caches written back: anything else is the OS's own way */
@@ -260,10 +266,10 @@ bool cg_power_off_with(int message)
             ram = NULL;
         }
     }
-    gint_world_switch(GINT_CALL(off_in_os, ram ? (void *)ram : (void *)a, message ? 1 : 0, (void *)ev));
+    cg_os_run(GINT_CALL(off_in_os, ram ? (void *)ram : (void *)a, message ? 1 : 0, (void *)ev));
     if(cg_power_wake) cg_power_wake();  /* BOOT2: before anything else */
     if(ram) {
-        gint_world_switch(GINT_CALL((void *)SET_LEVEL, (int)*OS_LEVEL_USER));
+        cg_os_run(GINT_CALL((void *)SET_LEVEL, (int)*OS_LEVEL_USER));
         kfree(ram);
     }
     cg_remote_release();

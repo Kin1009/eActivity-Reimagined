@@ -263,14 +263,13 @@ _cg_codemap_blob:
     .global _cg_codemap_blob_end
 _cg_codemap_blob_end:
 
-#ifdef CG_CODEMAP_TEST
-/* Tests only (CG_CODEMAP_TEST=1, tools/build-codemap-test.sh): void cg_codemap_test_drop(first, end), run
-   from its P2 alias: every UTLB and ITLB entry that maps [first, end) made invalid, so the next access to
-   the add-in's code is a TLB miss that codemap's handlers must serve (tests/v101tlbtest.py). */
+/* void cg_codemap_drop(first, end), run from its P2 alias: every UTLB and ITLB entry that maps [first, end) made
+   invalid. V200CORE: for a part whose pages come or go (cg_codemap_part). And with CG_CODEMAP_TEST=1 for all of the
+   code, so the next access to it is a TLB miss that codemap's handlers must serve (tests/v101tlbtest.py). */
     .text
-    .balign 4
-    .global _cg_codemap_test_drop
-_cg_codemap_test_drop:
+    .balign 256                 /* (never across two pages: in flash they are not side by side) */
+    .global _cg_codemap_drop
+_cg_codemap_drop:
     stc     sr, r7
     mov     r7, r0
     or      #0xF0, r0
@@ -307,6 +306,8 @@ _cg_codemap_test_drop:
     add     r4, r1
     dt      r5
     bf      3b
+    mov.l   .Ltp2, r4
+    icbi    @r4                 /* V210PACK: the SH-4A's rule: after a write to the TLB's arrays an icbi (or rte) before the next address that goes through it */
     ldc     r7, sr
     rts
     nop
@@ -315,4 +316,4 @@ _cg_codemap_test_drop:
 .Ltmask:   .long 0xFFFFF000
 .Ltutlba:  .long 0xF6000000
 .Ltitlba:  .long 0xF2000000
-#endif
+.Ltp2:     .long 0xA0000000

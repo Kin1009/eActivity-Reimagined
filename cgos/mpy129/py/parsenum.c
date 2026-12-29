@@ -213,104 +213,20 @@ typedef enum {
     PARSE_DEC_IN_EXP,
 } parse_dec_in_t;
 
-// MANTISSA_MAX is used to retain precision while not overflowing mantissa
-#define MANTISSA_MAX (sizeof(mp_large_float_uint_t) == 8 ? 0x1999999999999998ULL : 0x19999998U)
-
-// MAX_EXACT_POWER_OF_5 is the largest value of x so that 5^x can be stored exactly in a float
-#if MICROPY_FLOAT_IMPL == MICROPY_FLOAT_IMPL_FLOAT
-#define MAX_EXACT_POWER_OF_5 (10)
-#elif MICROPY_FLOAT_IMPL == MICROPY_FLOAT_IMPL_DOUBLE
-#define MAX_EXACT_POWER_OF_5 (22)
-#endif
-
-// Helper to compute `num * (10.0 ** dec_exp)`
-mp_large_float_t mp_decimal_exp(mp_large_float_t num, int dec_exp) {
-    if (dec_exp == 0 || num == (mp_large_float_t)(0.0)) {
-        return num;
-    }
-
-    #if MICROPY_FLOAT_FORMAT_IMPL == MICROPY_FLOAT_FORMAT_IMPL_EXACT
-
-    // If the assert below fails, it means you have chosen MICROPY_FLOAT_FORMAT_IMPL_EXACT
-    // manually on a platform where `larger floats` are not supported, which would
-    // result in inexact conversions. To fix this issue, change your `mpconfigport.h`
-    // and select MICROPY_FLOAT_FORMAT_IMPL_APPROX instead
-    assert(sizeof(mp_large_float_t) > sizeof(mp_float_t));
-
-    // Perform power using simple multiplications, to avoid
-    // dependency to higher-precision pow() function
-    int neg_exp = (dec_exp < 0);
-    if (neg_exp) {
-        dec_exp = -dec_exp;
-    }
-    mp_large_float_t res = num;
-    mp_large_float_t expo = (mp_large_float_t)10.0;
-    while (dec_exp) {
-        if (dec_exp & 1) {
-            if (neg_exp) {
-                res /= expo;
-            } else {
-                res *= expo;
-            }
-        }
-        dec_exp >>= 1;
-        if (dec_exp) {
-            expo *= expo;
-        }
-    }
-    return res;
-
-    #else
-    // MICROPY_FLOAT_FORMAT_IMPL != MICROPY_FLOAT_FORMAT_IMPL_EXACT
-
-    mp_float_union_t res = {num};
-    // Multiply first by (2.0 ** dec_exp) via the exponent
-    // - this will ensure that the result of `pow()` is always in mp_float_t range
-    //   when the result is expected to be in mp_float_t range (e.g. during format)
-    // - we don't need to care about p.exp overflow, as (5.0 ** dec_exp) will anyway
-    //   force the final result toward the proper edge if needed (0.0 or inf)
-    res.p.exp += dec_exp;
-    // Use positive exponents when they are more precise then negative
-    if (dec_exp < 0 && dec_exp >= -MAX_EXACT_POWER_OF_5) {
-        res.f /= MICROPY_FLOAT_C_FUN(pow)(5, -dec_exp);
-    } else {
-        res.f *= MICROPY_FLOAT_C_FUN(pow)(5, dec_exp);
-    }
-    return (mp_large_float_t)res.f;
-
-    #endif
-}
-
-
-// Break out inner digit accumulation routine to ease trailing zero deferral.
-static mp_large_float_uint_t accept_digit(mp_large_float_uint_t p_mantissa, unsigned int dig, int *p_exp_extra, int in) {
-    // Core routine to ingest an additional digit.
-    if (p_mantissa < MANTISSA_MAX) {
-        // dec_val won't overflow so keep accumulating
-        if (in == PARSE_DEC_IN_FRAC) {
-            --(*p_exp_extra);
-        }
-        return 10u * p_mantissa + dig;
-    } else {
-        // dec_val might overflow and we anyway can't represent more digits
-        // of precision, so ignore the digit and just adjust the exponent
-        if (in == PARSE_DEC_IN_INTG) {
-            ++(*p_exp_extra);
-        }
-        return p_mantissa;
-    }
-}
-
+/* (CG100+: a decimal is read as 1.9.4 on the OS reads it, to its last digit: a double digit by digit, then once by a
+   power of ten) */
+#define DEC_VAL_MAX 1e200
+#define SMALL_NORMAL_VAL (1e-307)
+#define SMALL_NORMAL_EXP (-307)
 // Helper to parse an unsigned decimal number into a mp_float_t
 const char *mp_parse_float_internal(const char *str, size_t len, mp_float_t *res) {
     const char *top = str + len;
 
     parse_dec_in_t in = PARSE_DEC_IN_INTG;
     bool exp_neg = false;
-    mp_large_float_uint_t mantissa = 0;
+    mp_float_t dec_val = 0;
     int exp_val = 0;
     int exp_extra = 0;
-    int trailing_zeros_intg = 0, trailing_zeros_frac = 0;
     while (str < top) {
         unsigned int dig = *str++;
         if ('0' <= dig && dig <= '9') {
@@ -323,25 +239,13 @@ const char *mp_parse_float_internal(const char *str, size_t len, mp_float_t *res
                     exp_val = 10 * exp_val + dig;
                 }
             } else {
-                if (dig == 0 || mantissa >= MANTISSA_MAX) {
-                    // Defer treatment of zeros in fractional part.  If nothing comes afterwards, ignore them.
-                    // Also, once we reach MANTISSA_MAX, treat every additional digit as a trailing zero.
-                    if (in == PARSE_DEC_IN_INTG) {
-                        ++trailing_zeros_intg;
-                    } else {
-                        ++trailing_zeros_frac;
+                if (dec_val < DEC_VAL_MAX) {
+                    dec_val = 10 * dec_val + dig;
+                    if (in == PARSE_DEC_IN_FRAC) {
+                        --exp_extra;
                     }
-                } else {
-                    // Time to un-defer any trailing zeros.  Intg zeros first.
-                    while (trailing_zeros_intg) {
-                        mantissa = accept_digit(mantissa, 0, &exp_extra, PARSE_DEC_IN_INTG);
-                        --trailing_zeros_intg;
-                    }
-                    while (trailing_zeros_frac) {
-                        mantissa = accept_digit(mantissa, 0, &exp_extra, PARSE_DEC_IN_FRAC);
-                        --trailing_zeros_frac;
-                    }
-                    mantissa = accept_digit(mantissa, dig, &exp_extra, in);
+                } else if (in == PARSE_DEC_IN_INTG) {
+                    ++exp_extra;
                 }
             }
         } else if (in == PARSE_DEC_IN_INTG && dig == '.') {
@@ -372,10 +276,17 @@ const char *mp_parse_float_internal(const char *str, size_t len, mp_float_t *res
     if (exp_neg) {
         exp_val = -exp_val;
     }
-    exp_val += exp_extra + trailing_zeros_intg;
-
-    // At this point, we just need to multiply the mantissa by its base 10 exponent.
-    *res = (mp_float_t)mp_decimal_exp(mantissa, exp_val);
+    exp_val += exp_extra;
+    if (exp_val < SMALL_NORMAL_EXP) {
+        exp_val -= SMALL_NORMAL_EXP;
+        dec_val *= SMALL_NORMAL_VAL;
+    }
+    if (exp_val < 0) {
+        dec_val /= MICROPY_FLOAT_C_FUN(pow)(10, -exp_val);
+    } else {
+        dec_val *= MICROPY_FLOAT_C_FUN(pow)(10, exp_val);
+    }
+    *res = dec_val;
 
     return str;
 }

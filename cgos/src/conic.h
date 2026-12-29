@@ -58,6 +58,8 @@ extern void (*conic_updown)(int k);                          /* conic_edit: what
 expr_t const *conic_edit_line(cursor_t const **c);           /* what is being typed */
 extern bool conic_dead;                                      /* conic_edit: CATALOG, VARIABLE, FORMAT and SETTINGS do nothing (Financial) */
 extern char const *(*conic_check)(double v);                 /* conic_edit: what is wrong with v (the message), or NULL: Financial */
+extern void (*conic_updown)(int k);                          /* conic_edit: what UP and DOWN do, or NULL (nothing): Financial with the + on */
+expr_t const *conic_edit_line(cursor_t const **c);           /* what is being typed */
 void conic_settings(void (*behind)(void));
 void conic_status(void);
 

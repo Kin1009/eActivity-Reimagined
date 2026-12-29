@@ -28,6 +28,7 @@
 
 #include "py/objcode.h"
 #include "py/objfun.h"
+#include "py/objstr.h"
 #include "py/compile.h"
 #include "py/runtime.h"
 #include "py/builtin.h"
@@ -169,7 +170,9 @@ static mp_obj_t eval_exec_helper(size_t n_args, const mp_obj_t *args, mp_parse_i
     } else {
         // Extract the source code.
         mp_buffer_info_t bufinfo;
-        mp_get_buffer_raise(args[0], &bufinfo, MP_BUFFER_READ);
+        if (!mp_get_buffer(args[0], &bufinfo, MP_BUFFER_READ)) {
+            mp_obj_str_no_conversion(args[0]);
+        }
 
         lex = mp_lexer_new_from_str_len(MP_QSTR__lt_string_gt_, bufinfo.buf, bufinfo.len, 0);
     }

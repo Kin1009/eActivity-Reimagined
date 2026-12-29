@@ -1,0 +1,173 @@
+# Branches, loops | Rẽ nhánh, lặp
+== If, else | Câu lệnh if
+k: if else condition and or re nhanh dieu kien cau lenh if
+@en
+if runs a block only when a condition is true. else covers the other case. && is and, || is or, ! is not.
+> Use == to compare and = to assign. Test the boundary values.
+@vi
+if chỉ chạy khối lệnh khi điều kiện đúng. else là trường hợp còn lại. && là và, || là hoặc, ! là không.
+> Dùng == để so sánh, = để gán. Thử kĩ các giá trị biên.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int y;
+  cin >> y;
+  if (y % 400 == 0 ||
+      (y % 4 == 0 && y % 100 != 0))
+    cout << "leap";
+  else
+    cout << "not leap";
+}
+@in
+2000
+@out
+leap
+== Switch ... case | Lệnh switch
+k: switch case break default
+@en
+switch jumps to the case that matches a whole number or a char. break stops it falling into the next case.
+> Menus, grades, days of the week: one variable with a few fixed values.
+@vi
+switch nhảy tới case khớp với một số nguyên hoặc kí tự. break chặn không cho chạy tiếp sang case sau.
+> Thực đơn, xếp loại, thứ trong tuần: một biến có vài giá trị cố định.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int m;
+  cin >> m;
+  switch (m) {
+    case 2: cout << 28; break;
+    case 4: case 6:
+    case 9: case 11:
+      cout << 30; break;
+    default: cout << 31;
+  }
+}
+@in
+9
+@out
+30
+== Random numbers | Số ngẫu nhiên
+k: random rand mt19937 seed phat sinh ngau nhien
+@en
+mt19937 makes random numbers. The same seed gives the same list. l + rng() % (r - l + 1) lies in l..r.
+> Making test data, and testing a fast program against a slow one.
+@vi
+mt19937 sinh số ngẫu nhiên. Cùng hạt giống cho cùng dãy số. l + rng() % (r - l + 1) nằm trong l..r.
+> Sinh bộ test, so chương trình nhanh với chương trình trâu.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  mt19937 rng(time(0));
+  int l = 1, r = 6, ok = 1;
+  for (int i = 0; i < 100; i++) {
+    int x = l + rng() % (r - l + 1);
+    ok &= (x >= l && x <= r);
+  }
+  cout << ok;
+}
+@out
+1
+== For loop | Vòng lặp for
+k: for loop counting vong lap biet truoc so lan
+@en
+for (start; condition; step) repeats a known number of times.
+> Sums, products, counting, walking through an array.
+@vi
+for (đầu; điều kiện; bước) lặp với số lần biết trước.
+> Tính tổng, tích, đếm, duyệt mảng.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int n;
+  cin >> n;
+  long long sum = 0, f = 1;
+  for (int i = 1; i <= n; i++) {
+    sum += i;
+    f *= i;
+  }
+  cout << sum << ' ' << f;
+}
+@in
+5
+@out
+15 120
+== While, do while | While, do while
+k: while do loop unknown vong lap khong biet truoc
+@en
+while repeats as long as a condition holds. do ... while runs the block once before testing.
+> When the number of repeats is not known: digits of a number, the Collatz steps, reading until the end.
+@vi
+while lặp khi điều kiện còn đúng. do ... while chạy khối lệnh một lần rồi mới xét.
+> Khi chưa biết số lần lặp: tách chữ số, dãy Collatz, đọc đến hết dữ liệu.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int n, x, s = 0, steps = 0;
+  cin >> n;
+  while (cin >> x) s += x;
+  do {
+    n = n % 2 ? 3 * n + 1 : n / 2;
+    steps++;
+  } while (n != 1);
+  cout << s << ' ' << steps;
+}
+@in
+6
+1 2 3
+@out
+6 8
+== Break, continue | Break, continue
+k: break continue nested loop thoat vong lap
+@en
+break leaves the loop at once. continue skips to the next turn. Both act only on the innermost loop.
+> Stop as soon as the answer is found. Skip cases that don't count.
+@vi
+break thoát vòng lặp ngay. continue bỏ qua sang lượt kế. Cả hai chỉ tác động vòng trong cùng.
+> Dừng ngay khi tìm được đáp án. Bỏ qua trường hợp không tính.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int s = 0;
+  for (int i = 1; i <= 100; i++) {
+    if (i % 2 == 0) continue;
+    if (i > 9) break;
+    s += i;
+  }
+  cout << s;
+}
+@out
+25
+== Finding errors | Tìm và sửa lỗi
+k: debug test error bug loi kiem thu sua loi
+@en
+Compile errors: read the first one. Wrong answers: print values, try n = 1, all equal, largest input, negative numbers.
+> Common: array index out of range, int overflow, variables not set to 0, = instead of ==.
+@vi
+Lỗi biên dịch: đọc lỗi đầu tiên. Sai kết quả: in giá trị ra, thử n = 1, mọi số bằng nhau, dữ liệu lớn nhất, số âm.
+> Hay gặp: truy cập ngoài mảng, tràn int, biến chưa gán 0, viết = thay cho ==.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int n;
+  cin >> n;
+  vector<int> a(n);
+  for (int &x : a) cin >> x;
+  int best = a[0];   // not 0
+  for (int x : a)
+    best = max(best, x);
+  cerr << "n=" << n << '\n';
+  cout << best;
+}
+@in
+3
+-5 -2 -9
+@out
+-2

@@ -37,6 +37,5 @@ extern psa_spin_t const psa_spin;
    the first, the last (held), the end */
 typedef struct { int16_t panel[6][3], digit[10], first[6], last[6], end[6]; } psa_rand_t;
 extern psa_rand_t const psa_rand;
-extern uint32_t const psa_busy[4][22];      /* the status bar's busy icon at (354, 1), 30 wide: its four turns */
 
 #endif

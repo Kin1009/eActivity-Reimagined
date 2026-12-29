@@ -1,0 +1,232 @@
+# Dynamic program | Quy hoạch động
+== DP idea | Ý tưởng QHĐ
+k: dynamic programming memo recurrence fibonacci quy hoach dong truy hoi
+@en
+Solve small cases once, store them, build bigger ones. Say what f[i] means, the formula, the first values, the order.
+> Counting ways and best values where the same sub-problem repeats.
+@vi
+Giải bài nhỏ một lần, lưu lại, ghép thành bài lớn. Nêu rõ f[i] là gì, công thức, giá trị đầu, thứ tự tính.
+> Đếm số cách, tìm giá trị tối ưu khi bài con lặp lại.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  // ways up n stairs, 1 or 2 at once
+  int n = 10;
+  long long f[100] = {1, 1};
+  for (int i = 2; i <= n; i++)
+    f[i] = f[i - 1] + f[i - 2];
+  cout << f[n];
+}
+@out
+89
+== Coin change | Đổi tiền
+k: coin change minimum coins doi tien it to nhat
+@en
+f[s] = fewest coins that make s = min over coins c of f[s-c] + 1. O(s * coins).
+> Works for any coin values, where greedy may fail.
+@vi
+f[s] = số tờ ít nhất để được s = min theo mệnh giá c của f[s-c] + 1. O(s * số mệnh giá).
+> Đúng với mọi mệnh giá, khi tham lam có thể sai.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int S = 6;
+  vector<int> f(S + 1, 1e9);
+  f[0] = 0;
+  for (int s = 1; s <= S; s++)
+    for (int c : {1, 3, 4})
+      if (s >= c)
+        f[s] = min(f[s],
+                   f[s - c] + 1);
+  cout << f[S];
+}
+@out
+2
+== Knapsack | Cái túi
+k: knapsack 01 weight value cai tui balo trong luong gia tri
+@en
+f[w] = best value with weight at most w. Take items one by one, looping w downwards so each is used once.
+> Choose items under a limit. Looping w upwards allows each item many times.
+@vi
+f[w] = giá trị lớn nhất khi khối lượng không quá w. Xét từng vật, lặp w giảm dần để mỗi vật dùng một lần.
+> Chọn vật trong giới hạn. Lặp w tăng dần thì mỗi vật dùng nhiều lần.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int W = 10;
+  pair<int,int> it[] = { // w, value
+    {5, 10}, {4, 40},
+    {6, 30}, {3, 50}};
+  int f[11] = {0};
+  for (auto [w, v] : it)
+    for (int c = W; c >= w; c--)
+      f[c] = max(f[c], f[c - w] + v);
+  cout << f[W];
+}
+@out
+90
+== Longest rising | Dãy con tăng
+k: lis longest increasing subsequence day con tang dai nhat
+@en
+Keep the smallest possible last value for each length; place each item with lower_bound. O(n log n).
+> Longest increasing subsequence; nesting boxes after sorting. HCMC grade 9: 2019.
+@vi
+Lưu giá trị cuối nhỏ nhất ứng với mỗi độ dài; đặt mỗi phần tử bằng lower_bound. O(n log n).
+> Dãy con tăng dài nhất; xếp hộp lồng nhau sau khi sắp. HSG 9 TP.HCM: 2019.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  vector<int> a =
+    {10,9,2,5,3,7,101,18};
+  vector<int> t;
+  for (int x : a) {
+    auto p = lower_bound(t.begin(),
+                         t.end(), x);
+    if (p == t.end()) t.push_back(x);
+    else *p = x;
+  }
+  cout << t.size();
+}
+@out
+4
+== Common subseq. | Dãy con chung
+k: lcs longest common subsequence edit distance xau con chung dai nhat
+@en
+f[i][j] for the first i and j letters: equal letters give f[i-1][j-1]+1, else the max of dropping one.
+> Comparing two texts; edit distance has the same table.
+@vi
+f[i][j] cho i, j kí tự đầu: hai kí tự bằng nhau thì f[i-1][j-1]+1, không thì max khi bỏ một bên.
+> So sánh hai xâu; bài biến đổi xâu dùng cùng kiểu bảng.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  string a = "HOCTIN", b = "OTIEN";
+  int f[10][10] = {0};
+  for (int i = 1; i <= a.size(); i++)
+    for (int j=1; j<=b.size(); j++)
+      f[i][j] = a[i-1] == b[j-1]
+        ? f[i-1][j-1] + 1
+        : max(f[i-1][j], f[i][j-1]);
+  cout << f[a.size()][b.size()];
+}
+@out
+4
+== Grid paths DP | QHĐ trên bảng
+k: grid path maximum gold duong di tren bang
+@en
+Moving only right or down: f[i][j] = a[i][j] + the better of the cell above and the cell to the left.
+> Best or number of paths across a board.
+@vi
+Chỉ đi phải hoặc xuống: f[i][j] = a[i][j] + giá trị tốt hơn của ô trên và ô trái.
+> Đường đi tốt nhất, số đường đi trên bảng.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int a[3][3] = {{1,3,1},{1,5,1},
+                 {4,2,1}};
+  int f[4][4] = {0};
+  for (int i = 1; i <= 3; i++)
+    for (int j = 1; j <= 3; j++)
+      f[i][j] = a[i-1][j-1]
+        + max(f[i-1][j], f[i][j-1]);
+  cout << f[3][3];
+}
+@out
+12
+== Bitmask DP | QHĐ trạng thái
+k: bitmask dp travelling salesman assignment quy hoach dong trang thai nguoi du lich
+@en
+The state is a set written as bits, plus where you are. O(2^n * n^2).
+> Visit every city once, give n jobs to n people, n up to about 20.
+@vi
+Trạng thái là một tập viết bằng bit, kèm vị trí hiện tại. O(2^n * n^2).
+> Đi qua mọi thành phố một lần, chia n việc cho n người, n đến khoảng 20.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int c[3][3] = {{9,2,7},{6,4,3},
+                 {5,8,1}};
+  int n = 3;
+  vector<int> f(1 << n, 1e9);
+  f[0] = 0;
+  for (int m=0; m < (1<<n); m++) {
+    int i = __builtin_popcount(m);
+    for (int j = 0; j < n; j++)
+      if (!(m >> j & 1))
+        f[m | 1 << j] = min(
+          f[m | 1 << j],
+          f[m] + c[i][j]);
+  }
+  cout << f[(1 << n) - 1];
+}
+@out
+9
+== Digit DP | QHĐ chữ số
+k: digit dp count numbers with digit sum quy hoach dong chu so dem so
+@en
+Count numbers up to N by building them digit by digit, keeping the state and whether still tight to N.
+> "How many numbers in [L, R] have ..." = f(R) - f(L-1).
+@vi
+Đếm số không quá N bằng cách dựng từng chữ số, nhớ trạng thái và còn bị chặn bởi N hay không.
+> "Có bao nhiêu số trong [L, R] thỏa ..." = f(R) - f(L-1).
+@code
+#include <bits/stdc++.h>
+using namespace std;
+string s = "1000";
+int want = 5;
+long long go(int i, int sum,
+             bool t) {
+  if (i == s.size())
+    return sum == want;
+  long long r = 0;
+  int hi = t ? s[i] - '0' : 9;
+  for (int d = 0; d <= hi; d++)
+    r += go(i + 1, sum + d,
+            t && d == hi);
+  return r;
+}
+int main() {
+  cout << go(0, 0, true);
+}
+@out
+21
+== Tree DP | QHĐ trên cây
+k: tree dp subtree size diameter quy hoach dong tren cay duong kinh
+@en
+Do the children first with DFS, then combine them in the parent.
+> Subtree sizes, the longest path, choosing nodes with no two next to each other.
+@vi
+Tính các con trước bằng DFS rồi gộp ở cha.
+> Kích thước cây con, đường dài nhất, chọn đỉnh không kề nhau.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+vector<int> g[10];
+int best;
+int depth(int u, int p) {
+  int top = 0;
+  for (int v : g[u]) if (v != p) {
+    int d = depth(v, u) + 1;
+    best = max(best, top + d);
+    top = max(top, d);
+  }
+  return top;
+}
+int main() {
+  int e[][2] =
+    {{1,2},{1,3},{2,4},{3,5}};
+  for (auto &x : e)
+    g[x[0]].push_back(x[1]),
+    g[x[1]].push_back(x[0]);
+  depth(1, 0);
+  cout << best;    // diameter
+}
+@out
+4

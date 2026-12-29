@@ -39,9 +39,11 @@ LAZY = {'geom_icons', 'geom_kinds'}
 # System's Backlight, Language and Country pages, Spreadsheet's status bar, Memory's tabs, Distribution's full bar
 ONE = {'bl_a', 'sys_lang_art', 'sheet_status', 'sys_country_art2', 'sys_country_art', 'mem_tabs_main',
        'mem_tabs_smem', 'dist_status_full'}
+# V110POLISH: the pictures of the rows added to Equation's and Distribution's lists (tools/mkxqicons.py)
+ONE |= {'link_pics', 'home_subj'}       # V200KINFIX: Link's pictures (tools/mklink.py); V200SUBJ: only who takes one of those subjects sees them
 ZLIB |= ONE
 # V110CONIC: ... and with the start freed of the apps' pictures (REST), HOME's own strips and the small LZ ones too
-ZLIB |= {'home_u0', 'home_u1', 'home_u2', 'home_solve', 'stat_status', 'dist_status', 'eq_continue', 'gt_lin_pick1s',
+ZLIB |= {'home_u0', 'home_u1', 'home_u2', 'home_solve', 'home_link', 'home_cas', 'home_notes', 'stat_status', 'dist_status', 'eq_continue', 'gt_lin_pick1s',
          'gt_lin_text2', 'gt_lin_pick1', 'gt_lin_pick2s', 'gt_lin_icon1', 'gt_lin_icon2', 'gt_lin_text1', 'gt_lin_pick2'}
 # V110CONIC: every other zlib picture that HOME does not draw is unpacked right after HOME's first frame, while it
 # waits for a key, or before a resumed app or the welcome tour (assets_unpack_rest: home.c, main.c, onboard.c):
@@ -65,9 +67,9 @@ NAMES = ['home_u0', 'home_u1', 'home_u2', 'home_lit', 'home_sel', 'dist_icons',
          'mod_clip', 'capt_box', 'sys_lang_art', 'sys_country_art', 'sys_country_art2',
          'mem_status', 'mem_tabs_main', 'mem_tabs_smem', 'mem_icons',
          'sheet_status', 'sheet_tabs',     # V101SHEET: the Spreadsheet's status bars and tab bars
-         'home_solve',
+         'home_solve', 'home_link', 'home_cas', 'home_notes', 'link_pics', 'home_subj',      # V200SUBJ: the subjects' cells (tools/mksubjects.py)
          'ps_status', 'ps_tabs', 'ps_icons',
-         'geom_icons', 'geom_kinds']   # V110GEOM: Geometry's tool pictures, its measurement kinds   # V101PROBSIM: Prob Sim's status bar, tab bars, activity icons   # V101FIX: HOME's Solve a Question cell (unselected, selected)   # V1APPS2: the Memory app   # KEYS1: SHIFT 0's status icon, SHIFT x10's box   # GT4: Linear Equation
+         'geom_icons', 'geom_kinds']   # V110GEOM: Geometry's tool pictures, its measurement kinds   # V101PROBSIM: Prob Sim's status bar, tab bars, activity icons   # V1APPS2: the Memory app   # KEYS1: SHIFT 0's status icon, SHIFT x10's box   # GT4: Linear Equation
 ROOT = os.path.dirname(HERE)
 
 def rgb565(p):

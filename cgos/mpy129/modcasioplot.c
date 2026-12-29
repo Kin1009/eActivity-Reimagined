@@ -17,7 +17,7 @@ static uint16_t colour_of(mp_obj_t o)
     mp_obj_t *v;
     size_t n;
     mp_obj_get_array(o, &n, &v);
-    if(n != 3) mp_raise_TypeError(MP_ERROR_TEXT("a colour is (red, green, blue)"));
+    if(n != 3) mp_raise_TypeError(MP_ERROR_TEXT(""));
     int r = part(v[0]), g = part(v[1]), b = part(v[2]);
     return ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | ((b & 0xf8) >> 3);
 }
@@ -50,7 +50,7 @@ static mp_obj_t cp_draw_string(size_t n, mp_obj_t const *a)
         qstr q = mp_obj_str_get_qstr(a[4]);
         if(q == MP_QSTR_small) size = 0;
         else if(q == MP_QSTR_large) size = 2;
-        else if(q != MP_QSTR_medium) mp_raise_ValueError(MP_ERROR_TEXT("size: small, medium or large"));
+        else if(q != MP_QSTR_medium) mp_raise_ValueError(MP_ERROR_TEXT(""));
     }
     mpy_draw_text(x, y, s, c, size);
     return mp_const_none;

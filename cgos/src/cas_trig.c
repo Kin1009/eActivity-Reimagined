@@ -136,7 +136,7 @@ static cx exact_root(cx f, int s, double r, cx const *ks, int nk, bool radians, 
     double unit = radians ? M_PI : 1;
     for(int i = 0; i < nk; i++) {
         cx K = ks[i], A = c_arg(K, 0), a, b;
-        linear(A, s, &a, &b);
+        if(!linear(A, s, &a, &b)) continue;     /* V200CRASH: (its memory full after many roots) a and b were never set */
         double vA = cas_eval(cas_subst(A, s, c_flt(r)), NULL), v = F(K, s, r);
         if(!isfinite(v) || fabs(v) > 1e6) continue;     /* UX3: tan at its asymptote (1/tan x = 0): no kernel value */
         /* the kernel's exact value: from the equation in that kernel alone, else by its look */
@@ -621,7 +621,7 @@ static void other_ratios(int fk, cx A, cx v, cx const *x, int n, double H)
         char t[90];
         snprintf(t, sizeof t, H > 4 ? "\x06" "1 = \x06" "0\x9c, %s: %s(\x06" "1) = \x06" "2, %s(\x06" "1) = \x06" "3" : "\x06" "1 = \x06" "0, %s: %s(\x06" "1) = \x06" "2, %s(\x06" "1) = \x06" "3", d < 90 ? "acute" : d < 180 ? "obtuse" : "reflex",
                  fk == F_SIN ? "cos" : "sin", fk == F_TAN ? "cos" : "tan");
-        cas_work_text("", t, (cx[]){ c_flt(round(cas_eval(x[i], NULL) * 100) / 100), A, a, b }, 4);
+        cas_work_text("", t, (cx[]){ c_flt(round(cas_eval(x[i], NULL) * (100 * HALF_UP)) / 100), A, a, b }, 4);
         /* V110MATHS2: "find the exact value of cot" (AQA 7357/2 Jun23 Q8c) */
         cx ct = fk == F_TAN || c_is(si, 0) ? 0 : cas_simplify(c_div(co, si));
         if(ct && !cas_error) cas_work_text("", "cot(\x06" "0) = cos(\x06" "0)\xb9sin(\x06" "0) = \x06" "1", (cx[]){ A, ct }, 2);
@@ -782,6 +782,44 @@ static cx same_fn(cx eq, int s, cx lo, cx hi, cx k0, double const *roots, int nr
     return c_list(out, no);
 }
 
+/* CRITCALCFIX: s outside every sin, cos and tan (sin x = x/2): no value of sin x is behind the roots, so none is said */
+static bool outside_trig(cx a, int s)
+{
+    if(c_type(a) == C_SYM) return c_kind(a) == s;
+    if(c_type(a) == C_FN && (c_kind(a) == F_SIN || c_kind(a) == F_COS || c_kind(a) == F_TAN)) return false;
+    for(int i = 0; i < c_n(a); i++) if(outside_trig(c_arg(a, i), s)) return true;
+    return false;
+}
+static bool mixed_trig(cx f, int s)
+{
+    if(c_type(f) != C_MUL) return cas_has_trig(f, s) && outside_trig(f, s);
+    for(int i = 0; i < c_n(f); i++) if(cas_has_trig(c_arg(f, i), s) && outside_trig(c_arg(f, i), s)) return true;
+    return false;       /* (x sin x = 0: each factor has a method) */
+}
+/* CRITCALCFIX: f = a sin u + b cos u + c = 0 by the R form: its lines, then sin(u+alpha) = -c/R in *K and *val */
+static cx rf_R, rf_in;
+static bool r_method(cx f, int s, cx half, cx *K, cx *val)
+{
+    cx ks[8], c1[2], c2[2];
+    if(kernels(f, s, ks, 0, 8) != 2 || c_cmp(c_arg(ks[0], 0), c_arg(ks[1], 0)) || c_kind(ks[0]) == F_TAN || c_kind(ks[1]) == F_TAN) return false;
+    int e0 = cas_error, nw = cas_work_n();
+    cx u = c_arg(ks[0], 0), sn = c_fn(F_SIN, u), cs = c_fn(F_COS, u);
+    cx g = cas_expand(replace(replace(f, sn, c_sym(TMP)), cs, c_sym(S_K2)));
+    if(cas_error || !c_free_of(g, s) || cas_poly(g, TMP, c1, 1) != 1 || cas_poly(c1[0], S_K2, c2, 1) != 1 || !c_free_of(c1[1], S_K2)) { cas_error = e0; return false; }
+    double a = cas_eval(c1[1], NULL), b = cas_eval(c2[1], NULL), k = cas_eval(c2[0], NULL);
+    if(!isfinite(a) || !isfinite(b) || !isfinite(k) || k == 0) return false;        /* (k = 0: tan u) */
+    cx A = c1[1], B = c2[1], V = c_neg(c2[0]);
+    if(a < 0 && b < 0) { A = c_neg(A); B = c_neg(B); V = c_neg(V); }
+    cx F0 = c_add(c_mul(A, sn), c_mul(B, cs));
+    if(!cas_rform(F0, s, 0, half) || cas_error) { cas_error = e0; cas_work_trim(nw); return false; }
+    while(cas_work_n() > nw && (!strncmp(cas_work_label(cas_work_n() - 1), "Max R", 5) || !strncmp(cas_work_label(cas_work_n() - 1), "Min -R", 6))) cas_work_trim(cas_work_n() - 1);
+    *K = c_fn(cas_rform_used <= 2 ? F_SIN : F_COS, rf_in);
+    *val = cas_simplify(c_div(V, rf_R));
+    if(cas_error) { cas_error = e0; cas_work_trim(nw); return false; }
+    cas_work_text("So", "\x06" "0\x06" "1 = \x06" "2", (cx[]){ rf_R, *K, V }, 3);
+    return true;
+}
+
 cx cas_trigsolve(cx eq, int s, cx lo, cx hi, cx half)
 {
     cx f = eq;
@@ -805,12 +843,12 @@ cx cas_trigsolve(cx eq, int s, cx lo, cx hi, cx half)
     #define ADD(x) do { double x_ = (x); bool d_ = false; for(int i_ = 0; i_ < nr; i_++) if(fabs(roots[i_] - x_) < h) d_ = true; \
                         if(!d_ && nr < MAXR) roots[nr++] = x_; } while(0)
     double scale_f = 0;
-    for(int i = 0; i <= STEPS; i++) { double v = F(f, s, a + i * h); if(seen) seen[i] = v; if(isfinite(v)) scale_f += fmin(fabs(v), 100); }
+    for(int i = 0; i <= STEPS && (i & 15 || !cas_stopped()); i++) { double v = F(f, s, a + i * h); if(seen) seen[i] = v; if(isfinite(v)) scale_f += fmin(fabs(v), 100); }
     scale_f /= STEPS + 1;                          /* typical size (asymptotes capped) */
     double tiny = 1e-9 * (1 + scale_f);
     if(isfinite(pv) && fabs(pv) < tiny) ADD(a);
     double ppv = NAN;
-    for(int i = 1; i <= STEPS; i++) {
+    for(int i = 1; i <= STEPS && (i & 15 || !cas_stopped()); i++) {
         double x = (i == STEPS) ? b : a + i * h, v = seen && i < STEPS ? seen[i] : F(f, s, x);
         if(isfinite(v) && isfinite(pv) && ((pv < 0 && v > 0) || (pv > 0 && v < 0))) {
             double l = px, r = x, lv = pv;
@@ -837,12 +875,25 @@ cx cas_trigsolve(cx eq, int s, cx lo, cx hi, cx half)
         ppv = pv; px = x; pv = v;
     }
     free(seen);
+    if(cas_stopped()) { cas_error = CAS_MEMORY; return 0; }     /* V200STOP */
     /* sort */
     for(int i = 1; i < nr; i++) { double t = roots[i]; int j = i; while(j > 0 && roots[j - 1] > t) { roots[j] = roots[j - 1]; j--; } roots[j] = t; }
     cx ks[8];
     int nk = kernels(f, s, ks, 0, 8);
     {
         cas_work("Every root in", c_rel(R_LE, c_rel(R_LE, lo, c_sym(s)), hi));
+    }
+    bool const mixed = mixed_trig(f0, s);
+    if(!mixed && c_type(f0) == C_MUL && outside_trig(f0, s)) {      /* x sin x = 0 */
+        cas_work("A product is 0 when one of its factors is 0", 0);
+        for(int i = 0; i < c_n(f0); i++) {
+            cx t = c_arg(f0, i), v[8];
+            int nv = 0;
+            if(c_free_of(t, s) || cas_has_trig(t, s)) continue;
+            for(int j = 0; j < nr && nv < 8; j++) if(fabs(F(t, s, roots[j])) < 1e-7) { cx x = exact_value(roots[j]); v[nv++] = x ? x : c_flt(roots[j]); }
+            cas_work_text("", nv ? "\x06" "0 = 0:" : "\x06" "0 = 0: none in the range", &t, 1);
+            if(nv) work_values("", c_sym(s), v, nv);
+        }
     }
     /* UX4: the method as written: the identity, the equation in one function (or factorised), its roots */
     cx top = 0, fac = 0, tops[MAXFAC], Ks[MAXFAC], fx = f;
@@ -859,14 +910,15 @@ cx cas_trigsolve(cx eq, int s, cx lo, cx hi, cx half)
         cas_error = 0;
     }
     int w9 = cas_work_n();
-    bool how = one_function(f0, s, &top, &fac, tops, Ks, &nfac, &id);
+    bool how = !mixed && one_function(f0, s, &top, &fac, tops, Ks, &nfac, &id);
     if(!how) {                                      /* (what it built goes: "The expression is too large to work on") */
         cas_error = 0;
         cas_work_trim(w9);
         cas_keep(mark, NULL, 0);
-        if((two = same_fn(eq, s, lo, hi, k0, roots, nr, tiny))) return two;
+        if(!mixed && (two = same_fn(eq, s, lo, hi, k0, roots, nr, tiny))) return two;
         cas_error = 0;
         cas_work_trim(w9);
+        if(!mixed && r_method(f0, s, half, &pk[0], &pval[0])) np = 1;
     }
     if(how) {
         if(id && id_ref) cas_work_text(id, "\x06" "0", &id_ref, 1);
@@ -965,6 +1017,7 @@ cx cas_trigsolve(cx eq, int s, cx lo, cx hi, cx half)
             if(!isfinite(bv) || !isfinite(av) || av == 0) continue;
             double A1 = av * lv + b0, A2 = av * hv + b0;
             if(A1 > A2) { double t = A1; A1 = A2; A2 = t; }
+            if((A2 - A1) / per > 4 * MAXR) continue;    /* V200CRASH: 0 to 99999999999 went through every turn: a freeze */
             double c2[2] = { bv, fk == F_SIN ? H - bv : -bv };
             cx inr[MAXR], rj[MAXR], why = 0;
             int ni = 0, nj = 0, wr = 0;
@@ -974,6 +1027,7 @@ cx cas_trigsolve(cx eq, int s, cx lo, cx hi, cx half)
                     cx m = 0;
                     int mo = -1;
                     for(int o = 0; o < no && !m; o++) if(fabs(cas_eval(out[o], NULL) - x) < 1e-6 * (1 + fabs(x))) m = out[o], mo = o;
+                    if(m && c_type(m) == C_FLT) out[mo] = m = c_flt(x);        /* CRITCALCFIX: a touching root is only found to 8 figures */
                     if(m && !c_has_float(m) && c_type(m) != C_NUM) {
                         /* V101WORK: from the principal value exactly, when that is shorter (\xe6\x4f/4, not acos(1/(2+\x86 2)+..)) */
                         int e1 = cas_error;
@@ -1024,6 +1078,8 @@ cx cas_trigsolve(cx eq, int s, cx lo, cx hi, cx half)
         }
         return c_list(out, no);
     }
+    if(mixed) nlogged = 0;
+    if(!nlogged && no) cas_work("No exact method: found numerically", 0);
     /* UX4: each value: its principal value, the values in the range */
     for(int j = 0; j < nlogged; j++) {
         int fk = c_kind(logged[j][0]), row = fk == F_SIN ? 0 : fk == F_COS ? 1 : 2;
@@ -1037,6 +1093,12 @@ cx cas_trigsolve(cx eq, int s, cx lo, cx hi, cx half)
         cx a, b;
         if(ni && linear(A, s, &a, &b)) angle_steps(A, s, a, b, lo, hi, in, ni, in, ni);
         else if(ni) work_values("In the range:", c_sym(s), in, ni);
+    }
+    if(nlogged) {                       /* a root that none of those values gives */
+        cx rest[MAXR];
+        int n = 0;
+        for(int i = 0; i < no; i++) if(from[i] < 0 && !(c_type(f0) == C_MUL && c_n(f0) && outside_trig(f0, s))) rest[n++] = out[i];
+        if(n) work_values("Found numerically:", c_sym(s), rest, n);
     }
     for(int i = 0; i < nrej; i++) undefined_at(f0, s, rej[i], k0);     /* the rejected, each with its reason */
     return c_list(out, no);
@@ -1159,6 +1221,8 @@ cx cas_rform(cx f, int s, int form, cx half)
     cx inner = c_is(alpha, 0) ? A_ : plus ? c_add(A_, alpha) : c_sub(A_, alpha);
     cx res = c_mul(R, c_fn(fn, inner));
     if(negR) res = c_neg(res);
+    rf_R = negR ? c_neg(R) : R;             /* (r_method: a decimal for tan^-1(4/3)) */
+    rf_in = c_type(alpha) != C_FN ? inner : plus ? c_add(A_, c_flt(av)) : c_sub(A_, c_flt(av));
     if(konst) {
         cas_work("The constant stays:", K0);
         cas_work("The rest:", cas_simplify(c_sub(f, K0)));

@@ -10,9 +10,16 @@ export CG_CODEMAP_TEST=1
 stage=$root/build-cmtest
 mkdir -p "$stage/cgos"
 rsync -a --delete --exclude build-cg/ --exclude '*.g3a' "$root/lib/" "$stage/lib/"
-for d in src assets tools mpy mpy129; do rsync -a --delete "$root/cgos/$d/" "$stage/cgos/$d/"; done
-cp "$root/cgos/CMakeLists.txt" "$stage/cgos/"
+for d in src assets tools giac mpy mpy129; do rsync -a --delete "$root/cgos/$d/" "$stage/cgos/$d/"; done
+cp "$root/cgos/CMakeLists.txt" "$root/cgos/parts-info.json" "$stage/cgos/"
 cp "$root/build.sh" "$stage/"
-"$stage/build.sh" cgos
+mkdir -p "$stage/tools"
+cp "$root/tools/selftest-sums.py" "$stage/tools/"
+python3 "$root/tools/selftest-sums.py" cgos "$stage/selftest_sums.h"       # (V200SELFTEST: the same source, the same checksums)
+export CG_SELFTEST_SUMS=$stage/selftest_sums.h
+CG_NO_GIAC=1 "$stage/build.sh" cgos      # (giac's file is the same for every build)
 cp "$stage/cgos/CGOS.g3a" "$root/cgos/CGOS-cmtest.g3a"
+mkdir -p "$root/cgos/parts-cmtest"
+rm -f "$root"/cgos/parts-cmtest/* "$root"/cgos/parts-cmtest/.*.CGP
+cp "$stage"/cgos/.*.CGP "$root/cgos/parts-cmtest/"
 ls -la "$root/cgos/CGOS-cmtest.g3a"

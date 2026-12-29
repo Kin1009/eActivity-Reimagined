@@ -7,85 +7,143 @@
 
 //--- Text ------------------------------------------------------------------------
 
+static int low(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+
 int cudb_char_len(char const *s)
 {
     uint8_t c = (uint8_t)s[0];
-    return (c == 0x7f || (c >= 0xe5 && c <= 0xe7)) && s[1] ? 2 : 1;
+    return (c == 0x7f || (c >= 0xe5 && c <= 0xe9)) && s[1] ? 2 : 1;     /* (E8, E9: ours, osfont.c) */
+}
+void cudb_chop(char *s)
+{
+    int last = 0;
+    for(int i = 0; s[i]; i += cudb_char_len(s + i)) last = i;
+    s[last] = 0;
 }
 
-/* a code point -> Casio's character (1 to 3 bytes in out), 0 if the fonts lack it */
-static int casio_of(uint32_t u, char *out)
+/* V200CHARS: every character people write (docs/cudb.md, "Text"). The tables: tools/mkchars.py */
+#include "chars_map.h"
+#define BOX '\xd8'                      /* Casio's empty box: a character nobody has a picture of */
+#define NONE 0xfffd
+
+/* the row of a table, sorted by its first uint16_t, that is the last at or before u */
+static int row_of(void const *t, int n, int size, uint32_t u)
 {
-    static struct { uint16_t u; uint16_t c; } const map[] = {
-        { 0xb0, 0x8c },  { 0xd7, 0xa9 },  { 0xf7, 0xb9 },          /* ° × ÷ */
-        { 0x3c0, 0xe64f }, { 0x3b8, 0xe647 },                       /* π θ */
-        { 0xb2, 0xe5c2 }, { 0xb3, 0xe5c3 },                         /* ² ³ */
-        { 0x2264, 0x10 }, { 0x2265, 0x12 }, { 0x2260, 0x11 }, { 0x2248, 0xe6b1 },   /* ≤ ≥ ≠ ≈ */
-        /* V110AUDITUI: what maths notes have (a page on roots showed "?3") */
-        { 0x221a, 0x86 }, { 0x222b, 0xe6bb }, { 0x2192, 0xe691 }, { 0x3a3, 0xe551 }, { 0x2211, 0xe551 },   /* √ ∫ → Σ ∑ */
-        { 0x394, 0xe543 }, { 0x2206, 0xe543 }, { 0x221e, 0x7f53 },  /* Δ ∆ ∞ */
-        { 0x3b1, 0xe640 }, { 0x3b2, 0xe641 }, { 0x3b3, 0xe642 }, { 0x3b4, 0xe643 }, { 0x3b5, 0xe644 }, { 0x3bb, 0xe64a },   /* α β γ δ ε λ */
-        { 0x3bc, 0xe64b }, { 0xb5, 0xe64b }, { 0x3c1, 0xe650 }, { 0x3c3, 0xe651 }, { 0x3c6, 0xe655 }, { 0x3c9, 0xe658 },   /* μ µ ρ σ φ ω */
-    };
-    if(u >= 32 && u < 127) { out[0] = (char)u; return 1; }
-    /* V1INST: what Word and Notepad put in ordinary text, as the nearest ASCII (the fonts have none of it) */
-    static struct { uint16_t u; char s[4]; } const plain[] = {
-        { 0xa0, " " }, { 0x2009, " " }, { 0x202f, " " },                                  /* no-break and thin spaces */
-        { 0x2010, "-" }, { 0x2011, "-" }, { 0x2012, "-" }, { 0x2013, "-" }, { 0x2014, "-" }, { 0x2015, "-" },
-        { 0x2212, "-" },                                                                  /* dashes, the minus sign */
-        { 0x2018, "'" }, { 0x2019, "'" }, { 0x201a, "'" }, { 0x201b, "'" }, { 0x2032, "'" }, /* single quotes, prime */
-        { 0x201c, "\"" }, { 0x201d, "\"" }, { 0x201e, "\"" }, { 0x201f, "\"" }, { 0x2033, "\"" },
-        { 0xab, "\"" }, { 0xbb, "\"" },                                                    /* double quotes */
-        { 0x2026, "..." }, { 0x2022, "*" }, { 0xb7, "*" },                                 /* ellipsis, bullets */
-    };
-    for(unsigned i = 0; i < sizeof plain / sizeof *plain; i++) if(plain[i].u == u) {
-        int k = (int)strlen(plain[i].s);
-        memcpy(out, plain[i].s, k);
-        return k;
+    int a = 0, b = n - 1;
+    while(a < b) {
+        int m = (a + b + 1) / 2;
+        uint16_t v;
+        memcpy(&v, (char const *)t + m * size, 2);
+        if(v <= u) a = m; else b = m - 1;
     }
-    for(unsigned i = 0; i < sizeof map / sizeof *map; i++) if(map[i].u == u) {
-        if(map[i].c > 0xff) { out[0] = (char)(map[i].c >> 8); out[1] = (char)map[i].c; return 2; }
-        out[0] = (char)map[i].c;
-        return 1;
-    }
-    /* Latin letters with accents: the letter */
-    static char const lat[] = "AAAAAAACEEEEIIIIDNOOOOO*OUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
-    if(u >= 0xc0 && u <= 0xff && lat[u - 0xc0] != '*' && lat[u - 0xc0] != '/') { out[0] = lat[u - 0xc0]; return 1; }
+    return a;
+}
+#define ROW(t, u) row_of(t, (int)(sizeof t / sizeof *t), sizeof *t, u)
+
+/* the character at s (n bytes left): its code point, *len its bytes. A byte that is no UTF-8 is read as Windows-1252, what
+   Excel and old Notepad write; a character cut off at the end is NONE */
+static uint32_t decode(char const *t, int n, int *len)
+{
+    uint8_t const *s = (uint8_t const *)t;
+    static uint16_t const win[32] = { 0x20ac, NONE, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, NONE, 0x17d, NONE,
+        NONE, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, NONE, 0x17e, 0x178 };
+    uint8_t c = s[0];
+    *len = 1;
+    if(c < 0x80) return c;
+    int k = c >= 0xf5 ? 0 : c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc2 ? 2 : 0, i = 1;
+    uint32_t u = c & (0x7f >> k);
+    while(i < k && i < n && (s[i] & 0xc0) == 0x80) u = u << 6 | (s[i++] & 0x3f);
+    if(k && i == n && i > 1 && i < k) { *len = i; return NONE; }
+    if(!k || i < k || (k == 3 && u < 0x800) || (k == 4 && (u < 0x10000 || u > 0x10ffff)) || (u >= 0xd800 && u < 0xe000))
+        return c < 0xa0 ? win[c - 0x80] : c;
+    *len = k;
+    return u;
+}
+
+/* an accent or a sign with no width of its own: it belongs to the character before it */
+static bool is_mark(uint32_t u)
+{
+    if(u < 0x300) return u == 0xad;
+    if(u > 0xffff) return u >= 0xe0001 && u <= 0xe01ef;
+    int r = ROW(char_marks, u);
+    return u >= char_marks[r].u && u - char_marks[r].u <= char_marks[r].more;
+}
+static uint32_t joined(uint32_t a, uint32_t m)
+{
+    if(a > 0xffff || m < 0x300 || m > 0x36f) return 0;
+    int r = ROW(char_join, a);
+    for(; r >= 0 && char_join[r].a == a; r--) if(char_join[r].m == m) return char_join[r].u;
     return 0;
 }
 
-/* one UTF-8 character at s (n bytes left): its code point, *len its bytes; -1 if broken (len 1) */
-static int32_t utf8(uint8_t const *s, int n, int *len)
+/* a code point as Casio's characters (1 to 3 bytes in out) */
+static int casio_of(uint32_t u, char *out)
 {
-    *len = 1;
-    uint8_t c = s[0];
-    if(c < 0x80) return c;
-    int k = c >= 0xf0 && c < 0xf5 ? 4 : c >= 0xe0 ? 3 : c >= 0xc2 && c < 0xe0 ? 2 : 0;
-    if(c >= 0xf5) k = 0;
-    if(!k || k > n) return -1;
-    uint32_t u = c & (0x7f >> k);
-    for(int i = 1; i < k; i++) {
-        if((s[i] & 0xc0) != 0x80) return -1;
-        u = u << 6 | (s[i] & 0x3f);
+    if(u >= 32 && u < 127) { out[0] = (char)u; return 1; }
+    if(u >= 0xff01 && u <= 0xff5e) { out[0] = (char)(u - 0xfee0); return 1; }       /* (full width ASCII) */
+    if(u >= 0x1d400 && u < 0x1d6a4) { u = (u - 0x1d400) % 52; out[0] = (char)(u < 26 ? 'A' + u : 'a' + u - 26); return 1; }    /* (Word's equations: bold and italic letters) */
+    if(u >= 0x1d6a8 && u < 0x1d7ca) {
+        u = (u - 0x1d6a8) % 58;
+        u = u < 25 ? 0x391 + u : u == 25 ? 0x2207 : u < 51 ? 0x3b1 + u - 26 : (uint16_t const[]){ 0x2202, 0x3b5, 0x3b8, 0x3ba, 0x3c6, 0x3c1, 0x3c0 }[u - 51];
+        if(u == 0x3a2) u = 0x398;
     }
-    if((k == 3 && u < 0x800) || (k == 4 && (u < 0x10000 || u > 0x10ffff)) || (u >= 0xd800 && u < 0xe000)) return -1;
-    *len = k;
-    return (int32_t)u;
+    if(u >= 0x1d7ce && u < 0x1d800) { out[0] = (char)('0' + (u - 0x1d7ce) % 10); return 1; }
+    int r = ROW(char_map, u), c = char_map[r].c;
+    if(char_map[r].u != u) { out[0] = BOX; return 1; }
+    if(c >= 0xf000) { int k = (int)strlen(char_text[c - 0xf000]); memcpy(out, char_text[c - 0xf000], k); return k; }
+    if(c > 0xff) { out[0] = (char)(c >> 8); out[1] = (char)c; return 2; }
+    out[0] = (char)c;
+    return 1;
 }
 
+int cudb_next(char const *s, int n, char out[4], int *k)
+{
+    uint8_t c = (uint8_t)s[0];
+    *k = 1;
+    out[0] = (char)c;
+    if(c < 0x80 && (n < 2 || (uint8_t)s[1] < 0x80 || c < 32)) {
+        if(c < 32 || c == 127) out[0] = BOX;
+        return 1;
+    }
+    int at, len;
+    uint32_t u = decode(s, n, &at), first = u;
+    bool flag = u >= 0x1f1e6 && u <= 0x1f1ff;
+    while(at < n && (uint8_t)s[at] >= 0x80) {
+        uint32_t v = decode(s + at, n - at, &len), w;
+        if((w = joined(u, v)) != 0) u = w;
+        else if(is_mark(v)) {
+            if(v == 0x200d && first >= 0x2190 && at + len < n) {        /* (emoji joined into one) */
+                int more;
+                if(decode(s + at + len, n - at - len, &more) >= 0x2190) len += more;
+            }
+        }
+        else if(v >= 0x1f3fb && v <= 0x1f3ff && first >= 0x2190) ;      /* (its colour) */
+        else if(flag && v >= 0x1f1e6 && v <= 0x1f1ff) flag = false;     /* (two letters: a flag) */
+        else break;
+        at += len;
+    }
+    /* (1 to 4 are ours, for a letter with a line over it: nobody's text has them) */
+    *k = is_mark(first) ? 0 : first < 32 || first == 127 ? (out[0] = BOX, 1) : casio_of(u, out);
+    return at;
+}
+
+__attribute__((optimize("O2")))
 int cudb_text(char const *s, int n, char *out, int size)
 {
     int i = 0, o = 0;
     if(size <= 0) return 0;
     if(n >= 3 && !memcmp(s, "\xef\xbb\xbf", 3)) i = 3;
     while(i < n) {
-        int len;
-        int32_t u = utf8((uint8_t const *)s + i, n - i, &len);
         char c[4];
-        int k;
-        if(u == '\t') { if(o + 4 >= size) break; memcpy(out + o, "    ", 4); o += 4; i += len; continue; }
-        k = u < 0 ? 0 : casio_of((uint32_t)u, c);
-        if(!k) { c[0] = '?'; k = 1; }
+        int k, len;
+        uint8_t const a = (uint8_t)s[i];
+        if(a >= 32 && a < 127 && (i + 1 >= n || (uint8_t)s[i + 1] < 0x80)) {        /* V103PERF: as cudb_next has it: nearly all of a text */
+            if(o + 1 >= size) break;
+            out[o++] = (char)a; i++;
+            continue;
+        }
+        if(s[i] == '\t') { if(o + 4 >= size) break; memcpy(out + o, "    ", 4); o += 4; i++; continue; }
+        len = cudb_next(s + i, n - i, c, &k);
         if(o + k >= size) break;
         memcpy(out + o, c, k);
         o += k;
@@ -95,17 +153,45 @@ int cudb_text(char const *s, int n, char *out, int size)
     return i;
 }
 
-static int low(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
-
-bool cudb_match(char const *title, char const *what)
+/* a Casio character as a search has it, "" for what is not looked for; NULL: as it is */
+static char const *said(char const *c)
 {
-    if(!what[0]) return true;
-    for(char const *t = title; *t; t += cudb_char_len(t)) {
-        char const *a = t, *b = what;
-        while(*a && *b && low((uint8_t)*a) == low((uint8_t)*b)) a++, b++;
-        if(!*b) return true;
+    uint32_t code = cudb_char_len(c) == 2 ? (uint32_t)(uint8_t)c[0] << 8 | (uint8_t)c[1] : (uint8_t)c[0];
+    if(code < 0x80) return NULL;
+    int r = ROW(char_said, code);
+    return char_said[r].c == code ? char_words + char_said[r].at : NULL;
+}
+void cudb_plain(char const *s, char *out, int size)
+{
+    int o = 0;
+    for(int k; *s; s += k) {
+        k = cudb_char_len(s);
+        char const *w = said(s);
+        int n = w ? (int)strlen(w) : k;
+        if(o + n >= size) break;
+        memcpy(out + o, w ? w : s, n);
+        o += n;
     }
-    return false;
+    out[o] = 0;
+}
+bool cudb_here(char const *s, int n, char const *word)
+{
+    while(*word) {
+        char c[4];
+        int k;
+        if(n <= 0 || *s == '\n') return false;
+        int len = cudb_next(s, n, c, &k);
+        for(int i = 0; i < k; i += cudb_char_len(c + i)) {
+            c[k] = 0;
+            char const *w = said(c + i);
+            if(!w) { if(low((uint8_t)c[i]) != low((uint8_t)*word)) return false; word++; }
+            else for(; *w && *word; w++, word++) if(*w != low((uint8_t)*word)) return false;
+            if(!*word) return true;
+        }
+        s += len;
+        n -= len;
+    }
+    return true;
 }
 
 //--- The index ---------------------------------------------------------------------
@@ -188,16 +274,15 @@ int cudb_index_parse(char const *b, int n, cudb_entry_t *out, int max)
         int used = 0, chars = 0, tn = te - ts, o = 0;
         if(tn >= 3 && !memcmp(b + ts, "\xef\xbb\xbf", 3)) used = 3;
         while(used < tn && chars < CUDB_TITLE) {
-            int len;
-            char one[8];
-            utf8((uint8_t const *)b + ts + used, tn - used, &len);
-            cudb_text(b + ts + used, len, one, sizeof one);
-            int k = (int)strlen(one);
+            int len = 1, k = 4;
+            char one[4];
+            if(b[ts + used] == '\t') memcpy(one, "    ", 4);
+            else len = cudb_next(b + ts + used, tn - used, one, &k);
             if(o + k >= (int)sizeof x->title) break;
             memcpy(x->title + o, one, k);
             o += k;
             used += len;
-            chars++;
+            chars += k > 0;
         }
         x->title[o] = 0;
         if(!o) continue;
@@ -328,6 +413,17 @@ static int field_end(char const *b, int n, int i, char sep, bool *quoted)
     return i;
 }
 
+static char csv_sep(char const *b, int n, int at)
+{
+    int s, e;
+    line_at(b, n, at, &s, &e);
+    bool comma = false, semi = memchr(b + s, ';', e - s) != NULL;
+    for(int i = s; i < e; i++)
+        if(b[i] == ',' && !(i > s && i + 1 < e && b[i - 1] >= '0' && b[i - 1] <= '9' && b[i + 1] >= '0' && b[i + 1] <= '9'))
+            comma = true;
+    return !comma && semi ? ';' : ',';
+}
+
 bool cudb_csv_scan(char const *b, int n, cudb_csv_t *t)
 {
     memset(t, 0, sizeof *t);
@@ -338,12 +434,7 @@ bool cudb_csv_scan(char const *b, int n, cudb_csv_t *t)
        between digits, a decimal comma: Casio's CSV Format Semi-Colon with Decimal Separator Comma
        writes "1;2,5") */
     int s, e;
-    line_at(b, n, at, &s, &e);
-    bool comma = false, semi = memchr(b + s, ';', e - s) != NULL;
-    for(int i = s; i < e; i++)
-        if(b[i] == ',' && !(i > s && i + 1 < e && b[i - 1] >= '0' && b[i - 1] <= '9' && b[i + 1] >= '0' && b[i + 1] <= '9'))
-            comma = true;
-    t->sep = !comma && semi ? ';' : ',';
+    t->sep = csv_sep(b, n, at);
     t->dcomma = t->sep == ';';
     t->row = malloc(sizeof *t->row * (CUDB_ROWS + 1));
     if(!t->row) return false;
@@ -460,6 +551,357 @@ bool cudb_cell_number(cudb_csv_t const *t, char const *s, double *v)
     for(; s[i] && i < 63; i++) tmp[i] = s[i] == ',' ? '.' : s[i];
     tmp[i] = 0;
     return cudb_number(tmp, v);
+}
+
+//--- V200NOTEFIND: words in titles and in the files ----------------------------------------
+
+/* The character at s (n bytes left) as it is shown: its Casio bytes in c, *k of them (0: a mark that is not shown), the
+   bytes it takes returned. how: Casio's text, a file's as it is, a note's (** is bold), a sheet's ($ round its maths too),
+   a table's (a cell's end is '\n' here: it is in no word) */
+enum { H_CASIO, H_PLAIN, H_NOTE, H_SHEET, H_TABLE };
+typedef struct { uint8_t how; char sep; bool quoted; } walk_t;
+static int walk(walk_t *w, char const *s, int n, char c[4], int *k)
+{
+    uint8_t u = (uint8_t)s[0];
+    *k = 1;
+    c[0] = (char)u;
+    if(w->how == H_CASIO) {
+        if(cudb_char_len(s) == 2 && n > 1) { c[1] = s[1]; *k = 2; }
+        return *k;
+    }
+    if(u >= 0x80) {
+        return cudb_next(s, n, c, k);
+    }
+    if(u < 32) { c[0] = u == '\t' ? ' ' : BOX; return 1; }
+    if(w->how == H_TABLE) {
+        if(u == '"') { w->quoted = !w->quoted; *k = 0; }
+        else if(u == (uint8_t)w->sep && !w->quoted) c[0] = '\n';
+        else if(n > 1 && (uint8_t)s[1] >= 0x80) return cudb_next(s, n, c, k);
+        return 1;
+    }
+    if(w->how >= H_NOTE) {
+        if(u == '*' && n > 1 && s[1] == '*') { *k = 0; return 2; }
+        if(u == '\\' && n > 1 && (s[1] == '$' || s[1] == '*')) { c[0] = s[1]; return 2; }
+        if(u == '$' && w->how == H_SHEET) { *k = 0; return 1; }
+    }
+    if(n > 1 && (uint8_t)s[1] >= 0x80) return cudb_next(s, n, c, k);       /* (an accent may follow) */
+    return 1;
+}
+
+/* a shown character (or the few that stand for it) as it is compared: 0 to 8 bytes in o. A second byte has its high bit set,
+   so it is never a letter */
+static int folded(char c[4], int k, char o[8])
+{
+    int n = 0;
+    c[k] = 0;
+    for(int i = 0, l; i < k; i += l) {
+        l = cudb_char_len(c + i);
+        uint8_t a = (uint8_t)c[i];
+        char const *w = said(c + i);
+        if(w) while(*w && n < 8) { o[n] = *w++; if(n++ && (uint8_t)o[n - 2] >= 0x80) o[n - 1] |= (char)0x80; }
+        else if(a == '\'') continue;
+        else if(n + l <= 8) {
+            o[n++] = a == '-' || a == '_' ? ' ' : (char)low(a);
+            if(l == 2) o[n++] = (char)((uint8_t)c[i + 1] | 0x80);
+        }
+    }
+    return n;
+}
+
+/* s[0..n) folded into out, one space for several; from[i]: where byte i comes from, from[length]: n */
+static int fold(walk_t *w, char const *s, int n, char *out, uint16_t *from, int size)
+{
+    int o = 0, i = 0;
+    while(i < n && o + 9 < size) {
+        uint8_t u = (uint8_t)s[i];
+        if((u >= 'a' && u <= 'z') || (u >= '0' && u <= '9')) { from[o] = (uint16_t)i++; out[o++] = (char)u; continue; }
+        char c[4], f[8];
+        int k, used = walk(w, s + i, n - i, c, &k);
+        int m = k ? folded(c, k, f) : 0;
+        if(m == 1 && f[0] == ' ' && o && out[o - 1] == ' ') m = 0;
+        for(int j = 0; j < m; j++) { from[o] = (uint16_t)i; out[o++] = f[j]; }
+        i += used;
+    }
+    from[o] = (uint16_t)i;
+    out[o] = 0;
+    return o;
+}
+
+static bool word_byte(char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (uint8_t)c >= 0x80; }
+
+/* w[0..m) in h[0..n) from i on, or -1 */
+static int where(char const *h, int n, int i, char const *w, int m)
+{
+    for(; i + m <= n; i++) {
+        if(h[i] != w[0]) continue;
+        int k = 1;
+        while(k < m && h[i + k] == w[k]) k++;
+        if(k == m) return i;
+    }
+    return -1;
+}
+/* ... the first that starts a word, or if none does, the first */
+static int best_where(char const *h, int n, char const *w, int m, bool *starts)
+{
+    int first = -1;
+    *starts = false;
+    for(int i = 0; (i = where(h, n, i, w, m)) >= 0; i++) {
+        if(!i || !word_byte(h[i - 1])) { *starts = true; return i; }
+        if(first < 0) first = i;
+    }
+    return first;
+}
+
+bool cudb_query(char const *what, cudb_query_t *q)
+{
+    uint16_t from[2 * CUDB_WHAT];
+    memset(q, 0, sizeof *q);
+    int n = fold(&(walk_t){ .how = H_CASIO }, what, (int)strlen(what), q->s, from, sizeof q->s), i = 0;
+    while(n && q->s[n - 1] == ' ') n--;
+    if(n && q->s[0] == ' ') { n--; memmove(q->s, q->s + 1, n); }
+    q->s[n] = 0;
+    q->len = n;
+    while(i < n && q->n < 32) {
+        int e = i;
+        while(e < n && q->s[e] != ' ') e++;
+        q->at[q->n] = (uint8_t)i;
+        q->wlen[q->n++] = (uint8_t)(e - i);
+        i = e + 1;
+    }
+    return q->n > 0;
+}
+uint32_t cudb_all(cudb_query_t const *q) { return q->n >= 32 ? 0xffffffffu : (1u << q->n) - 1; }
+
+uint32_t cudb_has(char const *title, cudb_query_t const *q)
+{
+    char f[256];
+    uint16_t from[256];
+    int n = fold(&(walk_t){ .how = H_CASIO }, title, (int)strlen(title), f, from, sizeof f);
+    uint32_t has = 0;
+    for(int i = 0; i < q->n; i++) if(where(f, n, 0, q->s + q->at[i], q->wlen[i]) >= 0) has |= 1u << i;
+    return has;
+}
+bool cudb_match(char const *title, char const *what)
+{
+    cudb_query_t q;
+    return !cudb_query(what, &q) || cudb_has(title, &q) == cudb_all(&q);
+}
+
+/* the next match in a folded text from i on: the words together (phrase) or any of them; its first byte and *m, its length */
+static int next_match(char const *f, int n, int i, cudb_query_t const *q, bool phrase, int *m)
+{
+    if(phrase) { *m = q->len; return where(f, n, i, q->s, q->len); }
+    int best = -1;
+    for(int w = 0; w < q->n; w++) {
+        int k = where(f, n, i, q->s + q->at[w], q->wlen[w]);
+        if(k >= 0 && (best < 0 || k < best || (k == best && q->wlen[w] > *m))) { best = k; *m = q->wlen[w]; }
+    }
+    return best;
+}
+/* where the source of folded byte i - 1 ends */
+static int source_end(uint16_t const *from, int n, int i)
+{
+    int s = from[i - 1];
+    while(i < n && from[i] == s) i++;
+    return from[i];
+}
+
+int cudb_mark(char const *t, int i, cudb_query_t const *q, int *end)
+{
+    char f[280];
+    uint16_t from[280];
+    int n = fold(&(walk_t){ .how = H_CASIO }, t, (int)strlen(t), f, from, sizeof f), k = 0, m = 0;
+    while(k < n && from[k] < i) k++;
+    bool phrase = q->n > 1 && where(f, n, 0, q->s, q->len) >= 0;
+    k = next_match(f, n, k, q, phrase, &m);
+    if(k < 0) return -1;
+    *end = source_end(from, n, k + m);
+    return from[k];
+}
+
+/* The end of the piece of a line that starts at i: the line's end, or after PIECE bytes a space, so no word is cut; *next:
+   where the next piece starts (a word longer than all that: a little before, so a match over the cut is found) */
+#define PIECE 512
+static int piece_end(char const *b, int n, int i, int *next)
+{
+    int e = i;
+    while(e < n && e - i < PIECE && b[e] != '\n' && b[e] != '\r') e++;
+    *next = e;
+    if(e >= n || b[e] == '\n' || b[e] == '\r') return e;
+    int k = e;
+    while(k > i + PIECE / 2 && b[k] != ' ') k--;
+    if(b[k] == ' ') return *next = k;
+    while(e > i + PIECE / 2 && ((uint8_t)b[e] & 0xc0) == 0x80) e--;
+    k = e - CUDB_WHAT;
+    while(((uint8_t)b[k] & 0xc0) == 0x80 && k < e) k++;
+    *next = k;
+    return e;
+}
+
+static int how_of(int type) { return type == CT_SHEET ? H_SHEET : type == CT_TABLE ? H_TABLE : H_NOTE; }
+
+/* the line s[0..n) as the list shows it, the match at byte m in view */
+static void line_shown(walk_t w, char const *s, int n, int m, char out[CUDB_LINE])
+{
+    int i = 0, o = 0, k;
+    if(m - i > 24) {
+        i = m - 18;
+        while(i < m && s[i - 1] != ' ' && s[i - 1] != w.sep) i++;
+        if(w.how == H_TABLE) for(int j = 0; j < i; j++) if(s[j] == '"') w.quoted = !w.quoted;
+        memcpy(out, "\xe5\x94", 2);         /* the OS's three dots */
+        o = 2;
+    }
+    while(i < n && ((uint8_t)s[i] & 0xc0) == 0x80) i++;
+    while(i < n && s[i] == ' ') i++;
+    while(i < n && o < CUDB_LINE - 4) {
+        char c[4];
+        i += walk(&w, s + i, n - i, c, &k);
+        if(k && c[0] == '\n') { c[0] = ','; c[1] = ' '; k = 2; }
+        if(k == 1 && c[0] == ' ' && o && out[o - 1] == ' ') continue;
+        memcpy(out + o, c, k);
+        o += k;
+    }
+    out[o] = 0;
+}
+
+int cudb_scan(cudb_scan_t *s, int type, cudb_query_t const *q, uint32_t have, int32_t *at, char line[CUDB_LINE])
+{
+    int const most = type == CT_TABLE ? CUDB_CSV_MAX : CUDB_NOTE_MAX, cap = sizeof s->buf;
+    int const perfect = 64 * q->n + 32 * (q->n > 1) + (q->n > 31 ? 31 : q->n);
+    int base = 0, n = 0, i = 0, best = 0, rows = 0;
+    bool end = false, new_line = true;
+    uint32_t all = cudb_all(q);
+    walk_t w = { .how = (uint8_t)how_of(type), .sep = ',' };
+    *at = -1;
+    while(1) {
+        if(s->stop && s->stop()) return CS_STOPPED;
+        if(!end && n - i <= PIECE) {            /* (a whole piece and what ends it) */
+            memmove(s->buf, s->buf + i, n - i);
+            base += i;
+            n -= i;
+            i = 0;
+            int want = most - base - n < cap - n ? most - base - n : cap - n;
+            int got = want > 0 ? s->read(s->ctx, base + n, s->buf + n, want) : 0;
+            if(got < want || want <= 0 || base + n + got >= most) end = true;
+            if(got > 0) n += got;
+            if(!base && !i && w.how == H_TABLE) w.sep = csv_sep(s->buf, n, n >= 3 && !memcmp(s->buf, "\xef\xbb\xbf", 3) ? 3 : 0);
+        }
+        if(i >= n) break;
+        int next, e = piece_end(s->buf, n, i, &next);
+        walk_t at_start = w;
+        int body = 0, score = 0, first = -1;
+        if(new_line && w.how != H_TABLE) cudb_md_kind(s->buf + i, e - i, w.how == H_SHEET, &body);     /* (its # or - is no word) */
+        int fn = fold(&w, s->buf + i + body, e - i - body, s->fold, s->from, sizeof s->fold);
+        uint32_t here = 0;
+        for(int k = 0; k < q->n; k++) {
+            bool starts;
+            int p = best_where(s->fold, fn, q->s + q->at[k], q->wlen[k], &starts);
+            if(p < 0) continue;
+            here |= 1u << k;
+            score += 64 + starts;
+            if(first < 0 || p < first) first = p;
+        }
+        if(q->n > 1 && here == all) {
+            int p = where(s->fold, fn, 0, q->s, q->len);
+            if(p >= 0) { score += 32; first = p; }
+        }
+        have |= here;
+        if(score > best) {
+            best = score;
+            *at = base + i + body + s->from[first];
+            line_shown(at_start, s->buf + i + body, e - i - body, s->from[first], line);
+            if(score >= perfect && have == all) return CS_FOUND;
+        }
+        i = next;
+        new_line = false;
+        if(i < n && (s->buf[i] == '\n' || s->buf[i] == '\r')) {
+            new_line = true;
+            if(s->buf[i] == '\r' && i + 1 < n && s->buf[i + 1] == '\n') i++;
+            i++;
+            w.quoted = false;
+            if(++rows > CUDB_ROWS && type == CT_TABLE) break;
+        }
+    }
+    return best && have == all ? CS_FOUND : CS_NONE;
+}
+
+static bool add_hit(cudb_hit_t **out, int *cap, int n, int at, int len)
+{
+    if(n >= *cap) {
+        int c = *cap ? 2 * *cap : 64;
+        cudb_hit_t *p = realloc(*out, c * sizeof *p);
+        if(!p) return false;
+        *out = p;
+        *cap = c;
+    }
+    (*out)[n] = (cudb_hit_t){ at, len };
+    return true;
+}
+
+int cudb_hits(char const *b, int n, int type, cudb_query_t const *q, bool all, cudb_hit_t **out)
+{
+    struct { char f[2100]; uint16_t from[2100]; } *t = malloc(sizeof *t);
+    int cap = 0, count = 0;
+    *out = NULL;
+    if(!t) return -1;
+    for(int phrase = q->n > 1; phrase >= 0 && !count; phrase--) {
+        uint32_t has = 0;
+        int done = 0;
+        for(int i = 0; i < n; ) {
+            int next, e = piece_end(b, n, i, &next), body = 0;
+            if(!i || b[i - 1] == '\n' || b[i - 1] == '\r') cudb_md_kind(b + i, e - i, type == CT_SHEET, &body);
+            walk_t w = { .how = (uint8_t)how_of(type) };
+            int at = i + body, fn = fold(&w, b + at, e - at, t->f, t->from, sizeof t->f), m = 0;
+            for(int k = 0; (k = next_match(t->f, fn, k, q, phrase, &m)) >= 0; k += m) {
+                int h0 = at + t->from[k], h1 = at + source_end(t->from, fn, k + m);
+                if(h0 < done) continue;
+                if(!add_hit(out, &cap, count, h0, h1 - h0)) { free(t); free(*out); *out = NULL; return -1; }
+                count++;
+                done = h1;
+            }
+            if(!phrase) for(int k = 0; k < q->n; k++) if(!(has >> k & 1) && where(t->f, fn, 0, q->s + q->at[k], q->wlen[k]) >= 0) has |= 1u << k;
+            i = next;
+            if(i < n && (b[i] == '\n' || b[i] == '\r')) i++;
+        }
+        if(!phrase && all && has != cudb_all(q)) count = 0;
+    }
+    free(t);
+    if(!count) { free(*out); *out = NULL; }
+    return count;
+}
+
+int cudb_csv_hits(char const *b, int n, cudb_csv_t const *t, cudb_query_t const *q, bool all, cudb_hit_t **out)
+{
+    struct { char f[2100]; uint16_t from[2100]; } *x = malloc(sizeof *x);
+    int cap = 0, count = 0;
+    uint32_t every = cudb_all(q), seen = 0;
+    *out = NULL;
+    if(!x) return -1;
+    if(n > CUDB_CSV_MAX) n = CUDB_CSV_MAX;
+    for(int any = 0; any < 2 && !count; any++) {
+        if(any && (q->n < 2 || (all && seen != every))) break;
+        for(int r = 0; r < t->rows; r++) {
+            int s, e, i = t->row[r];
+            line_at(b, n, i, &s, &e);
+            for(int c = 0; c < t->cols; c++) {
+                bool quoted;
+                int end = field_end(b, e, i, t->sep, &quoted);
+                uint32_t has = 0;
+                walk_t w = { .how = H_TABLE, .sep = '\n' };       /* (its quotes go; no other cell in it) */
+                int fn = fold(&w, b + i, end - i > PIECE ? PIECE : end - i, x->f, x->from, sizeof x->f);
+                for(int k = 0; k < q->n && fn; k++) if(where(x->f, fn, 0, q->s + q->at[k], q->wlen[k]) >= 0) has |= 1u << k;
+                seen |= has;
+                if(any ? has : has == every) {
+                    if(!add_hit(out, &cap, count, 32 * r + c, 1)) { free(x); free(*out); *out = NULL; return -1; }
+                    count++;
+                }
+                if(end >= e) break;
+                i = end + 1;
+            }
+        }
+    }
+    free(x);
+    return count;
 }
 
 //--- pictures ----------------------------------------------------------------------
@@ -596,14 +1038,15 @@ int cudb_kind_of(char const *name, bool myfiles, int *raw)
 void cudb_title_of(char const *name, char *out, int size)
 {
     /* Latin-1 -> UTF-8, without the extension, then as cudb_text draws UTF-8 */
-    char u[2 * CUDB_NAME + 2];
+    char u[3 * CUDB_NAME + 2];
     int n = (int)strlen(name), k = 0;
     char const *dot = NULL;
     for(char const *s = name + 1; *s; s++) if(*s == '.') dot = s;
     if(dot) n = (int)(dot - name);
-    for(int i = 0; i < n && k < (int)sizeof u - 3; i++) {
+    for(int i = 0; i < n && k < (int)sizeof u - 4; i++) {
         uint8_t c = (uint8_t)name[i];
-        if(c < 0x80) u[k++] = (char)c;
+        if(c == '?') { memcpy(u + k, "\xef\xbf\xbd", 3); k += 3; }      /* (no name has one: a letter past Latin-1, which lib/files.c hands over so) */
+        else if(c < 0x80) u[k++] = (char)c;
         else { u[k++] = (char)(0xc0 | c >> 6); u[k++] = (char)(0x80 | (c & 0x3f)); }
     }
     u[k] = 0;
@@ -614,6 +1057,8 @@ void cudb_title_of(char const *name, char *out, int size)
     while(t[i] && chars < CUDB_TITLE && i + cudb_char_len(t + i) < size) { i += cudb_char_len(t + i); chars++; }
     memcpy(out, t, i);
     out[i] = 0;
+    /* (CRITSUBJECTSFIX: a longer name ends in the OS's dots, in its last character's place) */
+    if(t[i] && i) { cudb_chop(out); i = (int)strlen(out); while(i > 1 && out[i - 1] == ' ' && (uint8_t)out[i - 2] < 0xe5) i--; strcpy(out + i, "\xe5\x94"); }
 }
 
 int cudb_natcmp(char const *a, char const *b)

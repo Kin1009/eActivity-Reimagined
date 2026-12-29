@@ -792,8 +792,7 @@ void lst_window(value_t const *v)
         int k = key_wait();
         if(k == K_SHIFT || k == K_ALPHA) { keypad_type(NULL, k); continue; }
         if(k == K_BACK || k == K_OK || k == K_EXE || k == K_AC || k == K_HOME) break;
-        if(k == K_UP || k == K_LEFT) r = (r + n - 1) % n;
-        else if(k == K_DOWN || k == K_RIGHT) r = (r + 1) % n;
+        if(k == K_UP || k == K_LEFT || k == K_DOWN || k == K_RIGHT) r = list_step(k, r, n);     /* V200HOLD */
     }
     key_wait_release();
 }

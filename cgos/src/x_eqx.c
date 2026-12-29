@@ -2,7 +2,7 @@
    only), below Casio's Simultaneous / Polynomial / Solver:
 
      Trig Solve               Eq:, From=, To= (in the angle unit)
-     Simultaneous (Curves)    Eq1:, Eq2:, Eq3: (any equations, exact)
+     Simultaneous (Curves)    Eq1: to Eq6: (equations of any kind, every solution)
      Circle                   Through 3 Points (x1..y3) / From its Equation
      Numerical Methods        Sign Change, Newton-Raphson, Fixed-Point
                               Iteration, Trapezium Rule
@@ -18,6 +18,7 @@
    TOOLS > Form a DE, Solve It), Distribution's Discrete (Table) and
    Continuous pdf, Binomial / Geometric > TOOLS > Least n, r-th Success. */
 
+#include "gcse_on.h"
 #include "os.h"
 #include "theme.h"
 #include "osfont.h"
@@ -27,8 +28,10 @@
 #include "cas.h"
 #include "equation.h"
 #include "eqapp.h"
+#include "undo.h"
 #include "settings.h"
 #include "board.h"
+#include "subject.h"
 #include "x_eqx.h"
 #include "logos.h"
 #include "x_solve.h"
@@ -49,6 +52,11 @@ void working_view(expr_t const *q, expr_t *const *work, int nwork);     /* calc.
 #include "homesearch.h"
 #include "numfmt.h"
 #include "coldstr.h"
+#include "cs.h"              /* dm_run */
+#include "parts.h"
+#include "notes.h"
+#include <stddef.h>
+#include "txtadd.h"
 extern char working_title[48];
 
 #define VALUE_Y 48
@@ -62,7 +70,7 @@ extern char working_title[48];
 #define S2 "\xe5\xd2"
 #define S3 "\xe5\xd3"
 #define MAXF 20      /* (18: Edexcel's Forces as Vectors) */
-#define MAXR 64                       /* NOV2FIX3: 64 (Lines and Points: answers and their lines) */
+#define MAXR 72                       /* 10 solutions of 6 letters and their titles (NOV2FIX3: Lines and Points: answers and their lines) */
 #define AL "\xe6\x40"                  /* alpha, beta, gamma, delta */
 #define BE "\xe6\x41"
 #define GA "\xe6\x42"
@@ -87,7 +95,7 @@ typedef struct {
     field_t const *f;           /* V110SLIDER: its own size (a field_t f[MAXF] in every form was 25 KB, mostly empty) */
 } form_t;
 
-enum { X_TRIG, X_SIMULT, X_ANY /* Simultaneous > Any */, X_CIRCLE3, X_CIRCLE, X_SIGN, X_NEWTON, X_FIXED, X_TRAP,
+enum { X_TRIG, X_SIMULT, X_CIRCLE3, X_CIRCLE, X_SIGN, X_NEWTON, X_FIXED, X_TRAP,
        /* HOMES2: Calculate > Vector tab > TOOLS > Lines & Planes */
        X_VANGLE, X_VMEET, X_VPLANE, X_VDIST, X_VTRI,
        X_VMAG, X_VAB, X_VDIV, X_VPAR, X_VPGRAM,          /* WK1: the AS vector questions, with their Working */
@@ -145,16 +153,11 @@ static form_t const forms[X_COUNT] = {
         { "Eq:", F_EQ, D_NONE, 0, "Eq: the equation, in x or " THETA ",\ne.g. sin 2x=cos x" },
         { "From=", F_ANGLE, D_FROM, 0, "From: where the range starts" },
         { "To=", F_ANGLE, D_TO, 0, "To: where the range ends\n(" DEG " in Degree, rad in Radian)" } } },
-    [X_SIMULT] = { "Simultaneous (Curves)", "Simultaneous Curves", 3, (field_t const[]){
+    [X_SIMULT] = { "Simultaneous (Curves)", "Simultaneous Curves", ANY_MAX, (field_t const[]){
         { "Eq1:", F_EQ, D_NONE, 0, "Eq1: an equation in x and Y,\ne.g. Y=2x+1" },
         { "Eq2:", F_EQ, D_NONE, 0, "Eq2: the other one,\ne.g. x" SQ "+Y" SQ "=25" },
-        { "Eq3:", F_EQ, D_NONE, 1, "Eq3: only for three letters;\nelse leave it empty" } } },
-    /* as many rows as letters picked (anyform) */
-    [X_ANY] = { "Any", "Simultaneous: Any", ANY_MAX, (field_t const[]){
-        { "Eq1:", F_EQ, D_NONE, 0, "Eq1: any equation in the letters\npicked, e.g. x" SQ "+Y" SQ "=25" },
-        { "Eq2:", F_EQ, D_NONE, 0, "Eq2: any other one, e.g. xY=12\n(Y, Z, T, U, V: ALPHA)" },
-        { "Eq3:", F_EQ, D_NONE, 0, NULL }, { "Eq4:", F_EQ, D_NONE, 0, NULL },
-        { "Eq5:", F_EQ, D_NONE, 0, NULL }, { "Eq6:", F_EQ, D_NONE, 0, NULL } } },
+        { "Eq3:", F_EQ, D_NONE, 1, "Eq3 to Eq6: for more letters\n(Z, T, U, V), else leave empty" },
+        { "Eq4:", F_EQ, D_NONE, 1, NULL }, { "Eq5:", F_EQ, D_NONE, 1, NULL }, { "Eq6:", F_EQ, D_NONE, 1, NULL } } },
     [X_CIRCLE3] = { "Through 3 Points", "Circle: 3 Points", 6, (field_t const[]){
         { "x" S1 "=", F_NUM, D_NONE, 0, "x" S1 ", y" S1 ": the first point" },
         { "y" S1 "=", F_NUM, D_NONE, 0, NULL },
@@ -335,11 +338,13 @@ static form_t const forms[X_COUNT] = {
         { "Show it is=", F_NUM, D_NONE, 1, "Show it is: the answer the\nquestion gives (empty: none)", NULL } } },
     /* NOV1FIX2: the bracket as printed, any order and letters ((2x-3)^7, (2x+3/x)^6: AQA 7357/1 Jun23 Q1 made the
        novice turn (2x-3)^7 into a+bx), and one term with its coefficient (binterm's job, merged) */
-    [X_BINOM] = { "Binomial", "Binomial Expansion", 4, (field_t const[]){
+    [X_BINOM] = { "Binomial", "Binomial Expansion", 6, (field_t const[]){
         { "Bracket=", F_EXPR, D_NONE, 0, "Bracket: as printed, with its\npower, e.g. (2x-3)" "\xe5\xc7", NULL },
         { "Terms=", F_WHOLE, D_TERMS, 0, "Terms: how many terms, 1 to 12", NULL },
         { "One term (empty: none)", F_HEAD, D_NONE, 0, NULL, NULL },
-        { "Power of x=", F_NUM, D_NONE, 1, "Power of x: one term and its\ncoefficient, e.g. 7 for the x" "\xe5\xc7" "\nterm (empty: the expansion)", NULL } } },
+        { "Power of x=", F_NUM, D_NONE, 1, "Power of x: one term and its\ncoefficient, e.g. 7 for the x" "\xe5\xc7" "\nterm (empty: the expansion)", NULL },
+        { "Coefficient=", F_EXPR, D_NONE, 1, "Coefficient: the one the question\ngives, to find the letter in a\nbracket (ALPHA K)", "(given: finds k)" },
+        { "In front=", F_EXPR, D_NONE, 1, "In front: a bracket multiplying\nit, e.g. 3+kx (empty: none)", "(empty: none)" } } },
     [X_BTERM] = { "One Term", "One Term", 2, (field_t const[]){
         { "f(x)=", F_EXPR, D_NONE, 0, "f(x): a bracket to a power,\ne.g. (2x+1/x)" "\xe5\xc3", NULL },
         { "Power of x=", F_NUM, D_NONE, 0, "Power of x: the term wanted,\ne.g. 2 for the x" SQ " term", NULL } } },
@@ -427,10 +432,11 @@ static form_t const sforms[XS_N] = {
         { "Curve y=", F_EXPR, D_NONE, 0, "Curve: its equation as printed,\ne.g. x" "\xe5\xc3" "-3x" SQ "-9x+5", NULL },
         { "Goes through=", F_EXPR, D_NONE, 1, "To find letters in the curve (p,\nq): a point on it, e.g. (-5,37)", "(empty: none)" },
         { "Stationary at x=", F_NUM, D_NONE, 1, "Where dy/dx is 0, if given", "(empty)" } } },
-    [XS_TANGENT] = { "Tangent and Normal", "Tangent and Normal", 3, (field_t const[]){
+    [XS_TANGENT] = { "Tangent and Normal", "Tangent and Normal", 4, (field_t const[]){
         { "Curve y=", F_EXPR, D_NONE, 0, "Curve: its equation as printed,\ne.g. x" SQ "+3x", NULL },
         { "At x=", F_NUM, D_NONE, 1, "At x: the point's x, e.g. 2\n(its y is found)", "?" },
-        { "or gradient=", F_EXPR, D_NONE, 1, "Not told x: the tangent's\ngradient, or the line it is\nparallel to, e.g. y=3x+1", "(if no x)" } } },
+        { "or gradient=", F_EXPR, D_NONE, 1, "Not told x: the tangent's\ngradient, or the line it is\nparallel to, e.g. y=3x+1", "(if no x)" },
+        { "or where y=", F_NUM, D_NONE, 1, "Told y and not x: the point\nwhere the curve has this y", "(if no x)" } } },      /* V200AQAMATHS */
     [XS_AREA] = { "Area Between", "Area Between", 5, (field_t const[]){
         { "Curve y=", F_EXPR, D_NONE, 0, "Curve: its equation as printed", NULL },
         { "Line:", F_CHOICE, D_NONE, 0, "Line: the region's other edge", "x-axis|y=" },
@@ -450,10 +456,15 @@ static form_t const sforms[XS_N] = {
         { "Terms=", F_WHOLE, D_NONE, 1, "Terms: how many terms for\nBinomial expansion (empty: 3)", "(empty: 3)" } } },
     [XS_BINOM] = { "Binomial Expansion", "Binomial Expansion", 5, (field_t const[]){
         { "Bracket=", F_EXPR, D_NONE, 0, "Bracket: as printed, with its\npower, e.g. (1+3x)" "\xe5\xc3", NULL },
-        { "Terms=", F_WHOLE, D_TERMS, 0, "Terms: how many terms, 1 to 12", NULL },
+        { "Terms=", F_WHOLE, D_TERMS, 0, "Terms: how many; or x" SQ " typed, for\n\"up to the term in x" SQ "\"", NULL },
         { "Estimate at x=", F_NUM, D_NONE, 1, "Estimate at x: the small x that\nmakes the question's number\n(empty: none)", "(empty: none)" },
         { "Integral from=", F_NUM, D_NONE, 1, "Integral from, to: when the\nexpansion is integrated\n(empty: none)", "(empty: none)" },
         { "Integral to=", F_NUM, D_NONE, 1, NULL, "(empty: none)" } } },
+    [XS_COEF] = { "Binomial: One Coefficient, Find k", "Binomial Coefficient", 4, (field_t const[]){       /* V200BINOM */
+        { "Bracket=", F_EXPR, D_NONE, 0, "Bracket: the one to a power,\ne.g. (1-5x)" "\xe5\xc7" " (k: ALPHA K)", NULL },
+        { "In front=", F_EXPR, D_NONE, 1, "In front: a bracket multiplying\nit, e.g. 3+kx (empty: none)", "(empty: none)" },
+        { "Power of x=", F_NUM, D_NONE, 0, "Power of x: 2 for the\ncoefficient of x" SQ, NULL },
+        { "Coefficient=", F_EXPR, D_NONE, 1, "Coefficient: the one the question\ngives, to find k or n in a\nbracket (empty: work it out)", "(given: finds k)" } } },
     [XS_PARTS] = { "Integration by Parts", "By Parts", 5, (field_t const[]){
         { "f(x)=", F_EXPR, D_NONE, 0, "f(x): what to integrate,\ne.g. x sin x or x" SQ "ln x", NULL },
         { "u=", F_EXPR, D_NONE, 1, "u: the part to differentiate\n(empty: chosen for you)", "(empty: chosen for you)" },
@@ -608,15 +619,15 @@ static form_t const sforms[XS_N] = {
         { "y when x=", F_NUM, D_NONE, 1, "Then, if asked: a value from the\nanswer", "(if asked)" },
         { "x when y=", F_NUM, D_NONE, 1, NULL, "(if asked)" } } },
     [XS_RATES] = { "Connected Rates of Change", "Connected Rates", 4, (field_t const[]){
-        { "y=", F_EXPR, D_NONE, 0, "y in terms of x: V=4" DIV "3" PI "r" CUBE "\nis y=4" DIV "3" PI "x" CUBE " (y is V, x is r)", NULL },
+        { "y=", F_EXPR, D_NONE, 0, "y: with its letter, 4" DIV "3" PI "r" CUBE "\nor V=4" DIV "3" PI "r" CUBE ". A tank with a flat\nbase: V=base area\xa9" "h", NULL },
         { "Given:", F_CHOICE, D_NONE, 0, "Given: the rate the question\ngives", "dy/dt|dx/dt" },
         { "Rate=", F_EXPR, D_NONE, 0, "Rate: its value, e.g. 5", NULL },
         { "At x=", F_NUM, D_NONE, 1, "At x: the moment asked\n(empty: in terms of x)", "(empty: in terms of x)" } } },
     [XS_MODEL] = { "Exponential Model", "Exponential Model", 13, (field_t const[]){
         { "Model:", F_CHOICE, D_NONE, 0, "Model: as the question writes\nit (P=Ae^(kt): y is P, x is t)", "y=Ae^(kx)|y=ab^x|y=ax^n|y=c+Ae^(-kx)" },
-        { "From:", F_CHOICE, D_NONE, 0, "From: what the question gives", "Two points|Line: gradient, intercept|Half-life|Time to double|Start and % change" },
+        { "From:", F_CHOICE, D_NONE, 0, "From: what the question gives", "Two points|Line: gradient, intercept|Half-life|Time to double|Start and % change|Points on the log graph" },
         { "Logs:", F_CHOICE, D_NONE, 0, "Logs: ln, or log (base 10)", "ln|log" },
-        { "x" S1 "=", F_NUM, D_NONE, 1, "Two points (x, y) on the model", "(Two points)" },
+        { "x" S1 "=", F_NUM, D_NONE, 1, "Two points (x, y) on the model\n(or read off the log graph: say\nso in From)", "(Two points)" },
         { "y" S1 "=", F_NUM, D_NONE, 1, NULL, "(Two points)" },
         { "x" S2 "=", F_NUM, D_NONE, 1, NULL, "(Two points)" },
         { "y" S2 "=", F_NUM, D_NONE, 1, NULL, "(Two points)" },
@@ -715,13 +726,13 @@ static form_t const sforms[XS_N] = {
         { "m" S2 "=", F_EXPR, D_NONE, 1, NULL, "(0: only m" S1 " hangs)" },
         { "a=", F_NUM, D_NONE, 1, "a, T: empty to find them", "(empty: found)" },
         { "T=", F_NUM, D_NONE, 1, NULL, "(empty: found)" },
-        { MU "=", F_NUM, D_NONE, 1, MU ": friction on the table, slope", "(empty: smooth)" },
+        { MU "=", F_NUM, D_NONE, 1, MU ": friction on the table, slope\n(tow bar: under both)", "(empty: smooth)" },
         { "Driving force=", F_NUM, D_NONE, 1, "Tow bar: the driving force or\npull, the resistance on each", "(tow bar only)" },
         { "Resistance m" S1 "=", F_NUM, D_NONE, 1, NULL, "(empty: none)" },
         { "Resistance m" S2 "=", F_NUM, D_NONE, 1, NULL, "(empty: none)" },
         { "g:", F_CHOICE, D_NONE, 0, "g: as the question says", "9.8|9.81|In terms of g|10" },
         { "Pull's angle=", F_NUM, D_NONE, 1, "Pull's angle: above the\nhorizontal (empty: 0)", DEG },
-        { "Slope angle=", F_NUM, D_NONE, 1, NULL, "(slope only)" },
+        { "Slope angle=", F_NUM, D_NONE, 1, "Slope angle: the slope, or the\nhill a tow bar set-up goes up", "(slope, or a hill)" },
         { "Breaks at v=", F_NUM, D_NONE, 1, "Breaks: the speed when a\nstring breaks or is let go", "(empty: none)" },
         ACCROW } },
     /* V110MATHS2: AQA 7357/2 (x_paper2.h) */
@@ -749,7 +760,7 @@ static form_t const sforms[XS_N] = {
         { "Number=", F_EXPR, D_NONE, 1, "Number: a multiple of, or more\nthan, what", "(if asked)" },
         { "Letters:", F_CHOICE, D_NONE, 0, "Letters: what the question says\nthey are", "Any whole numbers|Odd|Even|One odd, one even|Consecutive|Prime|Positive|Any real numbers|Consecutive odd|Consecutive even" },
         { "Do:", F_CHOICE, D_NONE, 0, NULL, "Prove it|Counter example|Prove by contradiction" },
-        { "Standard:", F_CHOICE, D_NONE, 0, "Standard: a proof to know. For a\nprime, or an interval's ends, use\nExpression and Number", "No|\x86" "2 is irrational|\x86" "3 is irrational|Infinitely many primes|Rational+irrational|Rational\xa9irrational|No largest number|No smallest number|A number is prime" } } },
+        { "Standard:", F_CHOICE, D_NONE, 0, "Standard: a proof to know. For a\nprime, or an interval's ends, use\nExpression and Number", "No|\x86" "2 is irrational|\x86" "3 is irrational|Infinitely many primes|Rational+irrational|Rational\xa9irrational|No largest number|No smallest number|A number is prime|A log is irrational" } } },
     [XS_INTGIVEN] = { "Integral from Given Integrals", "Given Integrals", 11, (field_t const[]){
         { "Given: from=", F_NUM, D_NONE, 1, "The integrals the question gives:\nthe bottom number, the top\nnumber, its value", NULL },
         { "to=", F_NUM, D_NONE, 1, NULL, NULL },
@@ -866,9 +877,10 @@ static form_t const sforms[XS_N] = {
         { "z=", F_EXPR, D_NONE, 0, "z: e.g. 2+\x7f\x50 (SHIFT 9), a+b\x7f\x50\nor 3e^(\x7f\x50\xe6\x4f/4)", NULL },
         { "w=", F_EXPR, D_NONE, 1, "w: the question's other number\n(empty: none)", FNONE },
         { "Find:", F_EXPR, D_NONE, 1, "Find: in Z and W (z* is\nConjg(Z)), e.g. Z/W", "(empty: modulus, argument)" } } },
-    [XS_FZEQ] = { "Further: Complex Equation", "Complex Equation", 2, (field_t const[]){
+    [XS_FZEQ] = { "Further: Complex Equation", "Complex Equation", 3, (field_t const[]){
         { "Equation:", F_EQ, D_NONE, 0, "Equation: in Z (z* as W), e.g.\nZ^6=-64 or 2Z+W=9+\x7f\x50", NULL },
-        { "Known root=", F_EXPR, D_NONE, 1, "Known root: one the question\ngives, e.g. 1+2\x7f\x50", FNONE } } },
+        { "Known root=", F_EXPR, D_NONE, 1, "Known root: one the question\ngives, e.g. 1+2\x7f\x50", FNONE },
+        { "2nd equation:", F_EQ, D_NONE, 1, "Two unknowns: Z and W in both\n(z* as U, w* as V): 2Z+V=5", FNONE } } },
     [XS_FPGON] = { "Further: Regular Polygon", "Regular Polygon", 3, (field_t const[]){
         { "Sides:", F_WHOLE, D_NONE, 0, "Sides: pentagon 5, hexagon 6,\noctagon 8", NULL },
         { "One corner=", F_EXPR, D_NONE, 0, "One corner: its complex number,\ne.g. 1 or 2+\x7f\x50 (SHIFT 9)", NULL },
@@ -889,18 +901,21 @@ static form_t const sforms[XS_N] = {
         { "Plane 1:", F_EQ, D_NONE, 0, "Planes: as printed, in x, Y, Z,\nletters too: Kx+Y+2Z=3", NULL },
         { "Plane 2:", F_EQ, D_NONE, 0, NULL, NULL },
         { "Plane 3:", F_EQ, D_NONE, 0, NULL, NULL } } },
-    [XS_FVEC] = { "Further: 3D Lines and Planes", "3D Lines and Planes", 7, (field_t const[]){
+    [XS_FVEC] = { "Further: 3D Lines and Planes", "3D Lines and Planes", 9, (field_t const[]){
         { "Point A:", F_EXPR, D_NONE, 1, "Points: with commas,\ne.g. (1,0,-2)", FNONE },
         { "Point B:", F_EXPR, D_NONE, 1, NULL, FNONE },
         { "Vector:", F_EXPR, D_NONE, 1, "Vector: e.g. (2,-1,3)\nor 2\x7f\x50-J+3K", FNONE },
         { "Line 1:", F_EXPR, D_NONE, 1, "Line: (3,1,2)+T(1,0,4) for " LAM ",\nor (x-1)/2=Y/3=Z as printed", FNONE },
         { "Line 2:", F_EXPR, D_NONE, 1, NULL, FNONE },
         { "Plane 1:", F_EQ, D_NONE, 1, "Plane: in x, Y, Z, e.g.\n2x-Y+3Z=4", FNONE },
-        { "Plane 2:", F_EQ, D_NONE, 1, NULL, FNONE } } },
-    [XS_FCROSS] = { "Further: Vector Product u\xa9v", "Vector Product", 3, (field_t const[]){
+        { "Plane 2:", F_EQ, D_NONE, 1, NULL, FNONE },
+        { "Point C:", F_EXPR, D_NONE, 1, "Point C: with A and B, their\nplane, normal and triangle", FNONE },
+        { "sin or cos=", F_EXPR, D_NONE, 1, "To find a letter: the angle's\nsine (line and plane) or\ncosine, e.g. cos(60)", FNONE } } },
+    [XS_FCROSS] = { "Further: Vector Product u\xa9v", "Vector Product", 4, (field_t const[]){
         { "u=", F_EXPR, D_NONE, 0, "u, v: with commas, letters\ntoo: (-2,1,2) or (A,0,1)", NULL },
         { "v=", F_EXPR, D_NONE, 0, NULL, NULL },
-        { "u\xa9v=", F_EXPR, D_NONE, 1, "u\xa9v: when the question gives\nit, to find the letters", FNONE } } },
+        { "u\xa9v=", F_EXPR, D_NONE, 1, "u\xa9v: when the question gives\nit, to find the letters", FNONE },
+        { "w=", F_EXPR, D_NONE, 1, "w: a third vector, for u.(v\xa9w),\nvolumes and u\xa9(v\xa9w)", FNONE } } },
     [XS_FPOLAR] = { "Further: Polar Curve", "Polar Curve", 3, (field_t const[]){
         { "r=", F_EXPR, D_NONE, 0, "r: in " THETA " (SHIFT 2), e.g.\n1+cos " THETA "; or the equation in\nx and Y as printed", NULL },
         { "From " THETA "=", F_NUM, D_NONE, 1, "From, To: the angles, in\nradians (empty: once round)", "(empty: 0)" },
@@ -927,10 +942,11 @@ static form_t const sforms[XS_N] = {
     [XS_FINDDER] = { "Further: Induction, Derivative", "Proof: nth Derivative", 2, (field_t const[]){
         { "f(x)=", F_EXPR, D_NONE, 0, NULL, NULL },
         { "nth derivative=", F_EXPR, D_NONE, 0, "nth derivative: the formula to\nprove, in N (ALPHA 8) and x", NULL } } },
-    [XS_FSUM] = { "Further: Sum of a Series", "Sum of a Series", 3, (field_t const[]){
+    [XS_FSUM] = { "Further: Sum of a Series", "Sum of a Series", 4, (field_t const[]){
         { "Term:", F_EXPR, D_NONE, 0, "Term: after the \xce\xa3, in R\n(ALPHA 6), e.g. 1/(R(R+2))", NULL },
         { "From r=", F_NUM, D_NONE, 1, "From, To: below and above\nthe \xce\xa3", "(empty: 1)" },
-        { "To r=", F_EXPR, D_NONE, 1, NULL, "(empty: n)" } } },
+        { "To r=", F_EXPR, D_NONE, 1, NULL, "(empty: n)" },
+        { "Sum passes=", F_NUM, D_NONE, 1, "Sum passes: a value, for the\nleast n that goes past it", "(for the least n)" } } },
     [XS_FCIS] = { "Further: Series C+\x7f\x50S", "Series C+\x7f\x50S", 3, (field_t const[]){
         { "Term:", F_EXPR, D_NONE, 0, "Term: of C or S, in R (from 0)\nand " THETA ", e.g. (1/2)^R cos(R" THETA ")", NULL },
         { "From r=", F_NUM, D_NONE, 1, NULL, "(empty: 0)" },
@@ -965,7 +981,7 @@ static form_t const sforms[XS_N] = {
         { "Values at t=", F_NUM, D_NONE, 1, "Values at t: x and y then", FNONE } } },
     [XS_FINT] = { "Further: Integral, Mean, Volume", "Integrals", 5, (field_t const[]){
         { "Find:", F_CHOICE, D_NONE, 0, "Find: what the question asks", "Integral|Mean value|Root mean square|Volume about x-axis|Volume about y-axis" },
-        { "Function:", F_EXPR, D_NONE, 0, "Function: in x (about the\ny-axis: x" "= in Y)", NULL },
+        { "Function:", F_EXPR, D_NONE, 0, "Function: y in x (y-axis: or x\nin Y; its From, To: y values)", NULL },
         { "From=", F_NUM, D_NONE, 1, "From, To: the limits (To\nempty: infinity)", "(empty: +c)" },
         { "To=", F_NUM, D_NONE, 1, NULL, "(empty: infinity)" },
         { "Its value:", F_NUM, D_NONE, 1, "Its value: when the question\ngives it, to find a letter", FNONE } } },
@@ -973,6 +989,258 @@ static form_t const sforms[XS_N] = {
         { "Express:", F_EXPR, D_NONE, 0, "Express: sin" CUBE THETA " (in multiple\nangles) or sin 5" THETA " (in powers)", NULL } } },
     [XS_FHYP] = { "Further: Hyperbolic Equation", "Hyperbolic Equation", 1, (field_t const[]){
         { "Equation:", F_EQ, D_NONE, 0, "Equation: as printed (cosh:\nCATALOG); an identity is proved", NULL } } },
+    /* V200AQAFM: what AQA's 7367 has and MEI hasn't (x_aqafm.h, x_aqafm2.h) */
+    [XS_FEIG] = { "Further: Eigenvalues, M=UDU\xe5\xca", "Eigenvalues", 13, (field_t const[]){
+        { "Matrix M", F_HEAD, D_NONE, 0, NULL, NULL },
+        { "Row 1:", F_EXPR, D_NONE, 0, "Matrix M: " MROWS, NULL },
+        { "Row 2:", F_EXPR, D_NONE, 0, NULL, NULL },
+        { "Row 3:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "In front of M=", F_EXPR, D_NONE, 1, "In front of M: a fraction the\nquestion writes there, 1/5", "(empty: 1)" },
+        { "Eigenvectors, if they are given", F_HEAD, D_NONE, 0, NULL, NULL },
+        { "v" S1 ":", F_EXPR, D_NONE, 1, "Eigenvectors the question\ngives: 1,0,3 (then their " LAM ")", FNONE },
+        { "its " LAM "=", F_EXPR, D_NONE, 1, "Its eigenvalue, when the\nquestion gives it", FNONE },
+        { "v" S2 ":", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "its " LAM "=", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "v\xe5\xd3:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "its " LAM "=", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Power n=", F_EXPR, D_NONE, 1, "Power: M to it, 5 or N\n(ALPHA 8)", FNONE } } },
+    [XS_FDET] = { "Further: Factorise a Determinant", "Factorise Determinant", 3, (field_t const[]){
+        { "Row 1:", F_EXPR, D_NONE, 0, "Its rows, commas between:\n1,A,A" SQ " (letters: ALPHA)", NULL },
+        { "Row 2:", F_EXPR, D_NONE, 0, NULL, NULL },
+        { "Row 3:", F_EXPR, D_NONE, 0, NULL, NULL } } },
+    [XS_FTRM] = { "Further: Transformation to Matrix", "Transformation Matrix", 7, (field_t const[]){
+        { "It is a:", F_CHOICE, D_NONE, 0, "It is a: the transformation\nthe question describes", "Rotation about O|Reflection in y=x tan" THETA "|Reflection in y=mx|Enlargement|Stretch along x|Stretch along y|Shear, x-axis fixed|Shear, y-axis fixed|Rotation about x-axis|Rotation about y-axis|Rotation about z-axis|Reflection in x=0|Reflection in y=0|Reflection in z=0" },
+        { "Angle, m, factor=", F_EXPR, D_NONE, 1, "The angle (as printed, " DEG " or\n\xe6\x4f), m, or the scale factor", "(empty: a reflection)" },
+        { "Matrix M done before it", F_HEAD, D_NONE, 0, NULL, NULL },
+        { "Row 1:", F_EXPR, D_NONE, 1, "M: the matrix of a first\ntransformation, 1,2", FNONE },
+        { "Row 2:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Row 3:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Ends at:", F_EXPR, D_NONE, 1, "Ends at: the image, (3,8), to\nfind where the point was", FNONE } } },
+    [XS_FLIM] = { "Further: Limit, l'H\xe6\x15pital", "Limit", 3, (field_t const[]){
+        { "By:", F_CHOICE, D_NONE, 0, "By: the method the question\nasks for", "l'H\xe6\x15pital's rule|Series (Maclaurin)" },
+        { "f(x)=", F_EXPR, D_NONE, 0, "f(x): what the limit is of,\ne.g. (1-cos x)/x" SQ, NULL },
+        { "x tends to", F_EXPR, D_NONE, 1, NULL, "(empty: infinity)" } } },
+    [XS_FINEQ] = { "Further: Inequality, |f(x)|", "Inequality", 5, (field_t const[]){
+        { "Left side:", F_EXPR, D_NONE, 0, "Left side: a fraction, |x| (Abs)\nor a cubic in x", NULL },
+        { "Sign:", F_CHOICE, D_NONE, 0, "Sign: as printed", "<|>|\x10|\x12" },
+        { "Right side:", F_EXPR, D_NONE, 0, NULL, NULL },
+        { "From x=", F_EXPR, D_NONE, 1, "From, To: when the question\nsays 0\x10x\x10" "2\xe6\x4f", "(empty: every x)" },
+        { "To x=", F_EXPR, D_NONE, 1, NULL, "(empty: every x)" } } },
+    [XS_FRAT] = { "Further: Rational Function", "Rational Function", 2, (field_t const[]){
+        { "y=", F_EXPR, D_NONE, 0, "y: the fraction in x, e.g.\n(x" SQ "+1)/(x-2)", NULL },
+        { "Meets line y=", F_EXPR, D_NONE, 1, "Meets line: y=K for the range\n(turning points), or x+1", "(empty: K, the range)" } } },
+    [XS_FCON] = { "Further: Conics, Asymptotes", "Conics", 7, (field_t const[]){
+        { "Equation:", F_EQ, D_NONE, 0, "Equation: in x and Y, e.g.\nx" SQ "/9-Y" SQ "/4=1 or Y" SQ "=8x", NULL },
+        { "Line:", F_EQ, D_NONE, 1, "Line: that meets or touches\nit, letters too: Y=Mx+C", FNONE },
+        { "Moved by:", F_EXPR, D_NONE, 1, "Moved by: a translation, (2,-3)", FNONE },
+        { "Matrix row 1:", F_EXPR, D_NONE, 1, "Matrix: the transformation of\nthe curve, its rows: 2,0", FNONE },
+        { "Matrix row 2:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Second curve:", F_EQ, D_NONE, 1, "Second curve: to find what\nmoves the first to it", FNONE },
+        { "Point on it:", F_EXPR, D_NONE, 1, "Point: for the tangent and the\nnormal there, (4,3) or\n(5cos T,3sin T)", FNONE } } },
+    [XS_FARC] = { "Further: Arc Length, Surface", "Arc Length, Surface", 6, (field_t const[]){
+        { "Find:", F_CHOICE, D_NONE, 0, "Find: what the question asks", "Arc length|Surface area about x-axis|Surface area about y-axis" },
+        { "x=", F_EXPR, D_NONE, 1, "x: in T, for a parametric\ncurve (empty: y is in x)", "(empty: y=f(x))" },
+        { "y=", F_EXPR, D_NONE, 1, "y: in x, or in T", "?" },
+        { "From=", F_EXPR, D_NONE, 0, "From, To: of x, of T, or of " THETA, NULL },
+        { "To=", F_EXPR, D_NONE, 0, NULL, NULL },
+        { "or polar r=", F_EXPR, D_NONE, 1, "r: in " THETA " (SHIFT 2), for a polar\ncurve (leave x and y empty)", FNONE } } },
+    [XS_FRED] = { "Further: Reduction Formula I\xe5\xde", "Reduction Formula", 4, (field_t const[]){
+        { "I\xe5\xde: \xe6\xbb of", F_EXPR, D_NONE, 0, "The function in x and N\n(ALPHA 8), e.g. x^N e^x", NULL },
+        { "From=", F_EXPR, D_NONE, 0, "From, To: the limits", NULL },
+        { "To=", F_EXPR, D_NONE, 0, NULL, NULL },
+        { "Then n=", F_WHOLE, D_NONE, 1, "Then n: the one to work out", FNONE } } },
+    [XS_FSIMP] = { "Further: Simpson's Rule", "Simpson, Mid-ordinate", 7, (field_t const[]){
+        { "Rule:", F_CHOICE, D_NONE, 0, "Rule: the one the question\nnames", "Simpson's rule|Mid-ordinate rule" },
+        { "y=", F_EXPR, D_NONE, 1, "y: the function in x (empty:\ntype its values below)", "(empty: y values)" },
+        { "From=", F_EXPR, D_NONE, 0, "From, To: the limits", NULL },
+        { "To=", F_EXPR, D_NONE, 0, NULL, NULL },
+        { "Strips:", F_WHOLE, D_NONE, 1, "Strips, or ordinates (one\nmore than the strips)", FNONE },
+        { "or ordinates:", F_WHOLE, D_NONE, 1, NULL, FNONE },
+        { "or its y values:", F_EXPR, D_NONE, 1, "The y values of a table, in\norder: 1.2,3.4,5", FNONE } } },
+    [XS_FEUL] = { "Further: Euler's Method", "Euler's Method", 8, (field_t const[]){
+        { "Method:", F_CHOICE, D_NONE, 0, "Method: the formula printed:\ny+hf(x,y), or that once and\nthen y\xe5\xde\xe5\xdc" S1 "+2hf(x,y)", "Euler|Euler, then mid-point|Second order d" SQ "y/dx" SQ "|Modified Euler, k1 and k2|Runge-Kutta, k1 to k4" },
+        { "Equation: =", F_EXPR, D_NONE, 0, "dy/dx, or d" SQ "y/dx" SQ " for second\norder: in x, Y and D (dy/dx),\nwith ALPHA", NULL },
+        { "x" S0 "=", F_NUM, D_NONE, 0, "x" S0 ", y" S0 ": the point it starts at", NULL },
+        { "y" S0 "=", F_NUM, D_NONE, 0, NULL, NULL },
+        { "h=", F_NUM, D_NONE, 0, "h: the step length", NULL },
+        { "Find y at x=", F_NUM, D_NONE, 0, NULL, NULL },
+        { "dy/dx at x" S0 "=", F_NUM, D_NONE, 1, "Second order: dy/dx at the\nstart, or y one step on", "(second order)" },
+        { "or y" S1 "=", F_NUM, D_NONE, 1, NULL, "(second order)" } } },
+    [XS_FOSC] = { "Further: Springs and Damping", "Oscillation, Damping", 12, (field_t const[]){
+        { "Mass=", F_EXPR, D_NONE, 0, "Mass in kg, or a letter: M", NULL },
+        { "Stiffness k=", F_EXPR, D_NONE, 1, "Stiffness: T=k\xa9" "e, or force\ntowards the centre \xf7 x", "(two strings: below)" },
+        { "Resistance \xf7 v=", F_EXPR, D_NONE, 1, "Resistance: 4 for 4v newtons", "(empty: none)" },
+        { "Other force=", F_EXPR, D_NONE, 1, "Other force: in T, along x\n(empty: none)", FNONE },
+        { "At t=0 x=", F_EXPR, D_NONE, 1, "x: from the centre\n(equilibrium)", FNONE },
+        { "At t=0 v=", F_EXPR, D_NONE, 1, "v: 0 when it is let go", FNONE },
+        { "Two strings, A above C", F_HEAD, D_NONE, 0, NULL, NULL },
+        { "Upper T\xf7" "e=", F_EXPR, D_NONE, 1, "Upper string: its tension \xf7\nits extension", FNONE },
+        { "its length=", F_EXPR, D_NONE, 1, "Its natural length", FNONE },
+        { "Lower T\xf7" "e=", F_EXPR, D_NONE, 1, "Lower string: its tension \xf7\nits extension", FNONE },
+        { "its length=", F_EXPR, D_NONE, 1, "Its natural length", FNONE },
+        { "A to C=", F_EXPR, D_NONE, 1, NULL, FNONE } } },
+    [XS_FHFN] = { "Further: sinh, cosh, tanh", "Function Facts", 2, (field_t const[]){
+        { "Function:", F_CHOICE, D_NONE, 0, "Function: its definition,\ngraph, range, derivative", "sinh|cosh|tanh|sech|cosech|coth|sinh\xe5\xca|cosh\xe5\xca|tanh\xe5\xca|sin\xe5\xca|cos\xe5\xca|tan\xe5\xca" },
+        { "Of:", F_EXPR, D_NONE, 1, "Of: a value (ln 2), or x\n(empty: x)", "(empty: x)" } } },
+    /* V200FMOPTS: the options of the other boards (x_fmopts.h, x_fmopts2.h) */
+    [XS_FREC] = { "Further: Recurrence Relation", "Recurrence Relation", 6, (field_t const[]){
+        { "Equation:", F_EQ, D_NONE, 0, "U is u\xe5\xde, V is u\xe5\xde\xe5\xdb" S1 ", W is u\xe5\xde\xe5\xdb" S2 ":\nW=5V-6U+N\n(T is u\xe5\xde\xe5\xdc" S1 ", S is u\xe5\xde\xe5\xdc" S2 ")", NULL },
+        { "First n=", F_WHOLE, D_NONE, 1, "First n: of the first term the\nquestion gives", "(empty: 0)" },
+        { "First term=", F_EXPR, D_NONE, 1, "First term, next term: the\nvalues given", "(empty: letters)" },
+        { "Next term=", F_EXPR, D_NONE, 1, NULL, "(second order)" },
+        { "Find u\xe5\xde for n=", F_WHOLE, D_NONE, 1, NULL, "(empty: none)" },
+        { "Least n to pass", F_NUM, D_NONE, 1, "Least n: the first term beyond\nthis value", "(empty: none)" } } },
+    [XS_FSURF] = { "Further: Surface z=f(x,y)", "Surface z=f(x,y)", 6, (field_t const[]){
+        { "Find:", F_CHOICE, D_NONE, 0, "Find: what the question asks", "Stationary points|Tangent plane, normal line|Section or contour|Points with a given normal" },
+        { "Surface:", F_EQ, D_NONE, 0, "Surface: in x, Y, Z (ALPHA),\ne.g. Z=x" SQ "Y-3Y or\nx" SQ "+Y" SQ "-Z" SQ "=4", NULL },
+        { "Point:", F_EXPR, D_NONE, 1, "Point: on the surface, (1,2,3)\nor its x and y (1,2)", "?" },
+        { "Normal:", F_EXPR, D_NONE, 1, "Normal: the direction wanted,\n(2,1,-1); of a plane\n2x+y-z=3 it is (2,1,-1)", "?" },
+        { "Section:", F_EQ, D_NONE, 1, "Section x=2 or Y=1;\ncontour Z=3", "?" },
+        { "Change in x, y:", F_EXPR, D_NONE, 1, "Small changes: 0.1,-0.2 for\nthe change in z", "(empty: none)" } } },
+    [XS_FGRP] = { "Further: Groups, Cayley Table", "Groups", 12, (field_t const[]){
+        { "Group:", F_CHOICE, D_NONE, 0, "Group: how the question gives\nit", "Multiply mod n|Add mod n|Own rule a*b|Table typed in|Symmetries of a polygon|Pairs (x,y), add mod each" },
+        { "n=", F_EXPR, D_NONE, 1, "n: of mod n, or the polygon's\nsides; for pairs one for each\nplace: 2,4", "(own rule: mod n, if any)" },
+        { "Elements:", F_EXPR, D_NONE, 1, "Elements: commas between,\n1,2,4,7,8 (empty: all of\nthem)", "(empty: all)" },
+        { "a*b=", F_EXPR, D_NONE, 1, "a*b: the rule, in A and B\n(ALPHA), A+B+2AB", "?" },
+        { "Row 1:", F_EXPR, D_NONE, 1, "The table's rows, commas\nbetween, without the headers", "?" },
+        { "Row 2:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Row 3:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Row 4:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Row 5:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Row 6:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Row 7:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Row 8:", F_EXPR, D_NONE, 1, NULL, FNONE } } },
+    [XS_FBIN] = { "Further: Binary Operation a*b", "Binary Operation", 2, (field_t const[]){
+        { "a*b=", F_EXPR, D_NONE, 0, "a*b: the rule for numbers, in\nA and B (ALPHA): A+B-AB", NULL },
+        { "Leaves out:", F_EXPR, D_NONE, 1, "The number the set leaves out,\ne.g. 1", "(empty: all of them)" } } },
+    [XS_FHCF] = { "Further: Euclid's Algorithm, HCF", "Euclid's Algorithm", 3, (field_t const[]){
+        { "a=", F_EXPR, D_NONE, 0, "a, b: the two whole numbers,\nor in N: 7N+4 and 5N+3", NULL },
+        { "b=", F_EXPR, D_NONE, 0, NULL, NULL },
+        { "ax+by=", F_WHOLE, D_NONE, 1, "ax+by: the other side of an\nequation to solve in whole\nnumbers", "(empty: the HCF)" } } },
+    [XS_FMOD] = { "Further: Congruences, mod n", "Congruences, mod n", 6, (field_t const[]){
+        { "Solve:", F_EQ, D_NONE, 0, "Solve: 7x=3 for 7x\xe6\xb2" "3 (mod n);\nx" SQ "=4 too", NULL },
+        { "mod n=", F_WHOLE, D_NONE, 0, NULL, NULL },
+        { "and:", F_EQ, D_NONE, 1, "and: a second one, a third,\ntrue at the same time", FNONE },
+        { "mod n=", F_WHOLE, D_NONE, 1, NULL, FNONE },
+        { "and:", F_EQ, D_NONE, 1, NULL, FNONE },
+        { "mod n=", F_WHOLE, D_NONE, 1, NULL, FNONE } } },
+    [XS_FPOW] = { "Further: Remainders, Fermat", "Remainders, Fermat", 3, (field_t const[]){
+        { "a=", F_WHOLE, D_NONE, 0, "The remainder when a to a power\nis divided by n", NULL },
+        { "Power=", F_WHOLE, D_NONE, 1, NULL, "(empty: a's order only)" },
+        { "Divided by n=", F_WHOLE, D_NONE, 0, "The last digit: 10; the last\ntwo digits: 100", NULL } } },
+    [XS_FBASE] = { "Further: Number Bases", "Number Bases", 5, (field_t const[]){
+        { "Number:", F_EXPR, D_NONE, 0, "Number: its digits (A to F\nare 10 to 15)", NULL },
+        { "in base=", F_WHOLE, D_NONE, 1, NULL, "(empty: 10)" },
+        { "Change to base=", F_WHOLE, D_NONE, 1, NULL, "(empty: 10)" },
+        { "Then:", F_CHOICE, D_NONE, 0, "Then: a second number, in the\nsame base", "nothing|add|take away|multiply" },
+        { "Second number:", F_EXPR, D_NONE, 1, NULL, "?" } } },
+    [XS_FDIV] = { "Further: Divisibility, Digits", "Divisibility Tests", 2, (field_t const[]){
+        { "Number:", F_EXPR, D_NONE, 0, "Number: a letter (ALPHA) for\neach digit not known: 53A7B2", NULL },
+        { "Divided by=", F_WHOLE, D_NONE, 0, "Divided by: e.g. 9, 11 or 12", NULL } } },
+    [XS_FCNT] = { "Further: Counting, Arrangements", "Counting", 6, (field_t const[]){
+        { "Count:", F_CHOICE, D_NONE, 0, "Count: the one that fits the\nquestion", "Arrange in a row|Row, some together|Row, no two together|Round a circle|Choose some|Share into boxes|Divisible by, 1 to n" },
+        { "How many:", F_EXPR, D_NONE, 1, "How many things, or a word with\nALPHA letters: LEVEL", "?" },
+        { "Chosen/boxes=", F_WHOLE, D_NONE, 1, "How many are chosen, or how many\nboxes", "?" },
+        { "The ones:", F_EXPR, D_NONE, 1, "The ones together, or apart:\nhow many, or the letters", "?" },
+        { "Groups:", F_EXPR, D_NONE, 1, "Groups: 7,5 for 7 men and 5\nwomen; divisible by: 4,6", "(empty: one group)" },
+        { "From each:", F_EXPR, D_NONE, 1, "From each: 2,3 for 2 men and 3\nwomen", "(with Groups)" } } },
+    [XS_FTAY] = { "Further: Taylor Series", "Taylor Series", 4, (field_t const[]){
+        { "f(x)=", F_EXPR, D_NONE, 0, "f(x): the function", NULL },
+        { "About x=", F_EXPR, D_NONE, 0, "About: in powers of (x-a), or\nnear x=a", NULL },
+        { "Up to power=", F_WHOLE, D_NONE, 1, "Up to: 3 for the term in\n(x-a)" CUBE, "(empty: 3)" },
+        { "Estimate at x=", F_EXPR, D_NONE, 1, NULL, "(empty: none)" } } },
+    [XS_FDSR] = { "Further: Series Solution of a DE", "Series Solution", 7, (field_t const[]){
+        { "d" SQ "y/dx" SQ "=", F_EXPR, D_NONE, 1, "d" SQ "y/dx" SQ ": in x, Y and D\n(ALPHA) for dy/dx: xD-2Y", "(first order: below)" },
+        { "or dy/dx=", F_EXPR, D_NONE, 1, "dy/dx: in x and Y", FNONE },
+        { "x" S0 "=", F_EXPR, D_NONE, 0, "The values given at the start:\nx, y and dy/dx there", NULL },
+        { "y" S0 "=", F_EXPR, D_NONE, 0, NULL, NULL },
+        { "dy/dx there=", F_EXPR, D_NONE, 1, NULL, "(for d" SQ "y/dx" SQ ")" },
+        { "Up to power=", F_WHOLE, D_NONE, 1, NULL, "(empty: 3)" },
+        { "Estimate y at x=", F_EXPR, D_NONE, 1, NULL, "(empty: none)" } } },
+    [XS_FLBN] = { "Further: Leibnitz's Theorem", "Leibnitz's Theorem", 3, (field_t const[]){
+        { "u=", F_EXPR, D_NONE, 0, "u, v: y is u\xa9v. The power of\nx is best as v:\nu=e^(3x), v=x" SQ, NULL },
+        { "v=", F_EXPR, D_NONE, 0, NULL, NULL },
+        { "Derivative n=", F_WHOLE, D_NONE, 1, "n: which derivative, e.g. 5", "(empty: the nth)" } } },
+    [XS_FTAN] = { "Further: t=tan(x/2) Substitution", "t=tan(x/2)", 3, (field_t const[]){
+        { "Solve or \xe6\xbb:", F_EXPR, D_NONE, 0, "An equation 3sin x+4cos x=2,\nan identity to prove, or a\nfunction to integrate", NULL },
+        { "From=", F_EXPR, D_NONE, 1, "From, To: the interval, or the\nlimits of the integral", "(empty: none)" },
+        { "To=", F_EXPR, D_NONE, 1, NULL, "(empty: none)" } } },
+    [XS_FDSB] = { "Further: DE by a Substitution", "DE by a Substitution", 11, (field_t const[]){
+        { "d" SQ "y/dx" SQ " times", F_EXPR, D_NONE, 1, "What stands in front of\nd" SQ "y/dx" SQ ", dy/dx and y, and the\nother side: all in x", "(empty: 0)" },
+        { "dy/dx times", F_EXPR, D_NONE, 1, NULL, "(empty: 0)" },
+        { "y times", F_EXPR, D_NONE, 1, NULL, "(empty: 0)" },
+        { "=", F_EXPR, D_NONE, 1, NULL, "(empty: 0)" },
+        { "or dy/dx=", F_EXPR, D_NONE, 1, "or dy/dx: in x and Y (ALPHA -)", FNONE },
+        { "Substitution:", F_EQ, D_NONE, 0, "Substitution: x=e^T, Y=xZ,\nZ=1/Y, Z=x+Y ...\n(T, Y, Z: ALPHA)", NULL },
+        { "x" S0 "=", F_EXPR, D_NONE, 1, "The values given (empty: the\ngeneral solution)", FNONE },
+        { "y" S0 "=", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "dy/dx there=", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "x" S1 "=", F_EXPR, D_NONE, 1, "Or y at a second x, when dy/dx\nis not given", FNONE },
+        { "y" S1 "=", F_EXPR, D_NONE, 1, NULL, FNONE } } },
+    [XS_FCH] = { "Further: Cayley-Hamilton Theorem", "Cayley-Hamilton", 4, (field_t const[]){
+        { "Row 1:", F_EXPR, D_NONE, 0, "Matrix M: " MROWS, NULL },
+        { "Row 2:", F_EXPR, D_NONE, 0, NULL, NULL },
+        { "Row 3:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "M to the power", F_WHOLE, D_NONE, 1, "The power wanted, 4 or -2\n(M\xe5\xca is always found)", "(empty: M\xe5\xca)" } } },
+    [XS_FWPL] = { "Further: w=f(z), w-Plane", "w=f(z)", 3, (field_t const[]){
+        { "w=", F_EXPR, D_NONE, 0, "w: in Z (ALPHA) and \x7f\x50:\n(Z+\x7f\x50)/(Z-1)", NULL },
+        { "z is on:", F_EQ, D_NONE, 0, "z is on: Abs(Z)=2, Abs(Z-1)=1,\nx=2 or Y=x", NULL },
+        { "Region has z=", F_EXPR, D_NONE, 1, "A point of the region, for the\nregion it goes to: 0 for the\ninside of |z|=2", "(empty: the curve only)" } } },
+    [XS_FDIR] = { "Further: Direction Cosines", "Direction Cosines", 4, (field_t const[]){
+        { "Vector:", F_EXPR, D_NONE, 1, "Vector: (2,-1,3), for a line its\ndirection", "(or the angles)" },
+        { "Angle with x-axis=", F_EXPR, D_NONE, 1, "Or the angles with the axes, in\ndegrees: two of them give the\nthird", FNONE },
+        { "Angle with y-axis=", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Angle with z-axis=", F_EXPR, D_NONE, 1, NULL, FNONE } } },
+    [XS_FCNB] = { "Further: Conic from its Focus", "Find a Conic", 7, (field_t const[]){
+        { "Curve:", F_CHOICE, D_NONE, 0, "Curve: its centre at O, its\nfocus on the x-axis", "Ellipse|Hyperbola|Parabola y" SQ "=4ax" },
+        { "a=", F_EXPR, D_NONE, 1, "Two of these rows (a parabola:\none). x" SQ "/a" SQ "+y" SQ "/b" SQ "=1:\na, b go with x, y", FNONE },
+        { "b=", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Eccentricity e=", F_EXPR, D_NONE, 1, "e: less than 1 for an ellipse,\nmore for a hyperbola", FNONE },
+        { "Focus: x=", F_EXPR, D_NONE, 1, "Focus: 4 for (4,0) or\nfoci (\xe5\xbe" "4,0)", FNONE },
+        { "Directrix: x=", F_EXPR, D_NONE, 1, "Directrix: 9 for the line x=9", FNONE },
+        { "Asymptote: y=x\xa9", F_EXPR, D_NONE, 1, "Asymptote (hyperbola): 3/4 for\ny=\xe5\xbe" "3/4 x", FNONE } } },
+    /* Numerical Methods (x_fnum.h) */
+    [XS_NITR] = { "Further: Root by Iteration", "Root by Iteration", 7, (field_t const[]){
+        { "Method:", F_CHOICE, D_NONE, 0, "Method: the one the question\nnames", "Bisection|False position|Secant|Fixed point x=g(x)|Newton-Raphson|Relaxation of x=g(x)" },
+        { "f(x) or g(x)=", F_EXPR, D_NONE, 0, "f(x): from f(x)=0\n(x=g(x): type g(x))", NULL },
+        { "x" S0 "=", F_NUM, D_NONE, 0, "x" S0 ", x" S1 ": the values to start with\n(a and b of the interval)", NULL },
+        { "x" S1 "=", F_NUM, D_NONE, 1, NULL, "?" },
+        { "Steps=", F_WHOLE, D_NONE, 1, "Steps: how many times", "(empty: until it settles)" },
+        { LAM "=", F_NUM, D_NONE, 1, LAM ": x" "\xe5\xde\xe5\xdb" S1 "=(1-" LAM ")x\xe5\xde+" LAM "g(x\xe5\xde)", "(empty: the best one)" },
+        { "Decimal places=", F_NUM, D_NONE, 1, "Decimal places wanted: 3, or\nthe greatest error: 0.001", "(empty: 5)" } } },
+    [XS_NSEQ] = { "Further: Ratio of Differences", "Ratio of Differences", 2, (field_t const[]){
+        { "Values:", F_EXPR, D_NONE, 0, "Values: the approximations in\norder, commas between", NULL },
+        { "Ratio=", F_NUM, D_NONE, 1, "Ratio: the one to extrapolate\nwith, 1/4 for the trapezium\nrule", "(empty: from the values)" } } },
+    [XS_NQUA] = { "Further: Midpoint, Trapezium", "M, T and S Rules", 7, (field_t const[]){
+        { "f(x)=", F_EXPR, D_NONE, 1, "f(x): the function to\nintegrate, or its M and T\nvalues below", "(or M and T below)" },
+        { "From=", F_NUM, D_NONE, 1, NULL, "?" },
+        { "To=", F_NUM, D_NONE, 1, NULL, "?" },
+        { "First n=", F_WHOLE, D_NONE, 1, "First n: how many strips to\nbegin with", "(empty: 1)" },
+        { "Times doubled=", F_WHOLE, D_NONE, 1, NULL, "(empty: 3)" },
+        { "T given:", F_EXPR, D_NONE, 1, "T, M given: the trapezium and\nmid-point values, commas\nbetween (or only T)", FNONE },
+        { "M given:", F_EXPR, D_NONE, 1, NULL, FNONE } } },
+    [XS_NDIF] = { "Further: dy/dx by Differences", "dy/dx by Differences", 6, (field_t const[]){
+        { "Method:", F_CHOICE, D_NONE, 0, NULL, "Forward difference|Central difference" },
+        { "f(x)=", F_EXPR, D_NONE, 1, "f(x): the function, or its\nvalues below", "(or values below)" },
+        { "At x=", F_NUM, D_NONE, 0, NULL, NULL },
+        { "h=", F_NUM, D_NONE, 0, "h: the step", NULL },
+        { "Times halved=", F_WHOLE, D_NONE, 1, NULL, "(empty: 3)" },
+        { "Values of f:", F_EXPR, D_NONE, 1, "Values: f(x),f(x+h), or\nf(x-h),f(x+h) for central", FNONE } } },
+    [XS_NPOL] = { "Further: Polynomial by Points", "Polynomial by Points", 5, (field_t const[]){
+        { "Method:", F_CHOICE, D_NONE, 0, "Newton's: x in equal steps", "Newton (equal steps)|Lagrange (any steps)" },
+        { "Values of x:", F_EXPR, D_NONE, 0, "Values: commas between,\n0,1,2,3", NULL },
+        { "Values of f:", F_EXPR, D_NONE, 0, NULL, NULL },
+        { "Estimate at x=", F_EXPR, D_NONE, 1, "x: one value, or some with\ncommas", "(empty: none)" },
+        { "Up to degree=", F_WHOLE, D_NONE, 1, "Up to degree: 2 for a quadratic\n(Newton's only)", "(empty: all)" } } },
+    [XS_NERR] = { "Further: Relative Error", "Errors", 8, (field_t const[]){
+        { "Find:", F_CHOICE, D_NONE, 0, "Find: what the question is\nabout", "Error of a value|Rounding or chopping|Error in f(x)" },
+        { "Exact=", F_EXPR, D_NONE, 1, NULL, "?" },
+        { "Approximate=", F_EXPR, D_NONE, 1, NULL, "?" },
+        { "Decimal places=", F_WHOLE, D_NONE, 1, NULL, "?" },
+        { "Numbers added=", F_WHOLE, D_NONE, 1, "How many rounded numbers are\nadded up", "(empty: 1)" },
+        { "f(x)=", F_EXPR, D_NONE, 1, NULL, "?" },
+        { "x=", F_NUM, D_NONE, 1, "x and the most it can be out by:\n2.5 and 0.05", "?" },
+        { "Error in x=", F_NUM, D_NONE, 1, NULL, "?" } } },
     /* V110FMSTATS: Further Maths, statistics (x_fstats.h) */
 #define SMPL \
         { "Data:", F_EXPR, D_NONE, 1, "Data: the values, commas\nbetween: 1.2,3.4 (or fill in\nwhat the question gives)", FNONE }, \
@@ -1033,6 +1301,18 @@ static form_t const sforms[XS_N] = {
         { "Residual at:", F_EXPR, D_NONE, 1, "Residual: a point of the data,\ne.g. 3,7.2", FNONE },
         { "H1: \xe6\x50", F_CHOICE, D_NONE, 0, "H1: <0 negative, >0 positive,\n\x11" "0 any correlation", "<0|>0|\x11" "0" },
         { "Level %=", F_NUM, D_NONE, 1, "Level: of the hypothesis test\nof r, e.g. 5", "(empty: no test)" } } },
+    [XS_FRSS] = { "Further: RSS, Line from Sxx", "Sxx, Sxy and RSS", 11, (field_t const[]){
+        { "n=", F_WHOLE, D_NONE, 1, "What the question gives; the\nrest empty", FNONE },
+        { "Mean of x=", F_NUM, D_NONE, 1, "The means: to find the line", FNONE },
+        { "Mean of y=", F_NUM, D_NONE, 1, NULL, FNONE },
+        { "Sxx=", F_NUM, D_NONE, 1, NULL, FNONE },
+        { "Syy=", F_NUM, D_NONE, 1, NULL, FNONE },
+        { "Sxy=", F_NUM, D_NONE, 1, NULL, FNONE },
+        { "The line y=", F_EXPR, D_NONE, 1, "If it is given: 3.1+0.7x", FNONE },
+        { "RSS=", F_NUM, D_NONE, 1, "RSS: residual sum of squares", FNONE },
+        { "r=", F_NUM, D_NONE, 1, "r: the correlation coefficient", FNONE },
+        { "Estimate y at x=", F_NUM, D_NONE, 1, NULL, FNONE },
+        { "Residual at:", F_EXPR, D_NONE, 1, "Residual: a point of the data,\ne.g. 3,7.2", FNONE } } },
     [XS_FEST] = { "Further: Estimate from a Line", "Estimate from a Line", 6, (field_t const[]){
         { "Line:", F_EQ, D_NONE, 0, "Line: the regression line as\nprinted, y=-10.26x+1013", NULL },
         { "r" SQ "=", F_NUM, D_NONE, 1, "r" SQ " or r: as printed", FNONE },
@@ -1061,7 +1341,7 @@ static form_t const sforms[XS_N] = {
         { "They are:", F_CHOICE, D_NONE, 0, "They are: 10 different items,\nor one item cut, repeated or\nmultiplied", "separate items|one item, times it" },
         { "From=", F_NUM, D_NONE, 1, "From, To: at least 9.4 is From,\nless than 31 is To", FNONE },
         { "To=", F_NUM, D_NONE, 1, NULL, FNONE },
-        { "Probability=", F_NUM, D_NONE, 1, "Probability: given, to find the\nvalue with it below", FNONE },
+        { "Probability=", F_NUM, D_NONE, 1, "Probability: given, to find the\nvalue with it below (0.5: the\nmedian)", FNONE },
         { "Mean of n=", F_WHOLE, D_NONE, 1, "Mean of n: the mean of this\nmany values of the total", FNONE },
         { "Exactly=", F_NUM, D_NONE, 1, "Exactly: P(total=5), when they\nare all counts: B(6,0.4) Po(3)", FNONE } } },
     [XS_FUNIF] = { "Further: Uniform Distribution", "Uniform Distribution", 15, (field_t const[]){
@@ -1080,7 +1360,7 @@ static form_t const sforms[XS_N] = {
         { "Split: values=", F_WHOLE, D_NONE, 1, "Split at, with more values: 3\nrolls, 1 of them below it and\n2 above", "(empty: 2)" },
         { "how many below=", F_WHOLE, D_NONE, 1, NULL, "(empty: 1)" },
         { "SDs from mean=", F_NUM, D_NONE, 1, "SDs from mean: P(X is further\nthan this many SDs from it);\n1/2 for 2(X-" MU ")" DIV "\xe6\x51>1", FNONE } } },
-    [XS_FPDF] = { "Further: pdf f(x), cdf F(x)", "pdf f(x), cdf F(x)", 16, (field_t const[]){
+    [XS_FPDF] = { "Further: pdf f(x), cdf F(x)", "pdf f(x), cdf F(x)", 18, (field_t const[]){
         { "Given:", F_CHOICE, D_NONE, 0, "Given: the probability density\nfunction f(x), or the\ncumulative one F(x)", "f(x), the pdf|F(x), the cdf" },
         { "Function=", F_EXPR, D_NONE, 0, "Its part that is not 0 or 1, in\nx, letters too: K(4-x)", NULL },
         { "From x=", F_EXPR, D_NONE, 0, "From, to: where that part\napplies", NULL },
@@ -1096,8 +1376,10 @@ static form_t const sforms[XS_N] = {
         { "Find E of:", F_EXPR, D_NONE, 1, "Find E of: e.g. 1/x or x" SQ, FNONE },
         { "Letter is=", F_EXPR, D_NONE, 1, "Letter is: its value, when\nthe question gives one later\n(empty: answers with it in)", FNONE },
         { "Given P(X<k): k=", F_EXPR, D_NONE, 1, "When a probability is given to\nfind the letters: P(X<k)=p\n(two of them: 1,2.5)", FNONE },
-        { "p=", F_EXPR, D_NONE, 1, NULL, FNONE } } },
-    [XS_FDRV] = { "Further: Discrete X: E, Var", "Discrete X: E, Var", 8, (field_t const[]){
+        { "p=", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Exact values x=", F_EXPR, D_NONE, 1, "Part discrete: X can also be\nexactly these, commas between:\n0,10, each with its own P", FNONE },
+        { "their P=", F_EXPR, D_NONE, 1, NULL, FNONE } } },
+    [XS_FDRV] = { "Further: Discrete X: E, Var", "Discrete X: E, Var", 9, (field_t const[]){
         { "Values of x:", F_EXPR, D_NONE, 0, "Values of x: commas between,\n0,1,2,3", NULL },
         { "P(X=x):", F_EXPR, D_NONE, 0, "P(X=x): one for each x, commas\nbetween, letters too; or the\nformula in x: Kx(5-x)", NULL },
         { "E(X) given=", F_EXPR, D_NONE, 1, "E(X): when it is given, to find\nthe letters", FNONE },
@@ -1105,7 +1387,8 @@ static form_t const sforms[XS_N] = {
         { "Values added=", F_WHOLE, D_NONE, 1, "Values added: the sum of this\nmany values of X", FNONE },
         { "Letter is=", F_EXPR, D_NONE, 1, "Letter is: its value, when\nthe question gives one later", FNONE },
         { "X from=", F_NUM, D_NONE, 1, "X from, to: for a probability", FNONE },
-        { "X to=", F_NUM, D_NONE, 1, NULL, FNONE } } },
+        { "X to=", F_NUM, D_NONE, 1, NULL, FNONE },
+        { "Given X>", F_NUM, D_NONE, 1, "Given X>: P(X from..to | X > this)\nE.g. this = E(X)", FNONE } } },
     [XS_FPOIS] = { "Further: Poisson Distribution", "Poisson Distribution", 14, (field_t const[]){
         { "Mean=", F_NUM, D_NONE, 1, "Mean: the average rate (or n\nand p of a binomial)", "(empty: found)" },
         { "SD=", F_NUM, D_NONE, 1, "SD: when it is given and not\nthe mean (variance v: \xe6\x7fv)", FNONE },
@@ -1142,6 +1425,86 @@ static form_t const sforms[XS_N] = {
     [XS_FSIM] = { "Further: Simulation, Estimate P", "Simulation", 2, (field_t const[]){
         { "Number " LE "t:", F_WHOLE, D_NONE, 0, "Number: from the spreadsheet's\ncolumn, beside the value asked", NULL },
         { "Rows in all:", F_WHOLE, D_NONE, 0, "Rows in all: how many times it\nwas simulated, e.g. 100", NULL } } },
+    [XS_FPTEST] = { "Further: Test, Type I and II", "Test, Type I and II", 12, (field_t const[]){       /* V200AQAFM */
+        { "Test of:", F_CHOICE, D_NONE, 0, "Test of: what H0 is about", "Poisson mean \xe6\x4a|Binomial p|Normal mean \xe6\x4b|\xe6\x56" SQ ": its value given|p, tries until a success" },
+        { "H0: value=", F_NUM, D_NONE, 1, "H0: its value if nothing has\nchanged (\xe6\x56" SQ ": leave empty)", "(\xe6\x56" SQ ": none)" },
+        { "H1:", F_CHOICE, D_NONE, 0, "H1: < less, > exceeds, more,\n\x11 different", H1ROW },
+        { "Level %=", F_NUM, D_NONE, 0, "Level: the significance level,\ne.g. 5 for 5%", NULL },
+        { "Observed=", F_NUM, D_NONE, 1, "Observed: the number counted,\nor the sample's mean", FNONE },
+        { "n (or times)=", F_NUM, D_NONE, 1, "n: tries, sample; Poisson: times\nas long; \xe6\x56" SQ ": degrees of\nfreedom; or which success", "(Poisson: 1)" },
+        { "SD=", F_NUM, D_NONE, 1, "SD: the population's (a\nvariance v: \xe6\x7fv)", "(normal mean only)" },
+        { "True value=", F_NUM, D_NONE, 1, "True value: what it really is,\nfor Type II and the power", FNONE },
+        { "Region:", F_CHOICE, D_NONE, 0, "Region: when the question gives\nthe critical region", "find it|X" LE "c|X" GE "c|X" LE "c or X" GE "d" },
+        { "c=", F_NUM, D_NONE, 1, "c, d: the ends of the region\nthe question gives", FNONE },
+        { "d=", F_NUM, D_NONE, 1, NULL, FNONE },
+        { "P(Type II)=", F_NUM, D_NONE, 1, "P(Type II): the most it may be,\nto find the sample's size n", "(to find n)" } } },
+    [XS_FEXPO] = { "Further: Exponential Distribution", "Exponential", 9, (field_t const[]){
+        { "Rate " LAM "=", F_NUM, D_NONE, 1, "Rate: f(x)=" LAM "e^(-" LAM "x)", "(empty: found, or " LAM ")" },
+        { "or mean=", F_NUM, D_NONE, 1, "Mean: 1\xf7" LAM, FNONE },
+        { "or SD=", F_NUM, D_NONE, 1, NULL, FNONE },
+        { "Find P(X<) for x=", F_NUM, D_NONE, 1, NULL, FNONE },
+        { "Find P(X>) for x=", F_NUM, D_NONE, 1, NULL, FNONE },
+        { "Between a=", F_NUM, D_NONE, 1, "a, b: P(a<X<b)", FNONE },
+        { "and b=", F_NUM, D_NONE, 1, NULL, FNONE },
+        { "Given X>", F_NUM, D_NONE, 1, "Given: already waited this\nlong (with P(X>) above)", FNONE },
+        { "P(X<x)=", F_NUM, D_NONE, 1, "P(X<x): to find x (0.5: the\nmedian)", FNONE } } },
+    /* V200FMOPTS (x_fmstat.h) */
+    [XS_SPGF] = { "Further: Generating Function", "Generating Function", 8, (field_t const[]){
+        { "X:", F_CHOICE, D_NONE, 0, "X: G(t) as printed, or X's\ndistribution to find it", "G(t) typed|Binomial n, p|Poisson, mean " LAM "|Geometric p|Negative binomial r, p|1 to n, equally likely" },
+        { "G(t)=", F_EXPR, D_NONE, 1, "G(t): with T (ALPHA \xb9); a\nconstant to find: K", "?" },
+        { "n or r=", F_EXPR, D_NONE, 1, NULL, "?" },
+        { "p or " LAM "=", F_EXPR, D_NONE, 1, NULL, "?" },
+        { "Y has G(t)=", F_EXPR, D_NONE, 1, "Y: another variable, for X+Y", FNONE },
+        { "aX+b: a=", F_NUM, D_NONE, 1, "a, b: for the generating\nfunction of aX+b", FNONE },
+        { "b=", F_NUM, D_NONE, 1, NULL, FNONE },
+        { "P(X=) for", F_EXPR, D_NONE, 1, "Which probabilities: 2 or 0,1,2", "(empty: 0 to 4)" } } },
+    [XS_SVAR] = { "Further: Variance, F Test", "Variance, F Test", 11, (field_t const[]){
+        { "Test of:", F_CHOICE, D_NONE, 0, "Test of: one variance, or two\nto compare", "one variance (\xe6\x56" SQ ")|two variances (F)" },
+        { "Data:", F_EXPR, D_NONE, 1, "Data: the values, commas\nbetween, or n and s" SQ, FNONE },
+        { "n=", F_WHOLE, D_NONE, 1, NULL, "(empty: from data)" },
+        { "s" SQ "=", F_NUM, D_NONE, 1, "s" SQ ": the unbiased estimate of\nthe variance (an SD s: s" SQ ")", "(empty: from data)" },
+        { "H0: \xe6\x51" SQ "=", F_NUM, D_NONE, 1, "H0: the variance to test", "(empty: no test)" },
+        { "Data of Y:", F_EXPR, D_NONE, 1, "Y: the second sample", FNONE },
+        { "n of Y=", F_WHOLE, D_NONE, 1, NULL, "(empty: from data)" },
+        { "s" SQ " of Y=", F_NUM, D_NONE, 1, NULL, "(empty: from data)" },
+        { "H1:", F_CHOICE, D_NONE, 0, "H1: < less, > more,\n\x11 different", H1ROW },
+        { "Level %=", F_NUM, D_NONE, 1, "Level: the significance level,\ne.g. 5 for 5%", "(empty: no test)" },
+        { "Interval %=", F_NUM, D_NONE, 1, "Interval: 95 for a 95%\nconfidence interval", FNONE } } },
+    [XS_STWO] = { "Further: Difference of Two Means", "Two Means", 13, (field_t const[]){
+        { "Test:", F_CHOICE, D_NONE, 0, "Test: t when the variances are\nnot known but equal; pairs: use\nt Test, Wilcoxon Test", "t, pooled variance|Normal (z): \xe6\x51 known or large" },
+        { "X data:", F_EXPR, D_NONE, 1, "X, Y: the two samples, or n,\nmean and variance of each", FNONE },
+        { "n of X=", F_WHOLE, D_NONE, 1, NULL, "(empty: from data)" },
+        { "Mean of X=", F_NUM, D_NONE, 1, NULL, "(empty: from data)" },
+        { "Variance of X=", F_NUM, D_NONE, 1, "Variance: s" SQ ", or \xe6\x51" SQ " if known", "(empty: from data)" },
+        { "Y data:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "n of Y=", F_WHOLE, D_NONE, 1, NULL, "(empty: from data)" },
+        { "Mean of Y=", F_NUM, D_NONE, 1, NULL, "(empty: from data)" },
+        { "Variance of Y=", F_NUM, D_NONE, 1, NULL, "(empty: from data)" },
+        { "H0: X-Y mean=", F_NUM, D_NONE, 1, "H0: the difference of the means", "(empty: 0, the same)" },
+        { "H1: X's mean", F_CHOICE, D_NONE, 0, "H1: X's mean is < less, > more,\n\x11 different", H1ROW },
+        { "Level %=", F_NUM, D_NONE, 1, "Level: the significance level,\ne.g. 5 for 5%", "(empty: no test)" },
+        { "Interval %=", F_NUM, D_NONE, 1, "Interval: 95 for a 95%\nconfidence interval", FNONE } } },
+    [XS_SRANK] = { "Further: Rank-Sum, Sign Test", "Rank-Sum, Sign Test", 9, (field_t const[]){
+        { "Test:", F_CHOICE, D_NONE, 0, "Rank-sum: two separate samples.\nSign: one sample, or pairs", "Wilcoxon rank-sum|Sign test" },
+        { "X data:", F_EXPR, D_NONE, 1, "X, Y: the values, commas\nbetween, or the counts below", FNONE },
+        { "Y data:", F_EXPR, D_NONE, 1, NULL, FNONE },
+        { "Median in H0=", F_NUM, D_NONE, 1, NULL, "(empty: 0)" },
+        { "W, or number +", F_NUM, D_NONE, 1, "When there is no data: the rank\nsum of the smaller sample; or\nhow many are above", "(empty: from data)" },
+        { "m=", F_WHOLE, D_NONE, 1, "m, n: how many in the smaller\nsample, and in the other", "(empty: from data)" },
+        { "n=", F_WHOLE, D_NONE, 1, NULL, "(empty: from data)" },
+        { "H1: X is", F_CHOICE, D_NONE, 0, "H1: X is < lower, > higher,\n\x11 different", H1ROW },
+        { "Level %=", F_NUM, D_NONE, 0, "Level: the significance level,\ne.g. 5 for 5%", NULL } } },
+    [XS_SESTM] = { "Further: Estimators, Bias", "Estimators, Bias", 10, (field_t const[]){
+        { "Estimator:", F_CHOICE, D_NONE, 0, "Estimator: a sum of the values,\nor the largest of them", "aX" S1 "+bX" S2 "+...|Largest of n values" },
+        { "E(X)=", F_EXPR, D_NONE, 1, "E(X), Var(X): with letters, M\nand S" SQ ". Different for each:\ncommas between", "?" },
+        { "Var(X)=", F_EXPR, D_NONE, 1, NULL, "?" },
+        { "a,b,...=", F_EXPR, D_NONE, 1, "The number in front of each X:\n1/4,1/4,1/2 (a letter to find\ntoo)", "?" },
+        { "Second one:", F_EXPR, D_NONE, 1, "A second estimator, to compare", FNONE },
+        { "F(x)=", F_EXPR, D_NONE, 1, "F(x): the cumulative function,\nx/A when X is uniform, 0 to A", "?" },
+        { "Least x=", F_EXPR, D_NONE, 1, NULL, "?" },
+        { "Greatest x=", F_EXPR, D_NONE, 1, NULL, "?" },
+        { "n=", F_EXPR, D_NONE, 1, "n: a number, or N", "?" },
+        { "How many of each:", F_EXPR, D_NONE, 1, "2,N-2: that many with each\nmultiplier. With a,b= in R: r is\n1 to this", "(empty: 1)" } } },
     [XS_FSAY] = { "Further: Explain, Comment", "Explain, Comment", 1, (field_t const[]){
         { "About:", F_CHOICE, D_NONE, 0, "About: what the question asks\nyou to explain or comment on", "why binomial or Poisson|conditions for Poisson|why take a sample|a random sample|bias|why a test on r|why not a test on r|not a random variable|correlation, not cause|effect size|why a t test or Wilcoxon|why pairs|why the interval is valid|what the interval says|the significance level|simulation|is the model suitable|an outlier on a scatter diagram" } } },
     /* V110FMMECH: Further Maths mechanics (x_fmech.h, x_fmech2.h) */
@@ -1180,7 +1543,7 @@ static form_t const sforms[XS_N] = {
     [XS_MOBL] = { "Further: Oblique Collision", "Oblique Collision", 12, (field_t const[]){
         { "Mass of A=", F_EXPR, D_NONE, 0, "Two spheres. Line of centres:\nalong \x7f\x50, or choose along j", NULL },
         { "Mass of B=", F_EXPR, D_NONE, 0, NULL, NULL },
-        { "Given as:", F_CHOICE, D_NONE, 0, "Velocities: how the question\ngives them", "(\x7f\x50, j)|(speed, angle)|(\x7f\x50, j), line along j" },
+        { "Given as:", F_CHOICE, D_NONE, 0, "Velocities: how the question\ngives them", "(\x7f\x50, j)|(speed, angle)|(\x7f\x50, j), line along j|(\x7f\x50, j), they join" },
         { "A before:", F_EXPR, D_NONE, 1, "(3,-2) or 3\x7f\x50-2J; or\n(speed, angle to line of centres)", FIND },
         { "B before:", F_EXPR, D_NONE, 1, "At rest: 0. Going the other way\nalong the line: (-3,0)", FIND },
         { "A after:", F_EXPR, D_NONE, 1, NULL, FIND },
@@ -1190,8 +1553,9 @@ static form_t const sforms[XS_N] = {
         { "A's angle=", F_EXPR, D_NONE, 1, "After, to the line of centres", FNONE },
         { "B's angle=", F_EXPR, D_NONE, 1, NULL, FNONE },
         ACCROW } },
-    [XS_MWALL] = { "Further: Bounce, Wall or Floor", "Bounce", 15, (field_t const[]){
-        { "Surface:", F_CHOICE, D_NONE, 0, "Which way the wall or floor\nlies", "Along \x7f\x50 (a floor)|Along j (a wall)" },
+    [XS_MWALL] = { "Further: Bounce, Wall or Floor", "Bounce", 16, (field_t const[]){
+        { "Surface:", F_CHOICE, D_NONE, 0, "Which way the wall or floor\nlies", "Along \x7f\x50 (a floor)|Along j (a wall)|Along another vector" },
+        { "Wall along:", F_EXPR, D_NONE, 1, "The wall's direction, e.g.\n2\x7f\x50+J or (2,1)", FIND },
         { "Before: u=", F_EXPR, D_NONE, 1, "A speed, or 3\x7f\x50-4J or (3,-4)", FIND },
         { "Angle, surface=", F_EXPR, D_NONE, 1, "With a speed: the angle between\nits path and the surface", "(empty: at 90" DEG ")" },
         { "After: v=", F_EXPR, D_NONE, 1, NULL, FIND },
@@ -1205,6 +1569,19 @@ static form_t const sforms[XS_N] = {
         { "Energy kept, %=", F_EXPR, D_NONE, 1, "Its kinetic energy after, as a %\nof before", FNONE },
         { "Stops after=", F_EXPR, D_NONE, 1, "Dropped, bouncing until it\nstops: the whole time", FNONE },
         { "g=", F_EXPR, D_NONE, 1, "Filled in (9.8 too): the times of\nthe bounces until it stops", G98 },
+        ACCROW } },
+    [XS_MSUC] = { "Further: Another Collision", "Another Collision", 12, (field_t const[]){
+        { "B then hits:", F_CHOICE, D_NONE, 0, "A hits B. Then B hits a wall,\nor a third ball C", "a wall|a third ball C" },
+        { "Mass of A=", F_EXPR, D_NONE, 1, "Letters too: M, 2M, KM", "?" },
+        { "Mass of B=", F_EXPR, D_NONE, 1, NULL, "?" },
+        { "A before: u=", F_EXPR, D_NONE, 1, "Speeds: towards the wall or C\nis +. A letter too: U", "?" },
+        { "B before: u=", F_EXPR, D_NONE, 1, NULL, "(empty: 0)" },
+        { "e, A and B=", F_EXPR, D_NONE, 1, "e: coefficient of restitution.\nEmpty: which e make A and B\nmeet again", FIND },
+        { "e, the wall=", F_EXPR, D_NONE, 1, "e: between B and the wall", FIND },
+        { "To the wall=", F_EXPR, D_NONE, 1, "To the wall: the distance when A\nhits B, to find where they\nmeet again", FNONE },
+        { "Mass of C=", F_EXPR, D_NONE, 1, NULL, "?" },
+        { "C before: u=", F_EXPR, D_NONE, 1, NULL, "(empty: 0)" },
+        { "e, B and C=", F_EXPR, D_NONE, 1, "e: between B and C", "(empty: the same e)" },
         ACCROW } },
     [XS_MIMP] = { "Further: Impulse and Momentum", "Impulse", 7, (field_t const[]){
         { "Mass=", F_EXPR, D_NONE, 1, "One particle: impulse =\nchange in momentum", FIND },
@@ -1303,9 +1680,9 @@ static form_t const sforms[XS_N] = {
         { "Hung from:", F_EXPR, D_NONE, 1, "Hung from: that point (x,y)", FNONE },
         { "G is at:", F_EXPR, D_NONE, 1, "Where the question says the\ncentre of mass is: finds a letter", FNONE },
         ACCROW } },
-    [XS_MCOMC] = { "Further: Centre of Mass, Curve", "Centre of Mass", 11, (field_t const[]){
-        { "Shape:", F_CHOICE, D_NONE, 0, "A flat region (lamina), or a\nsolid of revolution", "Lamina, under a curve|Solid about the x-axis|Solid about the y-axis" },
-        { "Curve y=", F_EXPR, D_NONE, 0, "In x, e.g. 4-x" SQ ". About the\ny-axis: x= in Y", NULL },
+    [XS_MCOMC] = { "Further: Centre of Mass, Curve", "Centre of Mass", 12, (field_t const[]){
+        { "Shape:", F_CHOICE, D_NONE, 0, "A flat region (lamina), or a\nsolid of revolution", "Lamina, under a curve|Solid about the x-axis|Solid about the y-axis|Rod, density varies" },
+        { "Curve y=", F_EXPR, D_NONE, 1, "In x, e.g. 4-x" SQ ". About the\ny-axis: x= in Y", "?" },
         { "From=", F_EXPR, D_NONE, 1, NULL, "(empty: 0)" },
         { "To=", F_EXPR, D_NONE, 1, "Letters too: K", "(empty: meets the axis)" },
         { "Lower curve y=", F_EXPR, D_NONE, 1, "Between two curves: the lower", "(empty: the x-axis)" },
@@ -1314,6 +1691,7 @@ static form_t const sforms[XS_N] = {
         { "Cut off:", F_EXPR, D_NONE, 1, "A part taken away: its corners,\n(0,0),(2,0),(2,4)", FNONE },
         { "Can it be at=", F_EXPR, D_NONE, 1, "To check a height asked about,\nor find the letter for it", FNONE },
         { "Hung from:", F_EXPR, D_NONE, 1, "Hung from: that point (x,y)", FNONE },
+        { "Density=", F_EXPR, D_NONE, 1, "Density: when it is not uniform,\nas printed, e.g. K(1+x)", "(empty: uniform)" },
         ACCROW } },
     [XS_MTOP] = { "Further: Slide or Topple", "Slide or Topple", 7, (field_t const[]){
         { "Base width=", F_EXPR, D_NONE, 1, "Along the slope (a circle: its\ndiameter)", "(empty: to find)" },
@@ -1381,21 +1759,26 @@ static form_t const sforms[XS_N] = {
         { "Point: y=", F_EXPR, D_NONE, 1, NULL, FNONE },
         { "Range to check=", F_EXPR, D_NONE, 1, "Can it get this far along level\nground?", FNONE },
         ACCROW } },
-    [XS_MSPR] = { "Further: Springs, Elastic Strings", "Springs, Elastic", 15, (field_t const[]){
+    [XS_MSPR] = { "Further: Springs, Elastic Strings", "Springs, Elastic", 20, (field_t const[]){
         { "Modulus " LAM "=", F_EXPR, D_NONE, 1, "Modulus of elasticity, in N\n(letters too: 4MG)", FIND },
         { "Natural length=", F_EXPR, D_NONE, 1, NULL, FIND },
         { "Mass=", F_EXPR, D_NONE, 1, "Mass: of what hangs from it", FNONE },
         { "Extension=", F_EXPR, D_NONE, 1, "Extension: length minus natural\nlength", FIND },
         { "Tension=", F_EXPR, D_NONE, 1, NULL, FIND },
         { "Elastic energy=", F_EXPR, D_NONE, 1, NULL, FIND },
-        { "Then:", F_CHOICE, D_NONE, 0, "What happens to the mass", "It stays at rest|Set moving from rest|Its top end is moved|Dropped from the top" },
+        { "Then:", F_CHOICE, D_NONE, 0, "What happens to the mass", "It stays at rest|Set moving from rest|Its top end is moved|Dropped from the top|Let go when stretched|Pulled along a table" },
         { "Start speed=", F_EXPR, D_NONE, 1, "Downwards, at the start", FNONE },
         { "Resistance \xb9 v=", F_EXPR, D_NONE, 1, "Resistance 3v: 3", FNONE },
         { "Top's accel.=", F_EXPR, D_NONE, 1, "Top end moved: its acceleration\nupwards, in T, e.g. KT", FNONE },
         { "g=", F_EXPR, D_NONE, 1, NULL, G98 },
         { "Stiffness k=", F_EXPR, D_NONE, 1, "Stiffness: in N/m, T=kx", FIND },
-        { "Slope's angle=", F_EXPR, D_NONE, 1, "It rests on a smooth slope", FNONE },
+        { "Slope's angle=", F_EXPR, D_NONE, 1, "It rests on a smooth slope\n(0: a smooth table)", FNONE },
         { "Pulled further=", F_EXPR, D_NONE, 1, "Set moving: let go from this far\nbeyond its rest position", FNONE },
+        { "Length then=", F_EXPR, D_NONE, 1, "Its speed when it is this far\nfrom the fixed end", FNONE },
+        { "Start length=", F_EXPR, D_NONE, 1, "How far from the fixed end it is\nat the start", FNONE },
+        { "Pull=", F_EXPR, D_NONE, 1, "Pulled along a table: the force,\naway from the fixed end", FNONE },
+        { "Pull's angle=", F_EXPR, D_NONE, 1, "Above the table", FNONE },
+        { MU "=", F_EXPR, D_NONE, 1, "A rough table: the coefficient\nof friction", FNONE },
         ACCROW } },
     [XS_MSHM] = { "Further: Simple Harmonic Motion", "Simple Harmonic", 11, (field_t const[]){
         { "Amplitude a=", F_EXPR, D_NONE, 1, "Fill in what is given; the rest\nis found", FIND },
@@ -1432,7 +1815,7 @@ static form_t const sforms[XS_N] = {
         { "Start x=", F_EXPR, D_NONE, 1, NULL, "(empty: 0)" },
         { "In V, find:", F_CHOICE, D_NONE, 0, "With a force in v", "The time|The distance" },
         { "It moves:", F_CHOICE, D_NONE, 0, "Up or down: its weight is put in\nfor you", "Level|Falling|Straight up" },
-        { "Until v=", F_EXPR, D_NONE, 1, "And the work done against the\nresistance up to there", FNONE },
+        { "Until v=", F_EXPR, D_NONE, 1, "And the work done up to there", FNONE },
         { "Until accel.=", F_EXPR, D_NONE, 1, NULL, FNONE },
         { "Until x or t=", F_EXPR, D_NONE, 1, NULL, FNONE },
         { "g=", F_EXPR, D_NONE, 1, NULL, G98 },
@@ -1462,7 +1845,8 @@ static form_t const sforms[XS_N] = {
         { "g=", F_EXPR, D_NONE, 1, NULL, G98 },
         ACCROW } },
     [XS_MSAY] = { "Further: Explain, Mechanics", "Explain, Mechanics", 1, (field_t const[]){
-        { "About:", F_CHOICE, D_NONE, 0, "What the question asks you to\nexplain, state or improve", "Improve the model (pulleys)|Smooth: line of centres|Particle|Light string or rod|Inextensible string|Smooth pulley, peg, ring|Constant resistance|Perfectly elastic, e=1|Elastic: a bigger load|Uniform|Rigid, lamina|Triangle of forces|Friction not needed|Energy conserved" } } },
+        { "About:", F_CHOICE, D_NONE, 0, "What the question asks you to\nexplain, state or improve", "Improve the model (pulleys)|Smooth: line of centres|Particle|Light string or rod|Inextensible string|Smooth pulley, peg, ring|Constant resistance|Perfectly elastic, e=1|Elastic: a bigger load|Uniform|Rigid, lamina|Triangle of forces|Friction not needed|Energy conserved|Rough, not smooth|Why an inequality" } } },
+    [XS_DISCR] = { "Further: Discrete, Decision", "Discrete", 0, NULL },          /* V200DISC: xq_solve_form opens its topics */
     /* V110EDEXCEL: Edexcel's own (xs_shown) */
     [XS_NAPPROX] = { "Normal Approximation", "Normal Approximation", 5, (field_t const[]){
         { "n=", F_WHOLE, D_NONE, 0, "X~B(n, p), taken as Normal", NULL },
@@ -1569,7 +1953,7 @@ static form_t const eforms[] = {
         { "Given:", F_CHOICE, D_NONE, 0, "Given: the angle with the\nground, as the question has it", ANGLE_IS },
         { "Its value=", F_NUM, D_NONE, 1, NULL, "(empty: the letter " THETA ")" },
         { "Rod length=", F_NUM, D_NONE, 0, "Rod length: as printed, e.g. 2a\n(ALPHA A), and so every length", NULL },
-        { "Peg from A=", F_NUM, D_NONE, 1, "Peg from A: where the string or\npeg is", "(empty: at the top)" },
+        { "Peg from A=", F_NUM, D_NONE, 1, "Peg from A: along the rod. Given\nits height? Use Further: Rod,\nPeg or Hinge", "(along the rod)" },
         { "Rod's weight=", F_NUM, D_NONE, 1, "Rod's weight: in N", "(empty: Mg)" },
         { "Its place=", F_NUM, D_NONE, 1, "Its place: the centre of mass,\nmeasured from A", "(empty: middle)" },
         { "Load=", F_NUM, D_NONE, 1, "Load on the rod: 2 for 2M (in N\nif the rod's weight is)", "(empty: none)" },
@@ -1697,7 +2081,7 @@ static form_t const eforms[] = {
         { "From=", F_NUM, D_NONE, 1, "From, To: the limits, in x\n(both empty: no limits, +c)", "(empty: +c)" },
         { "To=", F_NUM, D_NONE, 1, NULL, "(empty: +c)" } } },
     [XS_ROOT] = { "Root: Sign Change, Iteration", "Locate a Root", 10, (field_t const[]){
-        { "f(x)=", F_EXPR, D_NONE, 0, "f(x): the root is where f(x)=0,\ne.g. x" "\xe5\xc3" "-2x-5", NULL },
+        { "f(x)=", F_EXPR, D_NONE, 1, "f(x): the root is where f(x)=0,\ne.g. x" "\xe5\xc3" "-2x-5", "(Iteration: g(x) is enough)" },
         { "From=", F_NUM, D_NONE, 1, "From, To: where the root lies\n(empty: no sign change)", "(empty: none)" },
         { "To=", F_NUM, D_NONE, 1, NULL, "(empty: none)" },
         { "Root to show=", F_NUM, D_NONE, 1, "Root to show: as printed, 0.432 (to\n3 d.p.); its interval is found", "(empty: none)" },
@@ -1738,7 +2122,7 @@ static form_t const eforms[] = {
         ACCROW } },
     [XS_IMPLICIT] = { "Implicit Curve", "Implicit Curve", 7, (field_t const[]){
         { "Curve:", F_EQ, D_NONE, 0, "Curve: its equation in x and y,\ne.g. x" SQ "+xy+y" SQ "=7 (y: ALPHA Y)", NULL },
-        { "At x=", F_NUM, D_NONE, 1, "At x, y: a point, for its\ntangent and normal (empty: none)", "(empty: none)" },
+        { "At x=", F_NUM, D_NONE, 1, "At x, y: a point, for its\ntangent and normal (one of them\nis enough)", "(empty: none)" },
         { "At y=", F_NUM, D_NONE, 1, NULL, "(empty: none)" },
         { "Stationary:", F_CHOICE, D_NONE, 0, "Stationary: the points where\ndy/dx=0", "Find them|Not asked" },
         { "Meets again:", F_CHOICE, D_NONE, 0, "Meets again: whether the line at the\npoint meets the curve again", "Not asked|The normal|The tangent" },
@@ -1824,6 +2208,12 @@ static field_t const more_proof[] = {
 static field_t const proof_do = { "Do:", F_CHOICE, D_NONE, 0, "Given it: for \"given m" CUBE "+5 is odd,\nshow m is even\" choose Is: odd, then\nDo: Given it, letter even",
     "Prove it|Counter example|Prove by contradiction|Given it, letter even|Given it, letter odd|Given it, letter a multiple" };
 static field_t const btest_x = { "x=", F_WHOLE, D_NONE, 1, "x: how many in the sample have\nit (empty: the critical region)", "(empty: critical region)" };
+/* GCSE: speed only, no displacement (t_vtgraph) */
+static form_t const gcse_vt = { "Speed-Time Graph", "Speed-Time Graph", 4, (field_t const[]){
+    { "Times=", F_EXPR, D_NONE, 0, "Each corner of the graph, commas\nbetween: its times, 0,5,12; its\nspeeds, 0,8,8", NULL },
+    { "Speeds=", F_EXPR, D_NONE, 0, NULL, NULL },
+    { "Distance=", F_NUM, D_NONE, 1, "The distance, if given: finds a\nletter in the lists above", ENONE },
+    ACCROW } };
 static field_t const more_btest[] = {
     { "Each tail:", F_CHOICE, D_NONE, 0, "Critical region: the rule, or \"as\nclose as possible to\" the level\n(\x11: to half of it in each tail)", "Not over the level|Closest to the level" } };
 /* X(type, its rows, 1: AQA has them too, a row in place of the form's row 4) */
@@ -1834,6 +2224,10 @@ static field_t const more_btest[] = {
 static struct { uint8_t t, n, both; field_t const *f, *r4; } const more[] = { MORES(MORE) };
 #define NMORE (int)(sizeof more / sizeof *more)
 #define NEFORMS (int)(sizeof eforms / sizeof *eforms)
+/* the names stay in the core, for the lists and searches (x_names.c, parts.h) */
+PART_KEEP(sforms) = { sforms, XS_N, sizeof *sforms, .texts = 2, .text = { offsetof(form_t, menu), offsetof(form_t, title) } };
+PART_KEEP(gform) = { &gcse_vt, 1, sizeof gcse_vt, .texts = 2, .text = { offsetof(form_t, menu), offsetof(form_t, title) } };
+PART_KEEP(eforms) = { eforms, NEFORMS, sizeof *eforms, .texts = 2, .text = { offsetof(form_t, menu), offsetof(form_t, title) } };
 /* how many rows ef[] has to hold, and whether a type has a form of its own in eforms[] too (its rows here would never show):
    both are known when it is built, and a wrong one stops the build */
 #define MORE_ROWS(t, m, both, r) + sforms[t].nf + (int)(sizeof m / sizeof *m)
@@ -1843,17 +2237,18 @@ extern void more_type_in_eforms(void) __attribute__((error("a type of MORES has 
 static int more_at = -1;            /* where they start: EXE goes past them to Execute, as in the form without them (UP reaches them) */
 static int more_of(int t)           /* type t's place in more[]; -1: it keeps its form */
 {
-    for(int i = 0; i < NMORE; i++) if(more[i].t == t) return more[i].both || board()->edx ? i : -1;
+    for(int i = 0; i < NMORE; i++) if(more[i].t == t) return more[i].both || xs_board(t)->edx ? i : -1;
     return -1;
 }
 static form_t const *sform(int t)      /* type t's form, with the exam board (the ladder and the types after it: Edexcel's only) */
 {
     static form_t eform[NMORE];         /* (one for each type: a form in use stays while another is asked about) */
-    static field_t ef[135];             /* their rows, one type after the other (here, not on the heap: they point into the pack) */
+    static field_t ef[137];             /* their rows, one type after the other (here, not on the heap: they point into the pack) */
     static int used;
     if((0 MORES(MORE_ROWS)) > (int)(sizeof ef / sizeof *ef)) more_rows_dont_fit_ef();
     if(0 MORES(MORE_TWICE)) more_type_in_eforms();
-    if(board()->edx && t < (int)(sizeof eforms / sizeof *eforms) && eforms[t].f) return &eforms[t];
+    if(xs_board(t)->edx && t < (int)(sizeof eforms / sizeof *eforms) && eforms[t].f) return &eforms[t];
+    if(t == XS_VTGRAPH && board_gcse()) return &gcse_vt;
     int i = more_of(t), n = sforms[t].nf;
     if(i < 0) return &sforms[t];
     if(!eform[i].f) {
@@ -1862,6 +2257,7 @@ static form_t const *sform(int t)      /* type t's form, with the exam board (th
         memcpy(f, sforms[t].f, n * sizeof *f);
         memcpy(f + n, more[i].f, more[i].n * sizeof *f);
         if(more[i].r4) f[4] = *more[i].r4;
+        if(t == XS_NORMAL) f[5].desc = "Probability: of that. Median:\n0.5, quartiles: 0.25 and 0.75\n(empty: no x to find)";       /* 9MA0/31 Oct20 Q5d */
         eform[i] = sforms[t];
         eform[i].f = f;
         eform[i].nf = (uint8_t)(n + more[i].n);
@@ -1869,12 +2265,12 @@ static form_t const *sform(int t)      /* type t's form, with the exam board (th
     return &eform[i];
 }
 static int solve_t;                     /* V1SOLVE: the question type on X_SOLVE */
+static note_hit_t topic_due;            /* V210NOTES: TOOLS > Topic Notes: which, and that it was picked */
+static bool topic_wanted;
 static bool carry_live;                 /* V1SOLVE2: a solution was found: a new type takes what it carries */
 static expr_t *carried[MAXF];           /* V1SOLVE2: the fields filled from it (blue while unchanged) */
 static form_t aform;                    /* NOV3FIX3: Area, with Line y= only when Line: is y= */
 static void area_rows(void);
-static form_t anyform;                  /* Any, with any_n rows */
-static int any_n = 2;
 static form_t tform;                    /* HOMES4: Transformation and Range, with the graphs as the options */
 static char transf_rev[620], transf_note[64];     /* UX7: Transformation the other way round */
 static bool transf_reversed, transf_trig;
@@ -1890,16 +2286,8 @@ static void deg_first(expr_t *e)
         else if(e->it[k].code == ',' && depth == 1) { cursor_t c = { e, k }; m2_insert_string(&c, "\x9c"); return; }
     }
 }
-static char ttag[640];
+static char ttag[720];
 static int tmap[20];                    /* option -> Graph&Table row */
-
-static char const *const type_name[XQ_NTYPES] = { "Trig Solve", "Simultaneous (Curves)", "Circle", "Numerical Methods",
-    "Lines and Points", "Area", "Differential Equation" };     /* NOV3FIX3: Area */     /* NOV2FIX3: Lines and Points before DE (DE stays last: UP from Simultaneous) */
-
-char const *xq_type_name(int k) { LATE(solve); return late_text(type_name[k]); }
-
-/* CG100+'s own pictures, in the style of Casio's (logos.h) */
-void xq_type_icon(int k, int x, int y, bool lit) { LATE(solve); logo_draw(LOGO_E + k, FR_X + x, FR_Y + y, lit); }
 
 //--- State ------------------------------------------------------------------------------
 
@@ -1909,6 +2297,7 @@ static expr_t **fv;                     /* its fields */
 static int which, line, off;
 /* V1SOLVE: what an empty field means, in grey (a solve form's tag that starts with '(') */
 static bool solve_ph(field_t const *f) { return which == X_SOLVE && f->tag && f->tag[0] == '(' && f->kind != F_HEAD && f->kind != F_CHOICE; }
+static bool must_ph(field_t const *f) { return which == X_SOLVE && f->tag && !strcmp(f->tag, "?"); }
 static expr_t *given;                   /* HOMES2: F_GIVEN's f(x), as shown */
 static char given_ascii[400];           /* ... and as the commands read it */
 static char given_name[2];              /* HOMES2: the matrix's letter (With Letters) */
@@ -1950,6 +2339,9 @@ static int tcol;
 /* HOMES3: the DE types keep their letters as typed (A, B, K are constants; y is Y) */
 static bool caps(void) { return which >= X_DE1 && which <= X_FRATES; }
 static bool is_de(void) { return which >= X_DE1 && which <= X_DE1F; }
+/* CRITCALCFIX: Lowercase Letters in a differential equation: y small as typed, the constants A, B, C capital on
+   every row (A cos x drawn small is acos x) */
+static bool de_small(void) { return os_extras && m2_lower && (which == X_DE1 || which == X_DE2 || which == X_DESYS); }
 static bool is_formed(void) { return which >= X_FPROP && which <= X_FRATES; }
 /* HOMES4: opened from Calculate > TOOLS (OK on the Result puts the answer in the line) */
 static bool calcx(void) { return which >= X_ISUB && which <= X_CISBIN; }
@@ -1962,10 +2354,29 @@ static char const *solve_tag(field_t const *f, int x)
 {
     static char const *const s[][2] = { { "(empty: to find)", "(to find)" }, { "(empty: none)", "(none)" }, { "(empty: 0)", "(0)" }, { "(empty: uniform)", "(uniform)" }, { "(empty: smooth)", "(smooth)" },
         { "(empty: a rod)", "(a rod)" }, { "(empty: half-way)", "(half-way)" }, { "(empty: at 90" DEG ")", "(90" DEG ")" }, { "(empty: the x-axis)", "(x-axis)" }, { "(empty: at B)", "(at B)" }, { "(empty: not needed)", "(not needed)" },
-        { "(empty: all the same)", "(the same)" }, { "(empty: a table)", "(a table)" }, { "(empty: " THETA ")", "(" THETA ")" }, { "(empty: 90" DEG ")", "(90" DEG ")" } };
-    if(solve_t < XS_MDIM || solve_t > XS_MSAY || x + os_text_width(OSF_MENU, f->tag) <= 354) return f->tag;
+        { "(empty: all the same)", "(the same)" }, { "(empty: a table)", "(a table)" }, { "(empty: " THETA ")", "(" THETA ")" }, { "(empty: 90" DEG ")", "(90" DEG ")" },
+        { "(empty: from data)", "(from data)" }, { "(empty: all of them)", "(all)" }, { "(empty: the curve only)", "(the curve)" }, { "(empty: the nth)", "(the nth)" } };
+    bool fo = (solve_t >= XS_FREC && solve_t <= XS_NERR) || (solve_t >= XS_SPGF && solve_t <= XS_SESTM) || solve_t == XS_FCON || solve_t == XS_FARC;    /* V200FMOPTS */
+    if((!fo && (solve_t < XS_MDIM || solve_t > XS_MSAY)) || x + os_text_width(OSF_MENU, f->tag) <= 354) return f->tag;
     for(int i = 0; i < (int)(sizeof s / sizeof *s); i++) if(!strcmp(f->tag, s[i][0])) return s[i][1];
     return f->tag;
+}
+
+/* A row's grey hint. V200LANGTEXT: in a language it is often longer: without its "empty: " then, or not at all where that is
+   too long as well (TOOLS > Input Descriptions says it): never cut */
+static void put_hint(int x, int y, bool lit, char const *g)
+{
+    uint16_t c = lit ? OS_WHITE : 0x8410;
+    int room = at_right(lit ? 360 : 382) - x;
+    if(lang_cur && os_text_width(OSF_MENU, g) > room) {
+        char const *t = TR(g), *in = *t == '(' ? strstr(t, ": ") : NULL;
+        char s[80];
+        if(!in || strlen(in) > sizeof s - 2) return;
+        snprintf(s, sizeof s, "(%s", in + 2);
+        if(os_text_raw_width(OSF_MENU, s) <= room) os_text_raw(x, y, OSF_MENU, c, s);
+        return;
+    }
+    os_text(x, y, OSF_MENU, c, g);
 }
 
 /* F_CHOICE: option k of tag */
@@ -1998,7 +2409,7 @@ static int nrows, res_first, res_shown;
 static int res_head = -1, res_hx;
 #define RES_X 18                        /* UX9: the Result tab's left edge and width */
 #define RES_W (at_right(374) - RES_X)      /* UX9: the headline's rows (-1: up to the first note), LEFT/RIGHT's offset */
-static bool res_more, res_dec, any_dec;
+static bool res_dec, any_dec;
 static char const *res_unit = "";
 static expr_t **work_rows;
 static int work_n;
@@ -2079,7 +2490,7 @@ static char const *default_ascii(field_t const *f)
 }
 static char const *unit_of(field_t const *f)
 {
-    if(which == X_SOLVE && f->kind == F_NUM && f->tag && f->tag[0] != '(') return f->tag;      /* V1SOLVE: m/s, N, ... */
+    if(which == X_SOLVE && f->kind == F_NUM && f->tag && f->tag[0] != '(' && f->tag[0] != '?') return f->tag;      /* V1SOLVE: m/s, N, ... */
     if(f->kind != F_ANGLE) return "";
     if(trig_pi()) return "rad";
     return ev_angle == ANGLE_DEG ? DEG : ev_angle == ANGLE_GRA ? "gra" : "rad";
@@ -2200,15 +2611,15 @@ static void draw_setup_with(expr_t const *edit, cursor_t const *cur)
 {
     if(which == X_DTABLE) { draw_table(edit, cur); return; }
     xblank();
-    eq_put(0, 24, OSF_MATH, EQ_BLUE, form->title);
+    eq_put(0, 24, OSF_MATH, EQ_BLUE, lang_fit(form->title, OSF_MATH, 382));
     row_edit = edit;
     int nf = form->nf, edit_x = 0, edit_y = 0, edit_top = 0, edit_rh = 24;
     if(row_y(line) < off) off = row_y(line);
     int next = row_y(line < nf ? line + 2 : line + 1);
     if(next - off > WINDOW) off = next - WINDOW;
-    for(int i = 0; i <= nf; i++) {
+    for(int i = 0; i <= nf; i++, page_row_end()) {
         int y = VALUE_Y + row_y(i) - off, rh = row_h(i);
-        if(y < VALUE_Y || y + rh > VALUE_Y + WINDOW) continue;
+        if(!page_row(y, rh, VALUE_Y, TO_TABS)) continue;
         y += (rh - 24) / 2;             /* UX9: a row as tall as its fraction: its label in the middle */
         bool lit = i == line && !edit;
         if(i == nf) {
@@ -2259,10 +2670,14 @@ static void draw_setup_with(expr_t const *edit, cursor_t const *cur)
         else if(default_shown(f)) eq_put(x, y, OSF_MATH, fg, default_shown(f));
         else if(solve_ph(f)) {                      /* V1SOLVE */
             char const *g = xs_field_tag(solve_t, (int)(f - form->f), ch[X_SOLVE]);     /* V110MATHS2 */
-            os_text(x, y + 4, OSF_MENU, lit ? fg : 0x8410, g ? g : solve_tag(f, x));
+            put_hint(x + 4, y + 4, lit, g ? g : solve_tag(f, x + 4));      /* (clear of the =) */
         }
-        else if(f->def == D_ALLX) os_text(x, y + 4, OSF_MENU, lit ? fg : 0x8410, "(empty: all real x)");      /* PFIX2 */
-        else if(which == X_AREA && ch[X_AREA][3] == 1 && (i == 1 || i == 2)) os_text(x, y + 4, OSF_MENU, lit ? fg : 0x8410, "(empty: where they meet)");     /* NOV4FIX1 */
+        else if(must_ph(f)) {                       /* V200FMOPTS: a row that the choice above needs, or makes idle */
+            char const *g = xs_field_tag(solve_t, (int)(f - form->f), ch[X_SOLVE]);
+            if(g) put_hint(x, y + 4, lit, g); else eq_put(x, y, OSF_MATH, fg, "?");
+        }
+        else if(f->def == D_ALLX) put_hint(x, y + 4, lit, "(empty: all real x)");      /* PFIX2 */
+        else if(which == X_AREA && ch[X_AREA][3] == 1 && (i == 1 || i == 2)) put_hint(x, y + 4, lit, "(empty: where they meet)");     /* NOV4FIX1 */
         else if(!f->optional) eq_put(x, y, OSF_MATH, fg, "?");
         put_unit(y, fg, unit_of(f));
         if(lit) pencil_at(y);
@@ -2276,7 +2691,21 @@ static void draw_setup_with(expr_t const *edit, cursor_t const *cur)
 static void draw_setup(void) { draw_setup_with(NULL, NULL); }
 
 /* HOMES2: a row the lit bar can stop on (headings and f(x) are not fields) */
-static bool selectable(int i) { return i >= form->nf || (form->f[i].kind != F_HEAD && form->f[i].kind != F_GIVEN); }
+/* V200AQAMATHS: a row the choice above it makes idle ("(not used)", g(x) with Newton-Raphson, Line y= with the x-axis):
+   EXE, UP and DOWN go past it while it is empty */
+static bool idle_row(int i)
+{
+    if(which != X_SOLVE || fv[i]) return false;
+#ifdef SIM_WRAP_TEXT
+    if(getenv("SIM_ALLROWS")) return false;     /* (imp2test, lettertest: they fill every row by its place) */
+#endif
+    char const *t = xs_field_tag(solve_t, i, ch[which]), *own = form->f[i].tag;
+    if(t && !strcmp(t, "(not used)")) return true;
+    if(!own) return false;                      /* by the row's own words: the two boards' forms have them at different places */
+    if(!strcmp(own, "(Iteration only)") || !strcmp(own, "(for Line: y=)")) return !ch[which][i - 1];
+    return (!strcmp(own, "(tow bar only)") && ch[which][0] != 2) || (!strcmp(own, "(slope only)") && ch[which][0] != 3);
+}
+static bool selectable(int i) { return i >= form->nf || (form->f[i].kind != F_HEAD && form->f[i].kind != F_GIVEN && !idle_row(i)); }
 static void move_line(int d)
 {
     int lines = form->nf + 1;
@@ -2286,6 +2715,7 @@ static void next_line(void)         /* EXE: the next row to fill in, past Edexce
 {
     do line++; while(!selectable(line));
     if(which == X_SOLVE && line == more_at) line = form->nf;
+    if(which == X_SIMULT && line > 2 && !fv[line - 1]) line = form->nf;     /* an equation left empty: that was the last */
 }
 static bool is_vector_form(void) { return which >= X_VANGLE && which <= X_VPGRAM; }
 
@@ -2370,6 +2800,11 @@ static void shared_put(int i)
     if(fam < 0 || i != 0 || form != &forms[which]) return;
     m2_free(shared_fx[fam]);
     shared_fx[fam] = fv[0] ? m2_copy(fv[0], NULL, 0) : NULL;
+    if(carry_live && xs_carry_find("curve")) {      /* V200AQAMATHS: f(x) cleared or typed again here: not the older curve in the next form */
+        xs_carry_clear();
+        if(fv[0]) xs_carry_given("curve", fv[0]);
+        else carry_live = false;
+    }
     shared_save();
 }
 
@@ -2380,7 +2815,7 @@ static void draw_typing(void) { draw_setup_with(typing_e, typing_c); }
 
 static void type_in(field_t const *f, cursor_t *c, int k)
 {
-    if(f && f->kind == F_TEXPR && k == K_XTT && !keypad_mod()) m2_insert_string(c, "T");
+    if(f && f->kind == F_TEXPR && k == K_XTT && !keypad_mod()) { m2_insert_string(c, "T"); os_typed(); }
     else field_type(c, k, draw_typing);
 }
 
@@ -2435,11 +2870,13 @@ static bool enter(int first)
 
 //--- Input Descriptions -------------------------------------------------------------------
 
-/* Distribution's panel: five lines over an OK row; UP and DOWN move a line */
+static char (*desc_text)[80];
+static char const *desc_line(int i) { return desc_text[i]; }
+/* Distribution's panel (popup_lines) */
 static void descriptions(void)
 {
-    enum { DLINES = 68 };                   /* (16 fields: a space, a name and two lines each) */
-    char (*text)[48] = malloc(DLINES * sizeof *text);
+    enum { DLINES = 84, DWIDE = 80 };       /* (16 fields: a space, a name and two lines each; a translation: three) */
+    char (*text)[DWIDE] = malloc(DLINES * sizeof *text);
     if(!text) return;
     bool fur = which == X_SOLVE && solve_t >= XS_FZ && solve_t <= XS_MSAY;     /* V110FMMECH: each one under its field's name, from the field it is on */
     int n = 0, top = 0;
@@ -2458,39 +2895,16 @@ static void descriptions(void)
             if(strncmp(d, text[n], k) || d[k] != ':') { strcpy(text[n] + k, ":"); n++; }
         }
         while(*d && n < DLINES) {
-            char const *nl = lang_break(d);
-            size_t len = nl ? (size_t)(nl - d) : strlen(d);
-            if(len > 47) len = 47;
-            memcpy(text[n], d, len);
+            char const *at = d;
+            int len = lang_line(at, OSF_MENU, 304, &d);     /* (V200LANGTEXT: a translation is cut where it fits) */
+            if(len > DWIDE - 1) len = DWIDE - 1;
+            memcpy(text[n], at, (size_t)len);
             text[n++][len] = 0;
-            d += len + (nl ? 1 : 0);
-            if(!nl) break;
         }
     }
-    if(top > n - 5) top = n > 5 ? n - 5 : 0;
-    key_wait_release();
-    while(1) {
-        draw_setup();
-        popup_dim();
-        popup_frame(47, 144);
-        for(int r = 0; r < 5 && top + r < n; r++)
-            if(text[top + r][0]) eq_put(at_mid_x(43), at_mid_y(61 + 18 * r), OSF_MENU, OS_BLACK, text[top + r]);
-        if(n > 5) {
-            int y0 = 61 + 89 * top / n, y1 = 61 + 89 * (top + 5) / n - 1, x = at_mid_x(351);
-            eq_bar(x, at_mid_y(y0), x, at_mid_y(y1), OS_BLACK);
-            eq_bar(x - 1, at_mid_y(y0 + 1), x + 1, at_mid_y(y1 - 1), OS_BLACK);
-        }
-        popup_row(160, true, false, false);
-        popup_badge(40, 158, 0, true);
-        eq_put(at_mid_x(67 + popup_num_dx()), at_mid_y(160), OSF_MENU, OS_WHITE, "OK");
-        dupdate();
-        int k = key_wait();
-        if(k == K_UP && top > 0) top--;
-        if(k == K_DOWN && top + 5 < n) top++;
-        if(k == K_OK || k == K_EXE || k == K_1 || k == K_BACK || k == K_AC || k == K_HOME) break;
-    }
+    desc_text = text;
+    popup_lines(desc_line, n, top, draw_setup);
     free(text);
-    key_wait_release();
 }
 
 //--- Execute -------------------------------------------------------------------------------
@@ -2521,8 +2935,10 @@ static expr_t *show(cx a)
     cas_show_work = which == X_SHOW || which == X_VERIFY || which == X_INDUCT || which == X_TRANSF;
     extern bool cas_show_tidy;
     cas_show_tidy = true;                          /* UX9 */
+    if(de_small()) cas_row_lower = cas_work_lower = cas_work_consts = true;
     if(show_taught >= 0) cas_work_row_expr(show_taught, e);
     else { cas_float_text = fix_text; cas_show(a, e); cas_float_text = NULL; }
+    cas_row_lower = cas_work_lower = cas_work_consts = false;
     cas_show_posfirst = cas_show_work = cas_show_tidy = false;
     cas_show_asis = was_asis;
     cas_show_paren = was_paren;
@@ -2810,12 +3226,7 @@ static void transf_headline(row_t *r)
 static cx round_sf(cx a, int sf)
 {
     int t = c_type(a), n = c_n(a);
-    if(t == C_FLT) {
-        double d = c_float(a);
-        if(d == 0 || !isfinite(d)) return a;
-        double p = pow(10, sf - 1 - (int)floor(log10(fabs(d))));
-        return c_flt(round(d * p) / p);
-    }
+    if(t == C_FLT) return c_flt(c_sf(c_float(a), sf));
     if(t == C_NUM || t == C_SYM || n > 16) return a;
     cx v[16];
     for(int i = 0; i < n; i++) v[i] = round_sf(c_arg(a, i), sf);
@@ -2908,10 +3319,19 @@ static char const *letter_in_curve(char const *w)
 
 static bool solve_execute(void);
 static bool execute_(void);
+/* V200STOP: AC stops it: "Break" over the form, as it was before */
 static bool execute(void)
 {
+    int at = line;
     lt_begin();
+    work_begin();
     bool ok = execute_();
+    int how = work_end();
+    if(how) {
+        line = at;
+        work_break(how, err_behind ? err_behind : draw_setup);
+        return false;
+    }
     if(ok) stored_note();
     return ok;
 }
@@ -2970,12 +3390,12 @@ static bool execute_(void)
                 /* WK1: a field after the points (Length, m, n): appended when filled */
                 bool coord = i >= 1 && (form->f[i - 1].kind == F_HEAD || (i >= 2 && form->f[i - 2].kind == F_HEAD)
                                         || (i >= 3 && form->f[i - 3].kind == F_HEAD));
-                if(!coord && a[i][0]) len += snprintf(cmd + len, sizeof cmd - len, ",%s", a[i]);
+                if(!coord && a[i][0]) len = txt_add(cmd, sizeof cmd, len, ",%s", a[i]);
                 continue;
             }
-            len += snprintf(cmd + len, sizeof cmd - len, "%s(%s,%s", i ? "," : "", a[i + 1], a[i + 2]);
-            if(three) len += snprintf(cmd + len, sizeof cmd - len, ",%s", a[i + 3][0] ? a[i + 3] : "0");
-            len += snprintf(cmd + len, sizeof cmd - len, ")");
+            len = txt_add(cmd, sizeof cmd, len, "%s(%s,%s", i ? "," : "", a[i + 1], a[i + 2]);
+            if(three) len = txt_add(cmd, sizeof cmd, len, ",%s", a[i + 3][0] ? a[i + 3] : "0");
+            len = txt_add(cmd, sizeof cmd, len, ")");
         }
         snprintf(cmd + len, sizeof cmd - len, ")");
         break; }
@@ -3062,9 +3482,9 @@ static bool execute_(void)
                     return false;
                 }
                 m2_to_ascii(tcell[i][c], t, sizeof t);
-                len += snprintf(cmd + len, sizeof cmd - len, "%s%s", i ? "," : "", t);
+                len = txt_add(cmd, sizeof cmd, len, "%s%s", i ? "," : "", t);
             }
-            len += snprintf(cmd + len, sizeof cmd - len, c ? "))" : "),(");
+            len = txt_add(cmd, sizeof cmd, len, c ? "))" : "),(");
         }
         /* G7: Find's ends (empty: none) and which of them are < */
         double end[2] = { NAN, NAN };
@@ -3098,8 +3518,14 @@ static bool execute_(void)
         else snprintf(cmd, sizeof cmd, "%s(%s,%s,%s)", nm[which - X_IFORM], a[0], a[1], a[2]);
         break; }
     case X_BINOM:       /* NOV1FIX2: Term in x^k: binterm's term */
-        if(a[3][0]) snprintf(cmd, sizeof cmd, "binterm(%s,%s)", a[0], a[3]);
-        else snprintf(cmd, sizeof cmd, "binomial(%s,x,%s)", a[0], a[1]);
+        if(a[4][0] && !a[3][0]) { line = 3; error("Missing Value", "Fill in Power of x"); return false; }
+        {   /* V200BINOM: the bracket in front, the coefficient given */
+            char f[420];
+            if(a[5][0]) snprintf(f, sizeof f, "(%s)*(%s)", a[5], a[0]); else snprintf(f, sizeof f, "%s", a[0]);
+            if(a[4][0]) snprintf(cmd, sizeof cmd, "binterm(%s,%s,%s)", f, a[3], a[4]);
+            else if(a[3][0]) snprintf(cmd, sizeof cmd, "binterm(%s,%s)", f, a[3]);
+            else snprintf(cmd, sizeof cmd, "binomial(%s,x,%d)", f, atoi(a[1]) - 1);
+        }
         break;
     case X_BTERM: snprintf(cmd, sizeof cmd, "binterm(%s,%s)", a[0], a[1]); break;
     case X_MACL: snprintf(cmd, sizeof cmd, "series(%s,x,%s)", a[0], a[1]); break;
@@ -3121,7 +3547,22 @@ static bool execute_(void)
         else snprintf(cmd, sizeof cmd, "cis(%s,K,%s)", a[0], a[1]);
         break;
     case X_CISBIN: snprintf(cmd, sizeof cmd, "cisbin(%s,K,%s)", a[0], a[1]); break;
-    case X_SUMS: snprintf(cmd, sizeof cmd, "sumseries(%s,R,%s,%s)", a[0], a[1], a[2]); break;
+    case X_SUMS: {
+        /* CRITDATAFIX: the x key is the one at hand: a term in one letter that isn't r (x\xe5\xc2, 3x+1) is summed over that letter,
+           never left in the answer. With r and x both, or a letter that is an end too, nobody can tell: say what is wanted */
+        uint32_t in = ev_letters(a[0]) & 0x3ffffff, ends = (ev_letters(a[1]) | ev_letters(a[2])) & 0x3ffffff;
+        bool x = strchr(a[0], 'x') != NULL, r = in >> 17 & 1;
+        cas_reset();
+        cx t = cas_parse(a[0]);
+        if(t && !cas_error) x = !c_free_of(t, S_X);
+        cas_reset();
+        if(x && r) { line = 0; error("Syntax ERROR", "Term: in r alone, not r and x"); return false; }
+        int one = -1;
+        for(int i = 0; i < 26; i++) if(in == 1u << i) one = i;
+        if(!r && !x && in && (one < 0 || (ends & in))) { line = 0; error("Syntax ERROR", "Term: the letter summed over is r"); return false; }
+        if(x && in) { line = 0; error("Syntax ERROR", "Term: the letter summed over is r"); return false; }
+        snprintf(cmd, sizeof cmd, "sumseries(%s,%c,%s,%s)", a[0], r || (!x && one < 0) ? 'R' : x ? 'x' : 'A' + one, a[1], a[2]);
+        break; }
     case X_INDUCT: snprintf(cmd, sizeof cmd, "induct(%s,%s)", a[0], a[1]); break;
     case X_LINMOD: snprintf(cmd, sizeof cmd, "linmodel(%d,(%s,%s),(%s,%s))", ch[which][0] + 1, a[1], a[2], a[3], a[4]); break;
     case X_TRANSF: case X_RANGE: case X_INVERSE: case X_COMPOSE: {
@@ -3153,13 +3594,13 @@ static bool execute_(void)
     case X_PAREA: snprintf(cmd, sizeof cmd, "parea(%s,%s,%s,%s)", a[0], a[1], a[2], a[3]); break;
     case X_PDIFF: snprintf(cmd, sizeof cmd, "paramdiff(%s,%s)", a[0], a[1]); break;
     case X_VERIFY: snprintf(cmd, sizeof cmd, "verify(%s,%s)", a[0], a[1]); break;
-    case X_ANY: cmd[0] = 0; break;               /* no typed command (any_line) */
     case X_LINES: cmd[0] = 0; break;             /* NOV2FIX3: no typed command (lines_line) */
     case X_AREA: cmd[0] = 0; break;              /* NOV3FIX3: no typed command (area_line) */
     case X_TRIG: snprintf(cmd, sizeof cmd, "trigsolve(%s,%s,%s,%s)", a[0], letter, a[1], a[2]); break;
     case X_SIMULT:
-        if(a[2][0]) snprintf(cmd, sizeof cmd, "simult(%s,%s,%s)", a[0], a[1], a[2]);
-        else snprintf(cmd, sizeof cmd, "simult(%s,%s)", a[0], a[1]);
+        snprintf(cmd, sizeof cmd, "simult(%s", a[0]);
+        for(int i = 1; i < ANY_MAX; i++) if(a[i][0]) snprintf(cmd + strlen(cmd), sizeof cmd - strlen(cmd), ",%s", a[i]);
+        snprintf(cmd + strlen(cmd), sizeof cmd - strlen(cmd), ")");
         break;
     case X_CIRCLE3: snprintf(cmd, sizeof cmd, "circle3((%s,%s),(%s,%s),(%s,%s))", a[0], a[1], a[2], a[3], a[4], a[5]); break;
     case X_CIRCLE: x_to_X(a[0]); snprintf(cmd, sizeof cmd, "circle(%s)", a[0]); break;
@@ -3280,6 +3721,87 @@ static void sv_line(expr_t *e, bool blue)
     work_rows[work_n++] = e;
 }
 static bool work_is_blue(int i) { return which == X_SOLVE && i < 128 && (work_blue[i >> 3] >> (i & 7) & 1); }
+/* what was typed and the answers don't use is named above them (mechanics), never left out in silence */
+static void not_used(void)
+{
+    if(!((solve_t >= XS_SUVAT && solve_t <= XS_VTGRAPH) || solve_t == XS_VMOVE || solve_t == XS_STRINGS || solve_t == XS_LADDER || solve_t == XS_STAGES)) return;
+    for(int i = 0, k = 0, was = -1; i < form->nf && i < 32 && nrows < MAXR; i++) {
+        field_t const *q = &form->f[i];
+        if(!a[i][0] || q->kind == F_CHOICE || q->kind == F_HEAD || (xs_read >> i & 1) || !strcmp(a[i], "0") || (q->def == D_G98 && !strcmp(a[i], "9.8"))) continue;
+        char const *n = fname(q);
+        int h = i;
+        if(!strcmp(n, "i=") || !strcmp(n, "j=")) { while(h > 0 && form->f[h].kind != F_HEAD) h--; n = form->f[h].name; }
+        if(h == was) continue;
+        was = h;
+        char t[60];
+        snprintf(t, sizeof t, "Not used: %s", n);
+        t[10 + strcspn(t + 10, "=(")] = 0;
+        add_text(t, false);
+        row_t r = rows[nrows - 1];
+        r.wrap = true;
+        memmove(rows + k + 1, rows + k, (nrows - 1 - k) * sizeof *rows);
+        rows[k++] = r;
+        solve_shown <<= 1;                  /* (these rows are text: their bits are 0) */
+    }
+}
+/* V200AQAMATHS: a point as decimals, (0.27, 0.39): each part on its own (cas_expr_decimal takes one number); 0: none */
+static expr_t *point_decimal(expr_t const *x)
+{
+    int n = x->n, from = 1, any = 0;
+    if(n < 5 || x->it[0].kind != IT_CHAR || x->it[0].code != '(' || x->it[n - 1].kind != IT_CHAR || x->it[n - 1].code != ')') return NULL;
+    expr_t *o = m2_new(NULL, 0, false);
+    if(!o) return NULL;
+    cursor_t c = { o, 0 };
+    m2_insert_char(&c, '(');
+    int dep = 0, parts = 0;
+    for(int i = 1; i < n; i++) {
+        item_t const *t = &x->it[i];
+        if(t->kind == IT_CHAR && t->code == '(') dep++;
+        if(t->kind == IT_CHAR && t->code == ')' && i < n - 1) dep--;
+        if(!(i == n - 1 || (!dep && t->kind == IT_CHAR && t->code == ','))) continue;
+        while(from < i && x->it[from].kind == IT_CHAR && x->it[from].code == ' ') from++;
+        expr_t *p = m2_copy_range(x, from, i), *d = m2_new(NULL, 0, false);
+        bool ok = p && d && cas_expr_decimal(p, d);
+        cas_error = 0;
+        if(parts++) m2_insert_string(&c, ", ");
+        if(p) m2_insert_expr(&c, ok ? d : p);
+        any += ok;
+        m2_free(p); m2_free(d);
+        from = i + 1;
+    }
+    m2_insert_char(&c, ')');
+    if(!any || parts < 2) { m2_free(o); return NULL; }
+    return o;
+}
+/* CRITCALCFIX: an answer's "(b) ": the letter of the part of the Working it comes from; 0: none */
+static int row_letter(row_t const *r)
+{
+    char const *l = r->lab;
+    if(l[0] == '(' && l[1] >= 'a' && l[1] <= 'n' && l[2] == ')' && l[3] == ' ') return l[1];
+    expr_t const *e = r->x;
+    if(l[0] || !e || e->n < 4) return 0;
+    for(int i = 0; i < 4; i++) if(e->it[i].kind != IT_CHAR) return 0;
+    return e->it[0].code == '(' && e->it[1].code >= 'a' && e->it[1].code <= 'n' && e->it[2].code == ')' && e->it[3].code == ' ' ? e->it[1].code : 0;
+}
+/* Letters that don't start at (a), or miss one, look like an answer lost: then none has one */
+static void tidy_answers(void)
+{
+    int last = 'a' - 1;
+    bool gap = false;
+    for(int i = 0; i < nrows; i++) {
+        int k = row_letter(&rows[i]);
+        if(!k) continue;
+        gap |= k > last + 1 || k < last;
+        last = k;
+    }
+    for(int i = 0; gap && i < nrows; i++) {
+        row_t *r = &rows[i];
+        /* (a second line lined up under "(a) " goes back with it) */
+        if(!row_letter(r) && strncmp(r->lab, "    ", 4)) continue;
+        if(r->lab[0]) memmove(r->lab, r->lab + 4, strlen(r->lab + 4) + 1);
+        else m2_delete_range(r->x, 0, 4);
+    }
+}
 static bool solve_execute(void)
 {
     static xs_sink_t const sink = { sv_value, sv_shown, sv_line };
@@ -3297,6 +3819,7 @@ static bool solve_execute(void)
     if(ok) {                                /* V1SOLVE2: the givens go with the answers to the next part's type */
         for(int i = 0; i < form->nf; i++) if(fv[i] && form->f[i].kind != F_CHOICE && form->f[i].kind != F_HEAD) xs_carry_given(xs_carry_key(solve_t, form->f[i].name), fv[i]);
         carry_live = true;
+        not_used();
     }
     if(!ok) {
         ev_angle = ang;
@@ -3309,9 +3832,11 @@ static bool solve_execute(void)
     }
     for(int i = 0; i < nrows && i < 64; i++) {     /* FORMAT: the shown answers' decimals */
         if(!(solve_shown >> i & 1) || !rows[i].x) continue;
-        expr_t *d = m2_new(NULL, 0, false);
+        expr_t *d = point_decimal(rows[i].x);
         char t1[200], t2[200];
-        if(d && cas_expr_decimal(rows[i].x, d)) {
+        bool pt = d != NULL;
+        if(!d) d = m2_new(NULL, 0, false);
+        if(d && (pt || cas_expr_decimal(rows[i].x, d))) {
             m2_to_linear(rows[i].x, t1, sizeof t1);
             m2_to_linear(d, t2, sizeof t2);
             if(strcmp(t1, t2)) { rows[i].d = d; any_dec = true; d = NULL; }
@@ -3319,6 +3844,7 @@ static bool solve_execute(void)
         m2_free(d);
     }
     ev_angle = ang;
+    tidy_answers();
     res_head = nrows;
     res_first = 0;
     m2_free(work_q);
@@ -3327,7 +3853,7 @@ static bool solve_execute(void)
         cursor_t c = { work_q, 0 };
         int k = 0;                          /* (the first given that is filled in) */
         while(k < form->nf && !fv[k]) k++;
-        if(k < form->nf) { m2_insert_string(&c, board()->edx ? fname(&form->f[k]) : form->f[k].name); m2_insert_expr(&c, fv[k]); }
+        if(k < form->nf) { m2_insert_string(&c, board_fixes() ? fname(&form->f[k]) : form->f[k].name); m2_insert_expr(&c, fv[k]); }
         else m2_insert_string(&c, form->title);
     }
     return true;
@@ -3376,8 +3902,9 @@ static void eq_rows(expr_t const *lhs, cx s, bool more)
     show_asc = true;
     set_paste(s);
     int lw = 0, up, down;
+    int room = more ? 30 : 0;                       /* V200BINOM: for "+...", which ran off the edge */
     if(lhs) m2_measure(lhs, &lw, &up, &down);
-    if(lw + expr_width(s) + 12 <= SERIES_W || c_type(s) != C_ADD) {
+    if(lw + expr_width(s) + 12 + room <= SERIES_W || c_type(s) != C_ADD) {
         int n0 = nrows;
         add_row("", s);
         if(nrows > n0 && lhs) prefix(&rows[n0], lhs, '=');
@@ -3404,7 +3931,7 @@ static void eq_rows(expr_t const *lhs, cx s, bool more)
     for(int i = 0; i < n; ) {
         cx acc = t[i];
         int j = i + 1;
-        while(j < n && expr_width(c_add(acc, t[j])) + 16 <= SERIES_W) acc = c_add(acc, t[j++]);
+        while(j < n && expr_width(c_add(acc, t[j])) + 16 + (j == n - 1 ? room : 0) <= SERIES_W) acc = c_add(acc, t[j++]);
         int n0 = nrows;
         add_row("", acc);
         if(nrows > n0 && i && rows[n0].x) {
@@ -3511,7 +4038,7 @@ static bool area_line(int *code)
     cas_work_rows = NULL;
     cas_work_nrows = 0;
     area_bad = 0;
-    if(!cas_init(0, 0, 0)) { *code = EV_MATH; ev_reason = "Not enough memory"; return true; }
+    if(!cas_init(0, 0, 0)) { *code = EV_MEMORY; ev_reason = "Not enough memory"; return true; }
     cas_reset();
     int mode = ch[X_AREA][3];
     if(mode == 1 && !a[4][0]) { area_bad = 4; *code = EV_SYNTAX; ev_reason = "Fill in Line y="; return true; }
@@ -3557,44 +4084,86 @@ static bool ac_down(void)
     return key_down(K_AC);
 #endif
 }
-static cx any_out[ANY_MAX];
+/* Simultaneous (Curves): every point of any equations (cas_any.c), where simult( can't say them all */
+static cx any_out[ANY_POINTS][ANY_MAX];
+static int any_np = -1;                 /* how many; 0: none, and why; -1: simult( answered */
 static char const *any_why[2];          /* the message when there is no point */
-static bool any_line(int *code)
+static void any_line(int *code)
 {
     static char const *const why[][2] = {
         [ANY_NONE] = { "No Solution", NULL }, [ANY_INFINITE] = { "Infinitely Many", "Solutions" },
         [ANY_NOTFOUND] = { "Not Found", "No point found that fits all" }, [ANY_NOTEQ] = { "Syntax ERROR", "Type an equation, with =" },
+        [ANY_LETTER] = { "Syntax ERROR", "More letters than equations:\ntype another equation" },
         [ANY_MEMORY] = { "Not enough memory", NULL }, [ANY_STOPPED] = { "Stopped (AC)", NULL } };
-    static char letters[] = "Use only x, y, z, t, u, v";
     cas_note[0] = 0;
     cas_area_note[0] = cas_area_note_dec[0] = 0;
     cas_last = 0;
     cas_work_reset();
     cas_work_rows = NULL;
     cas_work_nrows = 0;
+    any_np = 0;
     *code = EV_MATH;
-    int r = ANY_MEMORY, bad = -1;
+    int r = ANY_MEMORY, bad = -1, row[ANY_MAX], unit = cas_angle_unit;
     cas_any_stop = ac_down;
     for(int numbers = 0; numbers < 2 && r == ANY_MEMORY && cas_init(0, 0, 0); numbers++) {
         cx e[ANY_MAX];
+        int n = 0;
         cas_reset();
-        for(int i = 0; i < any_n && bad < 0; i++) {
-            e[i] = cas_parse(a[i]);
-            if(!e[i] || cas_error) bad = i;
+        for(int i = 0; i < ANY_MAX && bad < 0; i++) {
+            if(!a[i][0]) continue;
+            row[n] = i;
+            e[n] = cas_parse(a[i]);
+            if(!e[n] || cas_error) bad = n;
+            n++;
         }
-        if(bad >= 0) { any_why[0] = "Syntax ERROR"; any_why[1] = "Type the equation as printed"; line = bad; return true; }
-        r = cas_any(e, any_n, any_out, numbers, &bad);
+        if(bad >= 0) { any_why[0] = "Syntax ERROR"; any_why[1] = "Type the equation as printed"; line = row[bad]; return; }
+        cas_angle_unit = ev_angle == ANGLE_DEG ? 1 : ev_angle == ANGLE_GRA ? 2 : 0;
+        r = cas_any(e, n, any_out, &any_np, numbers, &bad);
+        cas_angle_unit = unit;
     }
-    if(bad >= 0) line = bad;
-    if(r == ANY_LETTER) {
-        static char t[sizeof letters];
-        snprintf(t, sizeof letters - 3 * (ANY_MAX - any_n), "%s", letters);     /* (its first any_n) */
-        any_why[0] = "Syntax ERROR";
-        any_why[1] = t;
+    if(bad >= 0) line = row[bad];
+    if(r != ANY_FOUND) { any_np = 0; memcpy(any_why, why[r], sizeof any_why); return; }
+    cas_last = c_int(1);
+    *code = EV_OK;
+}
+/* simult( first: its exact answers and their Working. sin, cos, tan: it finds the first angle only */
+static bool simult_line(char const *cmd, expr_t *out, int *code)
+{
+    static char const *const angle[] = { "sin", "cos", "tan", "sec", "cot" };
+    bool any = a[3][0] || a[4][0] || a[5][0];
+    any_np = -1;
+    for(int i = 0; i < 3; i++) for(int k = 0; k < 5; k++) if(strstr(a[i], angle[k])) any = true;
+    if(!any) {
+        bool ok = cas_line(cmd, out, code);
+        if(!ok || *code != EV_MATH) return ok;
     }
-    else if(r != ANY_FOUND) memcpy(any_why, why[r], sizeof any_why);
-    else { cas_last = c_int(1); *code = EV_OK; }
+    m2_clear(out);
+    any_line(code);
     return true;
+}
+/* any_out as rows: smallest x first, as simult('s (without an end: nearest 0 first) */
+static void any_rows(void)
+{
+    int n = cas_any_n, show_n = any_np, more = cas_any_more;
+    if(show_n > (MAXR - 2) / (n + 1)) { show_n = (MAXR - 2) / (n + 1); more = ANY_MORE; }
+    if(cas_any_more != ANY_MORE)
+        for(int i = 1; i < any_np; i++)
+            for(int j = i; j > 0; j--) {
+                double d = 0;
+                for(int k = 0; k < n && fabs(d) < 1e-9; k++) d = cas_eval(any_out[j][k], NULL) - cas_eval(any_out[j - 1][k], NULL);
+                if(!(d < 0)) break;
+                for(int k = 0; k < n; k++) { cx c = any_out[j][k]; any_out[j][k] = any_out[j - 1][k]; any_out[j - 1][k] = c; }
+            }
+    for(int s = 0; s < show_n; s++) {
+        char lab[24];
+        if(any_np > 1) { snprintf(lab, sizeof lab, "Solution %d", s + 1); add_text(lab, true); }
+        for(int i = 0; i < n; i++) {
+            cx e = any_out[s][i];
+            add_row("", c_rel(R_EQ, c_sym(cas_any_sym[i]), c_has_float(e) ? c_flt(cas_eval(e, NULL)) : cas_tidy(e)));
+        }
+    }
+    if(more) add_text(more == ANY_MORE ? "More solutions" : "There may be more solutions", true);
+    res_head = nrows;
 }
 static bool lines_line(int *code)
 {
@@ -3605,7 +4174,7 @@ static bool lines_line(int *code)
     cas_work_rows = NULL;
     cas_work_nrows = 0;
     lines_n = 0;
-    if(!cas_init(0, 0, 0)) { *code = EV_MATH; ev_reason = "Not enough memory"; lines_bad = 0; return true; }
+    if(!cas_init(0, 0, 0)) { *code = EV_MEMORY; ev_reason = "Not enough memory"; lines_bad = 0; return true; }
     cas_reset();
     cx p[2] = { 0, 0 }, l[2] = { 0, 0 };
     for(int i = 0; i < 4; i++) {
@@ -3685,7 +4254,7 @@ static void pi_text(int64_t p, int64_t q, char *t, int size)
 }
 static void dp2_text(double v, char *t, int size)
 {
-    v = round(v * 100) / 100;
+    v = round(v * (100 * HALF_UP)) / 100;
     if(v == 0) v = 0;
     char b[32];
     snprintf(b, sizeof b, "%.2f", fabs(v));
@@ -3720,7 +4289,7 @@ static void trig_row(char const *lab, cx x)
     snprintf(u, sizeof trig_unit[0], deg ? DEG " (%s rad)" : " rad (%s" DEG ")", o);
     char const *keep = res_unit;
     res_unit = u;
-    add_row(lab, dec ? c_flt(round(v * 100) / 100) : x);
+    add_row(lab, dec ? c_flt(round(v * (100 * HALF_UP)) / 100) : x);
     res_unit = keep;
 }
 
@@ -3775,9 +4344,10 @@ static bool run_cmd(char const *cmd)
     cas_keep_ans = true;
     cas_show_paren = which >= X_VANGLE;     /* HOMES2: (1, 2, 3), not braces, in the Working */
     cas_show_lower = which >= X_DIVA && !caps() && which != X_IFORM;    /* ... and its letters as on the Result (w, k; the lines' L, M stay) */
+    cas_work_lower = os_extras && m2_lower && (which == X_SIMULT || de_small());      /* CRITCALCFIX: ... and y small, as it was typed (the others' letters are their own: L, M, dN/dT) */
     int ang = ev_angle;
     if(which == X_VANGLE) ev_angle = ANGLE_DEG;      /* EDXFIX5: its rows and its Working are in degrees (the command follows Angle) */
-    bool ok = which == X_ANY ? any_line(&code) : which == X_LINES ? lines_line(&code) : which == X_AREA ? area_line(&code) : cas_line(cmd, out, &code);
+    bool ok = which == X_SIMULT ? simult_line(cmd, out, &code) : which == X_LINES ? lines_line(&code) : which == X_AREA ? area_line(&code) : cas_line(cmd, out, &code);
     ev_angle = ang;
     transf_reversed = false;
     if(ok && code == EV_OK && which == X_TRANSF) {
@@ -3793,11 +4363,11 @@ static bool run_cmd(char const *cmd)
         }
         else if(o2) { m2_free(o2); m2_clear(out); ok = cas_line(cmd, out, &code); }     /* the first way's Working back */
     }
-    cas_show_paren = cas_show_lower = false;
+    cas_show_paren = cas_show_lower = cas_work_lower = false;
     cas_keep_ans = false;
     if(!ok || code != EV_OK) {
         m2_free(out);
-        if(which == X_ANY) { error(any_why[0], any_why[1]); return false; }
+        if(which == X_SIMULT && any_np >= 0) { error(any_why[0], any_why[1]); return false; }
         char const *why = ok ? ev_reason : NULL;
         /* a reason that names the typed command's arguments says nothing here */
         if(which == X_LINES) line = lines_bad;          /* NOV2FIX3: its own reasons, on the field */
@@ -3825,7 +4395,7 @@ static bool run_cmd(char const *cmd)
     }
     cx v = cas_last;
     char lab[40];
-    if(!v) {
+    if(!v || which == X_VERIFY) {       /* (GCSE: a verify( with letters found: {a=8,b=6}) */
         /* a word for an answer: No Solution, Sign Change ... */
         if(which == X_SIGN) {
             cx f = cas_parse(a[0]), lo = cas_parse(a[1]), hi = cas_parse(a[2]);
@@ -4099,6 +4669,7 @@ static bool run_cmd(char const *cmd)
         /* the left side as typed: f(x), or (a+bx) to the n */
         if(which == X_BINOM && a[3][0]) {       /* NOV1FIX2: One term: Power of x */
             set_paste(v);
+            if(a[4][0]) { if(many) for(int i = 0; i < c_n(v); i++) add_row(i ? "or " : "", c_arg(v, i)); else add_row("", v); break; }
             add_row("Term=", v);
             cx co = cas_simplify(cas_subst(v, S_X, c_int(1)));
             if(co && !cas_error) add_row("Coefficient=", co);
@@ -4107,8 +4678,9 @@ static bool run_cmd(char const *cmd)
         }
         expr_t *lhs = fv[0] ? m2_copy(fv[0], NULL, 0) : NULL;
         cx s = many ? c_arg(v, 0) : v;
-        bool more = which != X_BINOM;
-        if(which == X_BINOM && c_type(s) == C_ADD) {
+        bool more = which != X_BINOM || many;       /* V200BINOM: a power that is not whole: the terms never end */
+        if(which == X_BINOM && !many && cas_binom_first) { s = cas_binom_first; more = true; }
+        else if(which == X_BINOM && !many && c_type(s) == C_ADD) {
             /* a whole power n: the CAS gives every term; keep the first Terms (rising powers) */
             int keep = atoi(a[1]);
             cx acc = 0, co[13];
@@ -4172,6 +4744,7 @@ static bool run_cmd(char const *cmd)
         /* PFIX2: the lines from the Working's answer on; Draw graphs the answer with its domain */
         set_draw();
         if(cas_range_first < 0) add_row(which == X_INVERSE ? "f\xe5\xca(x)=" : "gf(x)=", c_type(v) == C_LIST ? c_arg(v, 0) : v);
+        if(which == X_COMPOSE && gcse_on()) add_text("fg(x) is g first, then f: swap the two rows", true);
         work_result_lines();
         break;
     case X_LINMOD: case X_PCART:
@@ -4227,6 +4800,15 @@ static bool run_cmd(char const *cmd)
         }
         break; }
     case X_DTABLE: case X_CPDF:
+        /* CRITDATAFIX: probabilities that don't add to 1 are said first, not under the answers */
+        for(int i = 0; i < cas_work_n(); i++) {
+            char const *l = cas_work_label(i);
+            if(!l || !cas_work_expr(i) || (strncmp(l, "The prob", 8) && strncmp(l, "The total is not", 16))) continue;
+            char t[24];
+            ev_num_text(cas_eval(cas_work_expr(i), NULL), 6, (char)0x87, t, sizeof t);
+            snprintf(lab, sizeof lab, which == X_DTABLE ? "Not a distribution: P adds to %s" : "Not a pdf: its area is %s, not 1", t);
+            add_text(lab, true);
+        }
         /* E(X)=, Var(X)=, then SD= (and a letter's value first, the median last; G7: Find's probability after the letter) */
         for(int i = 0; c_type(v) == C_LIST && i < c_n(v); i++) {
             cx el = c_arg(v, i);
@@ -4296,6 +4878,7 @@ static bool run_cmd(char const *cmd)
         }
         break; }
     case X_SIMULT: {
+        if(any_np > 0) { any_rows(); break; }
         /* one set {x=.., Y=..}, or a list of them */
         bool many = c_type(v) == C_LIST && c_n(v) && c_type(c_arg(v, 0)) == C_LIST;
         int ns = many ? c_n(v) : 1;
@@ -4336,16 +4919,12 @@ static bool run_cmd(char const *cmd)
                     if(!nd) add_text("Other form:", true);
                     done[nd++] = w;
                     add_row("", c_rel(R_EQ, val, c_raw(C_POW, (cx[]){ c_int(w), c_rat(1, 2) }, 2)));
-                    if(nrows) rows[nrows - 1].d = rows[nrows - 1].x;   /* exact under FORMAT too: 2.83=2.83 says nothing */
+                    /* exact under FORMAT too: 2.83=2.83 says nothing (V200CRASH: none, not the exact one twice: both are freed) */
+                    if(nrows) { m2_free(rows[nrows - 1].d); rows[nrows - 1].d = NULL; }
                 }
             }
         }
         break; }
-    case X_ANY:
-        for(int i = 0; i < any_n; i++)
-            add_row("", c_rel(R_EQ, c_sym(cas_any_sym[i]), c_has_float(any_out[i]) ? c_flt(cas_eval(any_out[i], NULL)) : cas_tidy(any_out[i])));
-        res_head = nrows;
-        break;
     case X_AREA: add_value("Area=", v); break;    /* NOV3FIX3: the Working under it */
     case X_LINES: {
         /* NOV2FIX3: the answers (a line as its Working line), then every method line under them */
@@ -4562,9 +5141,7 @@ static bool run_cmd(char const *cmd)
                         c = (cursor_t){ e, 0 };
                         /* (1/det to 3 figures) x the adjugate */
                         double f = 1 / cas_eval(det, NULL);
-                        char t[24];
-                        snprintf(t, sizeof t, "%.3g", f);
-                        expr_t *ae = grid_of(am, false), *fe = isfinite(f) ? show(c_flt(atof(t))) : NULL;
+                        expr_t *ae = grid_of(am, false), *fe = isfinite(f) ? show(c_flt(c_sf(f, 3))) : NULL;
                         m2_insert_string(&c, given_name);
                         m2_insert_pow(&c, "\x87" "1");
                         m2_insert_char(&c, '=');
@@ -4596,7 +5173,7 @@ static bool run_cmd(char const *cmd)
     }
     for(int i = 0; i < cas_work_n() && (which == X_TRAP || which == X_FIXED || which == X_NEWTON); i++) {
         char const *l = cas_work_label(i);
-        if(l && (strstr(l, "estimate") || strstr(l, "onverge") || strstr(l, "diagram") || strstr(l, "in radians"))) add_text(l, true);
+        if(l && (strstr(l, "estimate") || strstr(l, "onverge") || strstr(l, "diagram") || strstr(l, "in radians") || (gcse_on() && (strstr(l, " settle ") || strstr(l, " settle:"))))) add_text(l, true);
     }
     /* NOV0FIX3: no "OK: put it in the Calculate line" (nov0: nobody needs it); Small Angles without
        "Calculus: x in radians" (its approximations are radian ones by nature) */
@@ -4662,6 +5239,7 @@ done:
             else m2_insert_string(&c, default_shown(f));
             if(f->kind == F_ANGLE && ev_angle == ANGLE_DEG && !trig_pi()) m2_insert_string(&c, DEG);
         }
+        if(which == X_BINOM) shown_letters(work_q);     /* V200BINOM: 3+kx, as in the lines below it */
     }
     return true;
 }
@@ -4672,6 +5250,7 @@ done:
 static int put_label(int x, int y, char const *s, uint16_t fg)
 {
     char part[40];
+    s = lang_fit(s, OSF_MATH, 270);
     while(*s) {
         int n = 0, sub = 0;
         while(s[n]) {
@@ -4695,10 +5274,11 @@ static int put_label(int x, int y, char const *s, uint16_t fg)
      blue note), the answer, in the
      big maths font as before; a row wider than the screen is never cut silently: LEFT/RIGHT scroll it
      24 px at a time with Calculate's blue marks; a sentence (wrap, or text too wide) is wrapped in the
-     Working viewer's font instead; a dotted rule in the headline's last pixel row when more follows
+     Working viewer's font instead; a gap under the headline when more follows (HEAD_GAP; Sayer, 26 Dec: no dotted rule)
    - then everything else (explanation, steps, the other values) as the Working viewer draws it: menu
      font text, small maths, wrapped at spaces and before + - =, notes in blue, about twice the lines
    - UP/DOWN move one screen line; the scrollbar counts screen lines */
+#define HEAD_GAP 8                              /* between the headline and what follows it */
 #define RES_END at_right(359)                   /* a scrolled row is cut here, its mark after it (as Calculate) */
 /* V1SOLVE: on the heap (was static: 120 and 48), as many as the form needs: a whole solution 400 and 160 */
 static int rl_max, wl_max;
@@ -4725,6 +5305,7 @@ static int label_w(char const *s)
 {
     int w = 0;
     char part[40];
+    s = lang_fit(s, OSF_MATH, 270);
     while(*s) {
         int n = 0, sub = 0;
         while(s[n]) {
@@ -4768,6 +5349,70 @@ static void round_braces(expr_t *e)
     }
 }
 
+/* V200AQAMATHS: an exact answer's decimal beside it, small ("2+1570ln 7/ln 5  \xe6\xb1 1900.247"): the question says "to 2 decimal
+   places", and only FORMAT, which nothing on the screen speaks of, showed it. A number or a point; "=" when the decimal is
+   all of it. Returns its width, 0: none */
+static int approx_text(row_t const *r, char *t, int size)
+{
+    if(which != X_SOLVE || res_dec || !r->d || !r->x || r->blue || r->unit[0]) return 0;
+    char s[120];
+    m2_to_linear(r->d, s, sizeof s);
+    bool list = strchr(s, ',') != NULL, exact = true;
+    int k = 0;
+    if(strlen(s) > 100) return 0;
+    for(char const *p = s; *p; ) {
+        if((*p >= '0' && *p <= '9') || *p == '.') {
+            char *q, b[24];
+            double v = strtod(p, &q);
+            int dg = 0;
+            for(char const *c = p; c < q; c++) dg += *c >= '0' && *c <= '9';
+            if(q == p || *q == 'e' || *q == 'E' || v > 1e7) return 0;
+            if(dg > (list ? 5 : 7)) exact = false;
+            if(xs_acc > 0) xsi_fmt_acc(v, b, sizeof b);     /* (the form's own Accuracy:) */
+            else ev_num_text(v, list ? 5 : 7, '\x87', b, sizeof b);
+            if(strchr(b, '\xa9') || k + strlen(b) + 2 >= (size_t)size - 3) return 0;
+            strcpy(t + 2 + k, b);
+            k += (int)strlen(b);
+            p = q;
+        }
+        else if(strchr("(), -\x87", *p)) { if(k > size - 6) return 0; t[2 + k++] = *p++; }
+        else return 0;
+    }
+    if(!k) return 0;
+    t[2 + k] = 0;
+    if(exact) { memmove(t + 1, t + 2, k + 1); t[0] = '='; }
+    else { t[0] = '\xe6'; t[1] = '\xb1'; }
+    return os_text_width(OSF_MENU, t);
+}
+static bool approx_beside(int tw, int aw) { return RES_X + tw + 14 + aw <= at_right(372); }
+
+/* a sentence in an answer (First above 5: n=2, 0.8 (1 d.p.) is secure): a word with a space or a full stop beside it */
+static bool has_words(expr_t const *e)
+{
+    int run = 0;
+    for(int i = 0; e && i <= e->n; i++) {
+        int c = i < e->n && e->it[i].kind == IT_CHAR ? e->it[i].code : 0;
+        if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { run++; continue; }
+        if(((c == ' ' || c == ':') && run >= 3) || (c == '.' && run)) return true;
+        run = 0;
+    }
+    return false;
+}
+
+/* CRITCALCFIX: "(b) Displacement=150 m", a line of text too wide for the big letters: in the Working's font too. Cut at the edge it
+   said 15 */
+static bool says_number(row_t const *r, expr_t const *e)
+{
+    int at = -1;
+    if(r->lab[0]) return false;
+    for(int k = 0; k < e->n; k++) {
+        if(e->it[k].kind != IT_CHAR) return false;
+        if(e->it[k].code == '=' && at < 0) at = k + 1;
+    }
+    if(at < 0 || at >= e->n) return false;
+    int const c = e->it[at].code;
+    return (c >= '0' && c <= '9') || c == '-' || c == 0x87 || c == 0x99;
+}
 static void result_layout(void)
 {
     for(int i = 0; i < rl_npool; i++) m2_free(rl_pool[i]);
@@ -4790,9 +5435,15 @@ static void result_layout(void)
                 if(up < 0) up = 0;
                 int h = up + (down > 24 ? down : r->blue ? down + 4 : 24);
                 int uw = r->unit[0] && !r->blue ? unit_w(r->unit, res_dec && r->d) : 0, tw = label_w(r->lab) + w + uw;
-                if(RES_X + tw <= at_right(r->unit[0] ? 364 : 379)) {      /* (a glyph's last 2 columns are its gap: Integral=18.23333333 fits) */ rl[rl_n++] = (rline_t){ i, 0, h, up, w, { 0 }, fg }; continue; }
+                if(RES_X + tw <= at_right(r->unit[0] ? 364 : 379)) {      /* (a glyph's last 2 columns are its gap: Integral=18.23333333 fits) */ rl[rl_n++] = (rline_t){ i, 0, h, up, w, { 0 }, fg };
+                    char at[48];
+                    int aw = approx_text(r, at, sizeof at);
+                    if(aw && !approx_beside(tw, aw) && rl_n < RL_MAX) rl[rl_n++] = (rline_t){ i, 4, 20, 0, aw, { 0 }, fg };
+                    continue;
+                }
                 /* wider than the screen: label, value and unit as one row that LEFT/RIGHT scroll */
-                expr_t *s = rl_npool < MAXR ? row_expr(r, e) : NULL;
+                expr_t *s = which == X_SOLVE && (has_words(e) || says_number(r, e)) ? NULL :     /* (words: wrapped below, in the Working's font) */
+                            rl_npool < MAXR ? row_expr(r, e) : NULL;
                 if(s) {
                     rl_pool[rl_npool++] = s;
                     m2_measure(s, &w, &up, &down);
@@ -4801,6 +5452,9 @@ static void result_layout(void)
                     over = (over + 23) / 24 * 24;
                     if(over > res_hmax) res_hmax = over;
                     rl[rl_n++] = (rline_t){ i, 3, up + (down > 24 ? down : 24), up, w, { s, 0, 0, 0, 0, 0, false }, fg };
+                    char at[48];
+                    int aw = approx_text(r, at, sizeof at);
+                    if(aw && rl_n < RL_MAX) rl[rl_n++] = (rline_t){ i, 4, 20, 0, aw, { 0 }, fg };
                     continue;
                 }
             }
@@ -4842,6 +5496,7 @@ static void result_layout(void)
         int n = wv_wrap(s, L, 0, 12, RES_W);
         for(int k = 0; k < n && rl_n < RL_MAX; k++) rl[rl_n++] = (rline_t){ nrows, 2, wv_line_h(&L[k]), 0, 0, L[k], work_is_blue(i) ? EQ_BLUE : OS_BLACK };
     }
+    for(int i = 0; i + 1 < rl_n; i++) if(rl[i].row < head && rl[i + 1].row >= head) rl[i].h += HEAD_GAP;
     if(res_hx > res_hmax) res_hx = res_hmax;
 }
 
@@ -4851,45 +5506,33 @@ static void draw_result_(void);
 static void draw_result(void)
 {
     bool lw = m2_lower;
-    if(which == X_SOLVE) m2_lower = false;
+    if(which == X_SOLVE || de_small()) m2_lower = false;
     draw_result_();
     m2_lower = lw;
 }
+static int rl_high(int i) { return rl[i].h; }
+static read_page_t res_page(void) { return (read_page_t){ rl_n, VALUE_Y, VALUE_Y + WINDOW + 2, rl_high, false }; }
 static void draw_result_(void)
 {
     xblank();
-    eq_put(0, 24, OSF_MATH, EQ_BLUE, form->title);
     result_layout();
-    int top = VALUE_Y, bottom = VALUE_Y + WINDOW, head = head_rows();
-    if(res_first >= rl_n) res_first = rl_n ? rl_n - 1 : 0;
-    res_more = false;
+    read_page_t const pg = res_page();
+    int const last = read_last(&pg);
+    if(res_first > last) res_first = last;
+    if(!res_first) eq_put(0, 24, OSF_MATH, EQ_BLUE, lang_fit(form->title, OSF_MATH, 382));
+    int const y0 = read_y(&pg, res_first);
+    int top = y0, bottom = VALUE_Y + WINDOW;
     res_shown = 0;
-    for(int i = res_first; i < rl_n; i++) {
+    for(int i = read_line(&pg, res_first); i < rl_n; i++) {
         rline_t const *l = &rl[i];
         row_t const *r = &rows[l->row];
-        if(res_shown && top + l->h > bottom) {
-            res_more = true;
-            /* V1SOLVE2: a tall row that only partly fits is drawn cut at the bottom, as Calculate's history cuts
-               a row at its edge, not left as a gap that looks like the end (Conditional Probability's (c)) */
-            if(which == X_SOLVE && bottom - top >= 8 && l->kind != 1) {
-                int c0, c1, x0, x1;
-                m2_clip_get(&c0, &c1, &x0, &x1);
-                m2_clip(top, bottom - 1);
-                if(l->kind == 2) wv_draw_at(&l->l, RES_X, top, l->fg, VALUE_Y, bottom - 1);
-                else if(l->kind == 0) {
-                    expr_t const *e = res_dec && r->d ? r->d : r->x;
-                    int x = put_label(RES_X, top + l->up, r->lab, OS_BLACK);
-                    m2_clip_x(x, at_right(r->unit[0] ? 362 : 377));
-                    if(r->blue) m2_draw_color(e, x, top + l->up, EQ_BLUE);
-                    else m2_draw(e, x, top + l->up, NULL);
-                }
-                m2_clip(c0, c1);
-                m2_clip_x(x0, x1);
-            }
-            break;
-        }
+        /* V1SOLVE2, V200EDGES: a row that only partly fits is drawn cut at the bottom, as Calculate's history cuts a
+           row at its edge, not left as a gap that looks like the end (Conditional Probability's (c)) */
+        bool cut = res_shown && top + l->h > bottom;
+        if(cut && !page_row(top, l->h, y0, TO_TABS)) break;
         if(l->kind == 1) eq_put(RES_X, top + 3, OSF_MENU, l->fg, r->lab);
-        else if(l->kind == 2) wv_draw_at(&l->l, RES_X, top, l->fg, VALUE_Y, bottom);
+        else if(l->kind == 4) { char at[48]; if(approx_text(r, at, sizeof at)) eq_put(at_right(372) - l->w, top, OSF_MENU, OS_BLACK, at); }
+        else if(l->kind == 2) wv_draw_at(&l->l, RES_X, top, l->fg, y0, cut ? TABS_END : bottom);
         else if(l->kind == 3) {
             int s = res_hx, L = top + l->up;
             m2_clip_x(RES_X - 2, RES_END);
@@ -4909,22 +5552,37 @@ static void draw_result_(void)
             else m2_draw(e, x, top + l->up, NULL);
             m2_clip_x(-1000, 1000);
             if(r->unit[0] && !r->blue) unit_put(x + l->w, top + l->up, r->unit, res_dec && r->d);      /* x=30 then the degree sign, as written */
+            char at[48];
+            int aw = i < rl_n && approx_text(r, at, sizeof at) ? os_text_width(OSF_MENU, at) : 0;
+            if(aw && approx_beside(x + l->w - RES_X, aw)) eq_put(at_right(372) - aw, top + l->up + 4, OSF_MENU, OS_BLACK, at);
         }
-        if(i + 1 < rl_n && l->row < head && rl[i + 1].row >= head)          /* the rule under the headline */
-            for(int x = RES_X; x < at_right(372); x += 2) eq_bar(x, top + l->h - 1, x, top + l->h - 1, OS_BLACK);     /* (its last row of pixels: no height added) */
+        page_row_end();
         top += l->h;
-        res_shown++;
+        res_shown += !cut;
     }
-    if(res_first || res_more) scroll_bar(res_first, res_shown, rl_n);
+    read_bar(&pg, res_first);
     tabs(true);
 }
 
+/* a typed line's capitals as Lowercase Letters draws them, but for the constants' */
+static void small_letters(expr_t *e)
+{
+    for(int i = 0; e && i < e->n; i++) {
+        item_t *it = &e->it[i];
+        if(it->kind == IT_CHAR && it->code > 'C') it->code = m2_shown_letter(it->code);
+        small_letters(it->a);
+        small_letters(it->b);
+        small_letters(it->c);
+        small_letters(it->d);
+    }
+}
 static void show_work(void)
 {
     if(!work_n) { eq_error("No Working", NULL, draw_result); return; }
     snprintf(working_title, sizeof working_title, "Working: %s", form->title);
     bool lw = m2_lower;
-    if(which == X_SOLVE) m2_lower = false;          /* V1SOLVE: as draw_result */
+    if(de_small()) small_letters(work_q);
+    if(which == X_SOLVE || caps()) m2_lower = false;          /* V1SOLVE: as draw_result; CRITCALCFIX: N, T as in its rows */
     working_view(work_q, work_rows, work_n);
     m2_lower = lw;
 }
@@ -4937,7 +5595,7 @@ static int t_top;
 static void draw_table(expr_t const *edit, cursor_t const *cur)
 {
     xblank();
-    eq_put(0, 24, OSF_MATH, EQ_BLUE, form->title);
+    eq_put(0, 24, OSF_MATH, EQ_BLUE, lang_fit(form->title, OSF_MATH, 382));
     eq_put(18, VALUE_Y + 3, OSF_MENU, EQ_BLUE, "x");
     eq_put(COL1 + 12, VALUE_Y + 3, OSF_MENU, EQ_BLUE, "P(X=x)");
     eq_bar(0, VALUE_Y + 23, at_right(378), VALUE_Y + 23, OS_BLACK);
@@ -4948,9 +5606,9 @@ static void draw_table(expr_t const *edit, cursor_t const *cur)
     if(line >= t_top + vis) t_top = line - vis + 1;
     while(extra && t_top < line && 24 * (line - t_top + 1) + extra > 24 * vis) t_top++;
     int ex = 0, ey = 0, ex1 = 0;
-    for(int i = t_top; i < nl && i < t_top + vis; i++) {
+    for(int i = t_top; i < nl; i++, page_row_end()) {
         int y = VALUE_Y + 24 + 24 * (i - t_top) + (i > line ? extra : 0), h = i == line ? 24 + extra : 24;
-        if(y + h > VALUE_Y + 24 + 24 * vis) break;
+        if(!page_row(y, h, VALUE_Y + 24, TO_TABS)) break;
         if(i == nl - 1) {
             dsubimage(FR_X + at_right(289), FR_Y + y, &img_eq_execute, 0, i == line && !edit ? 24 : 0, 90, 24, DIMAGE_NONE);
             if(i == line && !edit) theme_sel_pill(FR_X + at_right(289), FR_Y + y, FR_X + at_right(289) + 90 - 1, FR_Y + y + 24 - 1);
@@ -4991,10 +5649,10 @@ static void draw_table(expr_t const *edit, cursor_t const *cur)
             }
         }
     }
-    int rows = nt - t_top < vis ? nt - t_top : vis;        /* (the column line stops under the table) */
+    int rows = nt - t_top, room = TABS_END + 1 - VALUE_Y - 24;        /* (the column line stops under the table) */
     if(rows < 0) rows = 0;
     int bot = 24 * rows + (line - t_top < rows ? extra : 0);
-    if(bot > 24 * vis) bot = 24 * vis;
+    if(bot > room) bot = room;
     eq_bar(COL1 - 2, VALUE_Y, COL1 - 2, VALUE_Y + 24 + bot - 1, OS_BLACK);
     if(edit && ey) draw_typed(edit, cur, ex, ey, 24 + extra, ex1);
     if(nl > vis) scroll_bar(t_top, vis, nl);
@@ -5041,8 +5699,8 @@ static bool table_enter(int first)
 static int table_key(int k)
 {
     int nl = t_lines() + DT_NF + 1, fi = t_field(line);
-    if(k == K_UP) line = (line + nl - 1) % nl;
-    else if(k == K_DOWN) line = (line + 1) % nl;
+    if(k == K_UP) line = list_step(k, line, nl);
+    else if(k == K_DOWN) line = list_step(k, line, nl);
     else if(k == K_LEFT && fi < 0) tcol = 0;
     else if(k == K_RIGHT && fi < 0) { if(line < nl - 1) tcol = 1; }
     else if(line == nl - 1) return k == K_EXE || k == K_OK;
@@ -5111,11 +5769,36 @@ static void fill_from_lists(void)
 
 //--- Keys ----------------------------------------------------------------------------------
 
+/* CRITSUBJECTSFIX: an answer that is one line, "HCF=18", "(b) 101101 in base 2": what stands after its last =, or its number; not a sentence */
+static bool text_clip_row(int i, popitem_t *it, expr_t *out)
+{
+    static char (*txt)[48];
+    if(!txt && !(txt = malloc(MAXR * sizeof *txt))) return false;
+    expr_t const *e = rows[i].x;
+    char t[160];
+    m2_to_linear(e, t, sizeof t);
+    int eq = -1, word = 0;
+    for(int k = 0; k < e->n; k++) if(e->it[k].kind == IT_CHAR && e->it[k].code == '=') eq = k;
+    for(int k = eq + 1; eq >= 0 && k < e->n && word < 2; k++) word = e->it[k].kind == IT_CHAR && ((e->it[k].code >= 'a' && e->it[k].code <= 'z') || e->it[k].code == ',') ? word + 1 + (e->it[k].code == ',') : 0;
+    bool part = eq >= 0 && word < 2 && eq + 1 < e->n;
+    if(!part && !clip_value(t, out)) return false;
+    snprintf(txt[i], sizeof *txt, "%s", t + (row_letter(&rows[i]) ? 4 : 0));
+    *it = (popitem_t){ txt[i], NULL, 0 };
+    if(part && out) {
+        while(eq + 2 < e->n && e->it[eq + 1].kind == IT_CHAR && e->it[eq + 1].code == ' ') eq++;
+        expr_t *v = m2_copy_range(e, eq + 1, e->n);
+        cursor_t c = { out, 0 };
+        if(v) m2_insert_expr(&c, v);
+        m2_free(v);
+    }
+    return true;
+}
 /* V110DAILY: the answers (labelled rows) for SHIFT 0's Clipboard list, each as shown (exact or decimal) */
 static bool res_clip_row(int i, popitem_t *it, expr_t *out)
 {
     static char (*val)[20];                     /* (the heap: static RAM is short in the giac build) */
-    if(i < 0 || i >= nrows || !rows[i].x || !rows[i].lab[0]) return false;
+    if(i < 0 || i >= nrows || !rows[i].x) return false;
+    if(!rows[i].lab[0]) return which == X_SOLVE && text_clip_row(i, it, out);
     if(!val && !(val = malloc(MAXR * sizeof *val))) return false;
     expr_t const *e = res_dec && rows[i].d ? rows[i].d : rows[i].x;
     char a[64];
@@ -5157,8 +5840,7 @@ static bool result_screen(void)
             if(r == 1 && drw) { make_draw(); return false; }
             if(r == 1) { want_solve = true; return false; }
         }
-        else if(k == K_UP && res_first) res_first--;
-        else if(k == K_DOWN && res_more) res_first++;
+        else if(k == K_UP || k == K_DOWN || k == K_PGUP || k == K_PGDOWN) { read_page_t const pg = res_page(); res_first = read_key(&pg, k, res_first); }
         else if(k == K_LEFT && res_hx > 0) res_hx -= 24;           /* UX9: a headline wider than the screen */
         else if(k == K_RIGHT && res_hx < res_hmax) res_hx += 24;
     }
@@ -5168,13 +5850,13 @@ static void enter_form(int w)
 {
     which = w;
     if(w == X_AREA) area_rows();
-    if(w == X_ANY) { anyform = forms[X_ANY]; anyform.nf = any_n; }
-    form = w == X_SOLVE ? sform(solve_t) : w == X_ANY ? &anyform : w == X_AREA ? &aform : w == X_DE1F ? &fform : w == X_TRANSF || w == X_RANGE || w == X_INVERSE || w == X_COMPOSE ? &tform : &forms[w];
+    form = w == X_SOLVE ? sform(solve_t) : w == X_AREA ? &aform : w == X_DE1F ? &fform : w == X_TRANSF || w == X_RANGE || w == X_INVERSE || w == X_COMPOSE ? &tform : &forms[w];
     more_at = w == X_SOLVE && more_of(solve_t) >= 0 && form->nf > sforms[solve_t].nf ? sforms[solve_t].nf : -1;
     fv = fx[w];
     shared_load();                          /* UX8 */
     int fam = family(w);
     if(fam >= 0) { m2_free(fv[0]); fv[0] = shared_fx[fam] ? m2_copy(shared_fx[fam], NULL, 0) : NULL; }
+    if(fam >= 0 && carry_live && xs_carry_find("curve")) { m2_free(fv[0]); fv[0] = m2_copy(xs_carry_find("curve"), NULL, 0); }     /* V200AQAMATHS: the part before's curve */
     line = off = 0;
     err_behind = NULL;
     while(!selectable(line)) line++;
@@ -5185,10 +5867,10 @@ static void enter_form(int w)
 static bool pick_choice(int fi)
 {
     field_t const *f = &form->f[fi];
-    popitem_t it[24];
-    char t[24][40], title[40];
+    popitem_t it[35];                           /* (Venn Diagram's Given and Find) */
+    char t[35][40], title[40];
     int n = choice_count(f);
-    if(n > 24) n = 24;
+    if(n > 35) n = 35;
     for(int i = 0; i < n; i++) { choice_text(f, i, t[i], sizeof t[i]); it[i] = (popitem_t){ t[i], NULL, 0 }; }
     snprintf(title, sizeof title, "%s", f->name);
     size_t l = strlen(title);
@@ -5220,6 +5902,30 @@ static void open_formed(void)
     enter_form(X_DE1F);
 }
 
+/* CRITSUBJECTSFIX: SHIFT BACK, SHIFT OK in a form (undo.h): its fields and choices, and Discrete (Table)'s cells */
+static void *u_snap(int *size)
+{
+    vpack_t w;
+    memset(&w, 0, sizeof w);
+    vp_u8(&w, line); vp_u8(&w, tcol);
+    for(int i = 0; i < MAXF; i++) { vp_u8(&w, ch[which][i]); vp_expr(&w, fv[i]); }
+    if(which == X_DTABLE) for(int i = 0; i < 2 * TMAX; i++) vp_expr(&w, tcell[i / 2][i % 2]);
+    if(w.fail) { free(w.p); return NULL; }
+    *size = w.n;
+    return w.p;
+}
+static void u_put(void const *d, int size)
+{
+    vread_t r = { d, size, 0, false };
+    int l = vr_u8(&r), tc = vr_u8(&r);
+    for(int i = 0; i < MAXF; i++) { ch[which][i] = (uint8_t)vr_u8(&r); m2_free(fv[i]); fv[i] = vr_expr(&r); }
+    if(which == X_DTABLE) for(int i = 0; i < 2 * TMAX; i++) { m2_free(tcell[i / 2][i % 2]); tcell[i / 2][i % 2] = vr_expr(&r); }
+    if(which == X_AREA) area_rows();
+    line = l; tcol = tc;
+    shared_put(0);
+}
+static undo_grid_t const f_undo = { u_snap, u_put, 2 };
+
 static bool run_form(int w);
 
 /* HOMES3: TOOLS > Form a DE on a Differential Equation's Setup. True: HOME */
@@ -5243,32 +5949,47 @@ static bool form_a_de(void)
 }
 
 /* One form until it is left. True: HOME */
+static bool run_form1(int w);
 static bool run_form(int w)
 {
+    undo_grid_drop();
+    bool home = run_form1(w);
+    undo_grid_drop();
+    return home;
+}
+static bool run_form1(int w)
+{
+    bool undo_due = false;
     enter_form(w);
     bool result = false;
     key_wait_release();
     while(1) {
         if(result) {
+            if(family(w) >= 0 && fv[0]) { xs_carry_clear(); xs_carry_given("curve", fv[0]); carry_live = true; }      /* V200AQAMATHS: and its own goes on to the next part */
             if(result_screen()) return true;
             result = false;
             if(want_solve || pasted || xq_draw_e) return false;
         }
+        if(undo_due) { undo_due = false; undo_grid_done(&f_undo); }
         draw_setup();
         dupdate();
         int k = hs_key();           /* V110SEARCH: the search row's facts first (homesearch.c) */
         if(k < 0) continue;
         if(k == K_HOME) return true;
+        if(k == K_UNDO || k == K_REDO) { undo_grid(&f_undo, k); continue; }
         if(k == K_SHIFT || k == K_ALPHA) { keypad_type(&(cursor_t){ NULL, 0 }, k); continue; }
         if(k == K_BACK || k == K_PREVTAB) return false;
         if(k == K_SETTINGS) { settings_menu(draw_setup); continue; }
+        if(k != K_UP && k != K_DOWN && k != K_NEXTTAB) { undo_grid_save(&f_undo); undo_due = true; }
         if(k == K_TOOLS) {
-            popitem_t it[2] = { { "Input Descriptions", NULL, 0 } };
-            int n = 1;
+            popitem_t it[3] = { { "Input Descriptions", NULL, 0 } };
+            int n = 1, topic = -1;
             if(is_de()) it[n++] = (popitem_t){ "Form a DE", NULL, 0 };
             if(which == X_DTABLE) it[n++] = (popitem_t){ "Fill From Lists", NULL, 0 };
             if(which == X_TRANSF) it[n++] = (popitem_t){ "Swap From/To", NULL, 0 };    /* UX7 */
+            if(which == X_SOLVE && notes_lead(true, xq_solve_name(solve_t), &topic_due)) { topic = n; it[n++] = (popitem_t){ "Topic Notes", NULL, 0 }; }
             int r = popup_list("Tools", it, n, 0, draw_setup);
+            if(r > 0 && r == topic) { topic_wanted = true; return false; }      /* (over the types, not over this: xq_solve_form) */
             if(r == 0) descriptions();
             else if(r == 1 && which == X_TRANSF) { uint8_t t = ch[which][0]; ch[which][0] = ch[which][1]; ch[which][1] = t; }
             else if(r == 1 && is_de()) { if(form_a_de()) return true; }
@@ -5289,7 +6010,8 @@ static bool run_form(int w)
         /* UX8: one EXE flow: EXE confirms what the lit field shows and moves down (the last
            field to Execute, where EXE runs); OK or RIGHT opens the field with its value */
         /* NOV1FIX2: Start as: EXE opens its list (as Casio's selection rows), a pick moves on to the value */
-        else if(k == K_EXE && (which == X_NEWTON || which == X_FIXED || which == X_AREA || which == X_SOLVE) && form->f[line].kind == F_CHOICE) { if(pick_choice(line)) next_line(); }
+        /* V200UX: Accuracy has an answer already: EXE goes on to Execute, as in the Database's forms; OK opens it */
+        else if(k == K_EXE && (which == X_NEWTON || which == X_FIXED || which == X_AREA || which == X_SOLVE) && form->f[line].kind == F_CHOICE && strcmp(form->f[line].name, "Accuracy:")) { if(pick_choice(line)) next_line(); }
         else if(k == K_EXE) { if(which == X_TRAP && line == 4) line = 5; next_line(); }    /* NOV2FIX1: Ordinates, then Execute */
         else if(form->f[line].kind == F_CHOICE) { if(k == K_OK || k == K_RIGHT) pick_choice(line); }
         else if(k == K_DEL || k == K_AC) { m2_free(fv[line]); fv[line] = NULL; shared_put(line); }
@@ -5298,12 +6020,6 @@ static bool run_form(int w)
     }
 }
 
-bool xq_any(int n)
-{
-    LATE(solve);
-    any_n = n;
-    return run_form(X_ANY);
-}
 
 bool xq_run(int k, void (*behind)(void))
 {
@@ -5337,10 +6053,6 @@ bool xq_run(int k, void (*behind)(void))
 }
 
 //--- HOMES3: Distribution's extra types and Binomial / Geometric tools ---------------------
-
-char const *xq_dist_name(int k) { LATE(solve); return late_text(k ? "Continuous pdf" : "Discrete (Table)"); }
-
-void xq_dist_icon(int k, int x, int y, bool lit) { LATE(solve); logo_draw(LOGO_D + k, FR_X + x, FR_Y + y, lit); }
 
 bool xq_dist(int k, void (*behind)(void))
 {
@@ -5393,9 +6105,9 @@ bool xq_poly(int tool, value_t const *c, int deg, void (*behind)(void))
         char t[80] = "0";
         if(e) { ev_show(c[i], c[i].exact ? 1 : 2, e); m2_to_ascii(e, t, sizeof t); m2_free(e); }
         int p = deg - i;
-        if(p > 1) len += snprintf(given_ascii + len, sizeof given_ascii - len, "%s(%s)x^(%d)", i ? "+" : "", t, p);
-        else if(p == 1) len += snprintf(given_ascii + len, sizeof given_ascii - len, "+(%s)x", t);
-        else len += snprintf(given_ascii + len, sizeof given_ascii - len, "+(%s)", t);
+        if(p > 1) len = txt_add(given_ascii, sizeof given_ascii, len, "%s(%s)x^(%d)", i ? "+" : "", t, p);
+        else if(p == 1) len = txt_add(given_ascii, sizeof given_ascii, len, "+(%s)x", t);
+        else len = txt_add(given_ascii, sizeof given_ascii, len, "+(%s)", t);
     }
     m2_free(given);
     given = NULL;
@@ -5484,10 +6196,20 @@ bool xq_trig_form(void)                 /* NOV3FIX1: from search (solve, trig, i
 
 /* V1SOLVE: Solve a Question. Its type picked by the question's words (catalog_solve_pick), then its setup;
    BACK from the setup goes back to the types. A new type starts with its fields empty. True: HOME */
-char const *xq_solve_name(int t) { LATE(solve); return late_text(t >= 0 && t < XS_N && sform(t)->menu ? sform(t)->menu : ""); }
-bool xq_solve_form(int t)
+#ifdef M2_HOST
+/* V200CRASH: how many options field i of type t has (0: it is typed; -1: no such field), for the simulator's --solve */
+int xq_solve_options(int t, int i)
 {
-    if(t < 0 || t >= XS_N) return false;
+    if(t < 0 || t >= XS_N || i >= sform(t)->nf || sform(t)->f[i].kind == F_HEAD) return -1;
+    int n = 1;
+    if(sform(t)->f[i].kind != F_CHOICE) return 0;
+    for(char const *p = sform(t)->f[i].tag; p && *p; p++) n += *p == '|';
+    return n;
+}
+#endif
+static bool solve_form(int t)
+{
+    if(t == XS_DISCR) return dm_run();
     if(t != solve_t) {
         for(int k = 0; k < MAXF; k++) { m2_free(fx[X_SOLVE][k]); fx[X_SOLVE][k] = NULL; }
         memset(ch[X_SOLVE], 0, sizeof ch[X_SOLVE]);
@@ -5515,21 +6237,52 @@ bool xq_solve_form(int t)
     pasted = NULL;
     return home;
 }
+static bool solve_seen;     /* a type was opened since the start: before that Question is on its first topic */
+/* V200SUBJ: the board of its subject answers while it is open (board.h) */
+bool xq_solve_form(int t)
+{
+    if(t < 0 || t >= XS_N) return false;
+    solve_seen = true;
+    /* (Further Maths is a part of its own: read here, before its form is drawn, not when EXE is pressed) */
+    if(XS_FURTHER(t) && t != XS_FDRV && t != XS_DISCR && !PART_READY(furth, NULL)) return false;
+    /* V210NOTES: TOOLS > Topic Notes: this form is left with what is typed in it, and opened again after the note, whose links may open others */
+    while(1) {
+        topic_wanted = false;
+        int was = subject_use(xs_subject(t));
+        bool home = solve_form(t);
+        subject_use(was);
+        if(!topic_wanted || home) return home;
+        topic_wanted = false;
+        if(notes_open(topic_due.src - NS_TOPIC, topic_due.id, topic_due.line)) return true;
+    }
+}
+
+static int first_lit = -1;
+static bool lit_open;       /* ... and the types open at it (its topic's list), not at the topics */
 bool xq_solve(void (*behind)(void))
 {
     LATE(solve);
-    bool home = false;
+    bool home = false, inside = lit_open;
+    lit_open = false;
     while(1) {
         /* the types as a full screen, Equation's Type style (question.c); BACK from a setup comes back to it */
-        int t = question_pick(solve_t);
+        int t = question_pick(first_lit >= 0 ? first_lit : solve_seen ? solve_t : -1, inside);
+        first_lit = -1;
         if(t == -2) { home = true; break; }
         if(t == -3) { calc_search(behind); home = true; break; }     /* V110MATHS1: what HOME's search opens */
         if(t < 0) break;
+        inside = true;                      /* BACK from its setup: in its topic */
         if(xq_solve_form(t)) { home = true; break; }
     }
-    carry_live = false;                     /* V1SOLVE2: what a solution carries ends with the visit */
-    xs_carry_clear();
+    carry_live = xs_carry_curve();          /* V1SOLVE2: what a solution carries ends with the visit (V200AQAMATHS: but the curve) */
     return home;
+}
+
+/* V200SUBJ: the topics with t's lit: a subject found by its name (subject.c) */
+bool xq_solve_from(int t, void (*behind)(void))
+{
+    first_lit = t;
+    return xq_solve(behind);
 }
 
 /* V1SOLVE2: one type, from HOME's search (PULLEY); BACK from its setup goes to the types, as Solve a Question */
@@ -5537,8 +6290,9 @@ bool xq_solve_at(int t, void (*behind)(void))
 {
     LATE(solve);
     if(t < 0 || t >= XS_N) return false;
-    if(xq_solve_form(t)) { carry_live = false; xs_carry_clear(); return true; }
-    return xq_solve(behind);
+    if(xq_solve_form(t)) { carry_live = xs_carry_curve(); return true; }
+    lit_open = true;
+    return xq_solve_from(t, behind);
 }
 
 /* V110SEARCH: a type's setup alone (HOME's search: BACK is its results, not the types) */
@@ -5546,7 +6300,7 @@ bool xq_solve_only(int t)
 {
     LATE(solve);
     if(t < 0 || t >= XS_N) return false;
-    if(xq_solve_form(t)) { carry_live = false; xs_carry_clear(); return true; }
+    if(xq_solve_form(t)) { carry_live = xs_carry_curve(); return true; }
     return false;
 }
 
@@ -5631,7 +6385,7 @@ static int graph_options(int f)
         char t[40];
         m2_to_linear(gt_fn[i].e, t, sizeof t);
         if(strlen(t) > 28) memcpy(t + 26, "...", 4);
-        len += snprintf(ttag + len, sizeof ttag - len, "%sy%d=%s", n ? "|" : "", i + 1, t);
+        len = txt_add(ttag, sizeof ttag, len, "%sy%d=%s", n ? "|" : "", i + 1, t);
         if(i == f) at = n;
         tmap[n++] = i;
     }
@@ -5650,6 +6404,7 @@ bool xq_gt(int tool, int f, void (*behind)(void))
         tform = forms[w];
         memcpy(tf, tform.f, sizeof(field_t) * tform.nf);
         tform.f = tf;
+        if(lang_cur && w == X_RANGE) tform.title = "Range of f";        /* V200LANGTEXT: the OS's word for "Range" is an interval's */
         for(int i = 0; i < (w == X_TRANSF || w == X_COMPOSE ? 2 : 1); i++) tf[i].tag = ttag;
         int n = choice_count(&tform.f[0]);
         ch[w][0] = at;
@@ -5671,3 +6426,41 @@ bool xq_gt(int tool, int f, void (*behind)(void))
     return run_form(w);
 }
 
+
+#ifdef SIM_WRAP_TEXT
+/* V200LANGTEXT: every form's title, labels and choices that do not fit in the language, whatever a screen test opens
+   (tests/v200langtexttest.py; SIM_FITALL=1): "FIT what px|English|as drawn" */
+static void fit_say(char const *what, int over, char const *en)
+{
+    if(over <= 0) return;
+    fprintf(stderr, "FIT %s %d|", what, over);
+    for(int k = 0; k < 2; k++) {
+        for(unsigned char const *p = (unsigned char const *)(k ? TR(en) : en); *p; p++) fprintf(stderr, *p >= 0x20 && *p < 0x7f && *p != '\\' && *p != '|' ? "%c" : "\\x%02x", *p);
+        fputc(k ? '\n' : '|', stderr);
+    }
+}
+static int wide(osfont_t f, char const *en, bool tr) { return tr ? os_text_width(f, f == OSF_MATH ? lang_fit(en, f, 270) : en) : os_text_raw_width(f, en); }
+void xq_fit_all(void)
+{
+    for(int w = 0; w < X_COUNT; w++) for(int t = 0; t < (w == X_SOLVE ? XS_N : 1); t++) {
+        which = w; solve_t = t;
+        form = w == X_SOLVE ? sform(t) : &forms[w];
+        if(!form || !form->title || !form->f) continue;
+        fit_say("title", wide(OSF_MATH, form->title, true) - 382, form->title);
+        for(int i = 0; i < form->nf; i++) {
+            field_t const *f = &form->f[i];
+            if(!f->name) continue;
+            if(f->kind == F_HEAD) { fit_say("head", wide(OSF_MENU, f->name, true) - 372, f->name); continue; }
+            char const *n = fname(f);
+            int le = wide(OSF_MATH, n, false), lt = wide(OSF_MATH, n, true);
+            if(f->kind != F_CHOICE || !f->tag) { fit_say("label", lt > le ? lt - 288 : 0, n); continue; }
+            for(int k = 0; k < choice_count(f); k++) {
+                char c[60];
+                choice_text(f, k, c, sizeof c);
+                int e = 24 + le + wide(OSF_MENU, c, false), l = 24 + lt + wide(OSF_MENU, c, true), max = e > 360 ? e : 360;
+                if(l > max) { fit_say("choice", l - max, c); fit_say("of", lt, n); }
+            }
+        }
+    }
+}
+#endif

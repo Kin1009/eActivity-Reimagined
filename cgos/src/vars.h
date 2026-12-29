@@ -107,6 +107,9 @@ expr_t *vars_fn_expr(int f, int part);
 void vars_fn_text(int f, int part, char *out, int size);
 void vars_fn_ascii(int f, int part, char *out, int size);
 
+/* An expression in line form (Casio-coded), as the Variable menu shows functions */
+void vars_expr_text(expr_t const *e, char *out, int size);
+
 /* ---- Expressions to bytes and back (the function memory's own format,
    also for apps that keep expressions in files) ---- */
 int vars_pack_expr(expr_t const *e, uint8_t *out, int size);   /* bytes used, or -1 if it does not fit */
@@ -131,6 +134,8 @@ void vars_element_text(double v, char *out, int size);
    vars_set_hist copies len bytes (NULL or 0: none); vars_hist returns what was loaded or set. */
 void vars_set_hist(uint8_t const *d, uint32_t len);
 uint8_t const *vars_hist(uint32_t *len);
+void vars_set_cas(uint8_t const *d, uint32_t len);      /* V210CASUI: the CAS app's, the same way */
+uint8_t const *vars_cas(uint32_t *len);
 
 /* ---- SAVE1 (2 Dec 2026): app state, exact forms, saving on a pause ----
 

@@ -25,6 +25,7 @@
  */
 
 #include <stdio.h>
+#include <string.h>
 #include <assert.h>
 
 #include "py/smallint.h"
@@ -80,7 +81,7 @@ static mp_obj_t mp_builtin___build_class__(size_t n_args, const mp_obj_t *args) 
     mp_obj_t new_class = mp_call_function_n_kw(meta, 3, 0, meta_args);
 
     // store into cell if needed
-    if (cell != mp_const_none) {
+    if (mp_obj_is_type(cell, &mp_type_cell)) {      /* (CG100+: __build_class__ called by a script, or a damaged .mpy) */
         mp_obj_cell_set(cell, new_class);
     }
 
@@ -138,7 +139,7 @@ static mp_obj_t mp_builtin_chr(mp_obj_t o_in) {
     #if MICROPY_PY_BUILTINS_STR_UNICODE
     mp_uint_t c = mp_obj_get_int(o_in);
     if (c >= 0x110000) {
-        mp_raise_ValueError(MP_ERROR_TEXT("char not in range(0x110000)"));
+        mp_raise_ValueError(MP_ERROR_TEXT("chr() arg not in range(0x110000)"));
     }
     VSTR_FIXED(buf, 4);
     vstr_add_char(&buf, c);
@@ -171,6 +172,9 @@ static mp_obj_t mp_builtin_dir(size_t n_args, const mp_obj_t *args) {
         // Implemented by probing all possible qstrs with mp_load_method_maybe
         size_t nqstr = QSTR_TOTAL();
         for (size_t i = MP_QSTR_ + 1; i < nqstr; ++i) {
+            if (i == MP_QSTR___class__) {       /* (CG100+: as the OS's) */
+                continue;
+            }
             mp_obj_t dest[2];
             mp_load_method_protected(args[0], i, dest, false);
             if (dest[0] != MP_OBJ_NULL) {
@@ -475,6 +479,11 @@ static mp_obj_t mp_builtin_round(size_t n_args, const mp_obj_t *args) {
         if (num_dig >= 0) {
             return o_in;
         }
+        // (CG100+: Casio's pyplot was drawn with a round() that left whole numbers alone: its axes have these numbers)
+        mp_map_elem_t *in = mp_map_lookup(&mp_globals_get()->map, MP_OBJ_NEW_QSTR(MP_QSTR___name__), MP_MAP_LOOKUP);
+        if (in && mp_obj_is_str(in->value) && !strcmp(mp_obj_str_get_str(in->value), "matplotlib.pyplot")) {
+            return o_in;
+        }
 
         mp_obj_t mult = mp_binary_op(MP_BINARY_OP_POWER, MP_OBJ_NEW_SMALL_INT(10), MP_OBJ_NEW_SMALL_INT(-num_dig));
         mp_obj_t half_mult = mp_binary_op(MP_BINARY_OP_FLOOR_DIVIDE, mult, MP_OBJ_NEW_SMALL_INT(2));
@@ -494,6 +503,12 @@ static mp_obj_t mp_builtin_round(size_t n_args, const mp_obj_t *args) {
             }
         }
         #endif
+    }
+    mp_obj_t own[3];            // (CG100+: a Fraction rounds itself, exactly)
+    mp_load_method_maybe(o_in, MP_QSTR___round__, own);
+    if (own[0] != MP_OBJ_NULL) {
+        own[2] = n_args > 1 ? args[1] : MP_OBJ_NULL;
+        return mp_call_method_n_kw(n_args - 1, 0, own);
     }
     #if MICROPY_PY_BUILTINS_FLOAT
     mp_float_t val = mp_obj_get_float(o_in);

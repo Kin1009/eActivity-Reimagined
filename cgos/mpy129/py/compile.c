@@ -34,6 +34,7 @@
 #include "py/emit.h"
 #include "py/compile.h"
 #include "py/runtime.h"
+#include "py/cstack.h"
 #include "py/asmbase.h"
 #include "py/nativeglue.h"
 #include "py/persistentcode.h"
@@ -1028,7 +1029,7 @@ static void compile_break_cont_stmt(compiler_t *comp, mp_parse_node_struct_t *pn
         label = comp->continue_label;
     }
     if (label == INVALID_LABEL) {
-        compile_syntax_error(comp, (mp_parse_node_t)pns, MP_ERROR_TEXT("'break'/'continue' outside loop"));
+        compile_syntax_error(comp, (mp_parse_node_t)pns, MP_PARSE_NODE_STRUCT_KIND(pns) == PN_break_stmt ? MP_ERROR_TEXT("'break' outside loop") : MP_ERROR_TEXT("'continue' outside loop"));
     }
     assert(comp->cur_except_level >= comp->break_continue_except_level);
     EMIT_ARG(unwind_jump, label, comp->cur_except_level - comp->break_continue_except_level);
@@ -2475,11 +2476,11 @@ static void compile_trailer_paren_helper(compiler_t *comp, mp_parse_node_t pn_ar
         } else {
         normal_argument:
             if (star_flags & MP_EMIT_STAR_FLAG_DOUBLE) {
-                compile_syntax_error(comp, args[i], MP_ERROR_TEXT("positional arg after **"));
+                compile_syntax_error(comp, args[i], MP_ERROR_TEXT("non-keyword arg after */**"));
                 return;
             }
             if (n_keyword > 0) {
-                compile_syntax_error(comp, args[i], MP_ERROR_TEXT("positional arg after keyword arg"));
+                compile_syntax_error(comp, args[i], MP_ERROR_TEXT("non-keyword arg after keyword arg"));
                 return;
             }
             compile_node(comp, args[i]);
@@ -2811,6 +2812,7 @@ static const compile_function_t compile_function[] = {
 };
 
 static void compile_node(compiler_t *comp, mp_parse_node_t pn) {
+    mp_cstack_check();      // (CG100+: 3000 brackets in brackets are an error, not a freeze)
     if (MP_PARSE_NODE_IS_NULL(pn)) {
         // pass
     } else if (MP_PARSE_NODE_IS_SMALL_INT(pn)) {
@@ -2858,7 +2860,7 @@ static int compile_viper_type_annotation(compiler_t *comp, mp_parse_node_t pn_an
             native_type = 0;
         }
     } else {
-        compile_syntax_error(comp, pn_annotation, MP_ERROR_TEXT("annotation must be an identifier"));
+        compile_syntax_error(comp, pn_annotation, MP_ERROR_TEXT("parameter annotation must be an identifier"));
     }
     return native_type;
 }
@@ -2935,7 +2937,7 @@ static void compile_scope_func_lambda_param(compiler_t *comp, mp_parse_node_t pn
     if (param_name != MP_QSTRnull) {
         id_info_t *id_info = scope_find_or_add_id(comp->scope_cur, param_name, ID_INFO_KIND_UNDECIDED);
         if (id_info->kind != ID_INFO_KIND_UNDECIDED) {
-            compile_syntax_error(comp, pn, MP_ERROR_TEXT("argument name reused"));
+            compile_syntax_error(comp, pn, MP_ERROR_TEXT("name reused for argument"));
             return;
         }
         id_info->kind = ID_INFO_KIND_LOCAL;
@@ -3264,7 +3266,7 @@ static void compile_scope_inline_asm(compiler_t *comp, scope_t *scope, pass_kind
                     return;
             }
         } else {
-            compile_syntax_error(comp, pn_annotation, MP_ERROR_TEXT("return annotation must be an identifier"));
+            compile_syntax_error(comp, pn_annotation, MP_ERROR_TEXT("return parameter annotation must be an identifier"));
         }
     }
 

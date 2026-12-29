@@ -247,7 +247,7 @@ int cg_remote_batlog(uint8_t const **data)
    what the entries say. BACK goes back. */
 #define GX0 34          /* the graph's box (frame coordinates) */
 #define GX1 370
-#define GY0 50
+#define GY0 55
 #define GY1 124
 #define BL_BLUE 0x001f
 #define BL_GREY 0x8410
@@ -266,8 +266,6 @@ static void gline(int x0, int y0, int x1, int y1, uint16_t c)
         if(e2 <= dx) { err += dx; y0 += sy; }
     }
 }
-
-static char const *const months[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 
 /* "9 Dec 13:05" from the clock's seconds since 2000 */
 static void when(uint32_t t, char *out)
@@ -288,7 +286,9 @@ static void when(uint32_t t, char *out)
         days -= n;
         m++;
     }
-    sprintf(out, "%d %s %02d:%02d", (int)days + 1, months[m], (int)(s / 3600), (int)(s / 60 % 60));
+    char mon[8];
+    lang_nth(mon, sizeof mon, "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec", m);
+    sprintf(out, "%d %s %02d:%02d", (int)days + 1, mon, (int)(s / 3600), (int)(s / 60 % 60));
 }
 
 /* one decimal, no %.*s or %f width tricks (the calculator's printf) */
@@ -318,6 +318,24 @@ static void pct(double a, double b, char *out)
     else sprintf(out, "%d%%", (int)(p + 0.5));
 }
 
+/* a message in the box, its place cleared of the dotted lines */
+static void say(int y, char const *s)
+{
+    drect(FR_X + GX0 + 4, FR_Y + y, FR_X + GX0 + 11 + os_text_width(OSF_MENU, s), FR_Y + y + 19, OS_WHITE);
+    os_text(FR_X + GX0 + 8, FR_Y + y, OSF_MENU, OS_BLACK, s);
+}
+
+/* two lines, as one text: a translation breaks where it likes */
+static void say2(char const *s)
+{
+    char t[120];
+    snprintf(t, sizeof t, "%s", TR(s));
+    char *nl = (char *)lang_break(t);
+    if(nl) *nl = 0;
+    say(GY0 + 12, t);
+    if(nl) say(GY0 + 32, nl + 1);
+}
+
 static void draw_page(void (*title)(char const *))
 {
     title("Battery Log");
@@ -337,17 +355,15 @@ static void draw_page(void (*title)(char const *))
     for(int i = 0; i < 4; i++) {
         int y = YV(th[i]);
         for(int x = GX0 + 2; x < gx1; x += 3) gpx(x, y, BL_GREY);
-        os_text(FR_X + GX0 - 4 - os_text_width(OSF_SMALL, lab[i]), FR_Y + y - 11, OSF_SMALL, OS_BLACK, lab[i]);
+        os_text(FR_X + GX0 - 4 - os_text_width(OSF_SMALL, lab[i]), FR_Y + y - 8, OSF_SMALL, OS_BLACK, lab[i]);
     }
     char line[64], a[24], b[24];
     if(!os_batt_known()) {
-        os_text(FR_X + GX0 + 8, FR_Y + GY0 + 6, OSF_MENU, OS_BLACK, "No readings: this OS's");
-        os_text(FR_X + GX0 + 8, FR_Y + GY0 + 26, OSF_MENU, OS_BLACK, "battery reading is not known");
+        say2("No readings: this OS's\nbattery reading is not known");
         return;
     }
     if(!s.readings) {
-        os_text(FR_X + GX0 + 8, FR_Y + GY0 + 6, OSF_MENU, OS_BLACK, "No readings yet: one is taken");
-        os_text(FR_X + GX0 + 8, FR_Y + GY0 + 26, OSF_MENU, OS_BLACK, "every 5 minutes while on");
+        say2("No readings yet: one is taken\nevery 5 minutes while on");
     }
     else {
         uint32_t span = s.last_t > s.first_t ? s.last_t - s.first_t : 1;

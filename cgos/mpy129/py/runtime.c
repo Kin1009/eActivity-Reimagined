@@ -255,7 +255,7 @@ mp_obj_t MICROPY_WRAP_MP_LOAD_GLOBAL(mp_load_global)(qstr qst) {
             #if MICROPY_ERROR_REPORTING <= MICROPY_ERROR_REPORTING_TERSE
             mp_raise_msg(&mp_type_NameError, MP_ERROR_TEXT("name not defined"));
             #else
-            mp_raise_msg_varg(&mp_type_NameError, MP_ERROR_TEXT("name '%q' isn't defined"), qst);
+            mp_raise_msg_varg(&mp_type_NameError, MP_ERROR_TEXT("name '%q' is not defined"), qst);
             #endif
         }
     }
@@ -296,6 +296,17 @@ void mp_delete_global(qstr qst) {
     DEBUG_OP_printf("delete global %s\n", qstr_str(qst));
     // TODO convert KeyError to NameError if qst not found
     mp_obj_dict_delete(MP_OBJ_FROM_PTR(mp_globals_get()), MP_OBJ_NEW_QSTR(qst));
+}
+
+/* (CG100+: an operator in an error's words has the name the OS's version has for it, most have none there) */
+static qstr op_name_said(qstr q) {
+    switch (q) {
+        case MP_QSTR___lt__: case MP_QSTR___gt__: case MP_QSTR___eq__: case MP_QSTR___le__: case MP_QSTR___ge__:
+        case MP_QSTR___contains__: case MP_QSTR___iadd__: case MP_QSTR___isub__: case MP_QSTR___add__: case MP_QSTR___sub__:
+        case MP_QSTR___bool__: case MP_QSTR___len__: case MP_QSTR___hash__:
+            return q;
+    }
+    return MP_QSTR_;
 }
 
 mp_obj_t mp_unary_op(mp_unary_op_t op, mp_obj_t arg) {
@@ -374,8 +385,7 @@ mp_obj_t mp_unary_op(mp_unary_op_t op, mp_obj_t arg) {
         mp_raise_TypeError(MP_ERROR_TEXT("unsupported type for operator"));
         #else
         mp_raise_msg_varg(&mp_type_TypeError,
-            MP_ERROR_TEXT("unsupported type for %q: '%s'"),
-            mp_unary_op_method_name[op], mp_obj_get_type_str(arg));
+            MP_ERROR_TEXT("unsupported type for %q: '%s'"), op_name_said(mp_unary_op_method_name[op]), mp_obj_get_type_str(arg));
         #endif
     }
 }
@@ -676,17 +686,32 @@ generic_binary_op:
         return mp_const_false;
     }
 
+    /* (CG100+: 1 < x and sorted([x, 1]) ask a class's own __gt__, as Python does) */
+    if (op >= MP_BINARY_OP_LESS && op <= MP_BINARY_OP_MORE_EQUAL && op != MP_BINARY_OP_EQUAL && mp_obj_is_instance_type(mp_obj_get_type(rhs)) && !mp_obj_is_instance_type(mp_obj_get_type(lhs))) {
+        mp_binary_op_t back = op == MP_BINARY_OP_LESS ? MP_BINARY_OP_MORE : op == MP_BINARY_OP_MORE ? MP_BINARY_OP_LESS
+            : op == MP_BINARY_OP_LESS_EQUAL ? MP_BINARY_OP_MORE_EQUAL : MP_BINARY_OP_LESS_EQUAL;
+        type = mp_obj_get_type(rhs);
+        mp_obj_t result = MP_OBJ_TYPE_HAS_SLOT(type, binary_op) ? MP_OBJ_TYPE_GET_SLOT(type, binary_op)(back, rhs, lhs) : MP_OBJ_NULL;
+        if (result != MP_OBJ_NULL) {
+            return result;
+        }
+    }
+
 unsupported_op:
+    /* (CG100+: the OS's words for "a" + 1) */
+    if (mp_obj_is_str(lhs) && !mp_obj_is_str(rhs) && op != MP_BINARY_OP_MULTIPLY && op != MP_BINARY_OP_INPLACE_MULTIPLY) {
+        mp_obj_str_no_conversion(rhs);
+    }
     #if MICROPY_ERROR_REPORTING <= MICROPY_ERROR_REPORTING_TERSE
     mp_raise_TypeError(MP_ERROR_TEXT("unsupported type for operator"));
     #else
     mp_raise_msg_varg(&mp_type_TypeError,
-        MP_ERROR_TEXT("unsupported types for %q: '%s', '%s'"),
-        mp_binary_op_method_name[op], mp_obj_get_type_str(lhs), mp_obj_get_type_str(rhs));
+        MP_ERROR_TEXT("unsupported types for %q: '%s', '%s'"), op_name_said(mp_binary_op_method_name[op]),
+        mp_obj_get_type_str(lhs), mp_obj_get_type_str(rhs));
     #endif
 
 zero_division:
-    mp_raise_msg(&mp_type_ZeroDivisionError, MP_ERROR_TEXT("divide by zero"));
+    mp_raise_msg(&mp_type_ZeroDivisionError, MP_ERROR_TEXT("division by zero"));
 }
 
 mp_obj_t mp_call_function_0(mp_obj_t fun) {
@@ -723,7 +748,7 @@ mp_obj_t mp_call_function_n_kw(mp_obj_t fun_in, size_t n_args, size_t n_kw, cons
     mp_raise_TypeError(MP_ERROR_TEXT("object not callable"));
     #else
     mp_raise_msg_varg(&mp_type_TypeError,
-        MP_ERROR_TEXT("'%s' object isn't callable"), mp_obj_get_type_str(fun_in));
+        MP_ERROR_TEXT("'%s' object is not callable"), mp_obj_get_type_str(fun_in));
     #endif
 }
 
@@ -1240,19 +1265,6 @@ void mp_load_method(mp_obj_t base, qstr attr, mp_obj_t *dest) {
             mp_raise_msg_varg(&mp_type_AttributeError,
                 MP_ERROR_TEXT("type object '%q' has no attribute '%q'"),
                 ((mp_obj_type_t *)MP_OBJ_TO_PTR(base))->name, attr);
-        #if MICROPY_MODULE___ALL__ && MICROPY_ERROR_REPORTING >= MICROPY_ERROR_REPORTING_DETAILED
-        } else if (mp_obj_is_type(base, &mp_type_module)) {
-            // report errors in __all__ as done by CPython
-            mp_obj_t dest_name[2];
-            qstr module_name = MP_QSTR_;
-            mp_load_method_maybe(base, MP_QSTR___name__, dest_name);
-            if (mp_obj_is_qstr(dest_name[0])) {
-                module_name = mp_obj_str_get_qstr(dest_name[0]);
-            }
-            mp_raise_msg_varg(&mp_type_AttributeError,
-                MP_ERROR_TEXT("module '%q' has no attribute '%q'"),
-                module_name, attr);
-        #endif
         } else {
             mp_raise_msg_varg(&mp_type_AttributeError,
                 MP_ERROR_TEXT("'%s' object has no attribute '%q'"),
@@ -1344,7 +1356,7 @@ mp_obj_t mp_getiter(mp_obj_t o_in, mp_obj_iter_buf_t *iter_buf) {
     mp_raise_TypeError(MP_ERROR_TEXT("object not iterable"));
     #else
     mp_raise_msg_varg(&mp_type_TypeError,
-        MP_ERROR_TEXT("'%s' object isn't iterable"), mp_obj_get_type_str(o_in));
+        MP_ERROR_TEXT("'%s' object is not iterable"), mp_obj_get_type_str(o_in));
     #endif
 
 }
@@ -1380,7 +1392,7 @@ mp_obj_t mp_iternext_allow_raise(mp_obj_t o_in) {
             mp_raise_TypeError(MP_ERROR_TEXT("object not an iterator"));
             #else
             mp_raise_msg_varg(&mp_type_TypeError,
-                MP_ERROR_TEXT("'%s' object isn't an iterator"), mp_obj_get_type_str(o_in));
+                MP_ERROR_TEXT("'%s' object is not an iterator"), mp_obj_get_type_str(o_in));
             #endif
         }
     }
@@ -1390,6 +1402,7 @@ mp_obj_t mp_iternext_allow_raise(mp_obj_t o_in) {
 // may raise other exceptions
 mp_obj_t mp_iternext(mp_obj_t o_in) {
     mp_cstack_check(); // enumerate, filter, map and zip can recursively call mp_iternext
+    mpy129_work(1); // (CG100+: AC stops sum(range(10**9)))
     const mp_obj_type_t *type = mp_obj_get_type(o_in);
     if (TYPE_HAS_ITERNEXT(type)) {
         MP_STATE_THREAD(stop_iteration_arg) = MP_OBJ_NULL;
@@ -1417,7 +1430,7 @@ mp_obj_t mp_iternext(mp_obj_t o_in) {
             mp_raise_TypeError(MP_ERROR_TEXT("object not an iterator"));
             #else
             mp_raise_msg_varg(&mp_type_TypeError,
-                MP_ERROR_TEXT("'%s' object isn't an iterator"), mp_obj_get_type_str(o_in));
+                MP_ERROR_TEXT("'%s' object is not an iterator"), mp_obj_get_type_str(o_in));
             #endif
         }
     }
@@ -1593,7 +1606,7 @@ mp_obj_t mp_import_from(mp_obj_t module, qstr name) {
     #endif
 
 import_error:
-    mp_raise_msg_varg(&mp_type_ImportError, MP_ERROR_TEXT("can't import name %q"), name);
+    mp_raise_msg_varg(&mp_type_ImportError, MP_ERROR_TEXT("cannot import name %q"), name);
 }
 
 void mp_import_all(mp_obj_t module) {
@@ -1783,6 +1796,6 @@ MP_NORETURN void mp_raise_OSError_with_filename(int errno_, const char *filename
 
 #if MICROPY_STACK_CHECK
 MP_NORETURN void mp_raise_recursion_depth(void) {
-    mp_raise_type_arg(&mp_type_RuntimeError, MP_OBJ_NEW_QSTR(MP_QSTR_maximum_space_recursion_space_depth_space_exceeded));
+    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("pystack exhausted"));     /* (CG100+: as Casio's says it) */
 }
 #endif

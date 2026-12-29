@@ -14,9 +14,11 @@
 
    A language's index (a hash of the English texts) is made once, when it is chosen. */
 #include "lang.h"
+#include "chars_vi.h"
 #include "os.h"
 #include "osfont.h"
 #include "settings.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -75,7 +77,7 @@ bool lang_known(void)
     if(known < 0) {
         pack_t a, b;
         known = en_place() && pack_at(&a, en_place());
-        for(int l = 1; known && l < LANG_COUNT; l++) known = place_of(l) && pack_at(&b, place_of(l)) && b.n == a.n;
+        for(int l = 1; known && l < LANG_OS_COUNT; l++) known = place_of(l) && pack_at(&b, place_of(l)) && b.n == a.n;
     }
     return known;
 }
@@ -101,7 +103,8 @@ static uint32_t hash(char const *s, int n)
 
 static bool lang_load(int l)
 {
-    if(l == LANG_EN) { lang_cur = LANG_EN; free(slots); slots = NULL; return true; }
+    lang_own_forget();
+    if(l == LANG_EN) { lang_cur = LANG_EN; free(slots); slots = NULL; lang_own_load(l); return true; }
     if(!lang_known()) return false;
     pack_at(&en_pack, en_place());
     if(!slots) {
@@ -115,8 +118,10 @@ static bool lang_load(int l)
             slots[h] = (uint16_t)(i + 1);
         }
     }
-    pack_at(&tr_pack, place_of(l));
+    if(l < LANG_OS_COUNT) pack_at(&tr_pack, place_of(l));
+    else tr_pack = en_pack;             /* (V200VI: the OS has no table: in_table finds nothing) */
     lang_cur = (uint8_t)l;
+    lang_own_load(l);                   /* (V200LANGTEXT: without its file CG100+'s own texts are in English) */
     return true;
 }
 
@@ -150,7 +155,8 @@ static struct { int8_t app; uint16_t id; } const prefer[] = {
    asked for (LANG_ID) */
 static char const *in_table(char const *s, int n, int want)
 {
-    int best = -1, first = -1, app = os_cur_app;
+    if(lang_cur >= LANG_OS_COUNT) return NULL;
+    int best = -1, first = -1, other = -1, app = os_cur_app;
     int lo = 1, hi = 0;
     bool geo = app == 15 && lang_page == LANG_SETTINGS;         /* Geometry has settings of its own: 509 to 525 */
     if(lang_page == LANG_SETTINGS) lo = 288, hi = lang_last ? 484 : 575;     /* (each setting: its list, then the short words) */
@@ -160,7 +166,8 @@ static char const *in_table(char const *s, int n, int want)
     for(unsigned h = hash(s, n) % SLOTS; slots[h]; h = (h + 1) % SLOTS) {
         int i = slots[h] - 1;
         char const *e = text_of(&en_pack, i);
-        if(strncmp(e, s, n) || trimmed(e) != n) continue;
+        if(strncmp(e, s, n) || trimmed(e) != n ) continue;
+        if(text_of(&tr_pack, i) && other < 0) other = i;
         if(first < 0) first = i;
         if(i == want && want) { best = i; break; }
         if(geo && i >= 509 && i <= 525) return shown(i);
@@ -170,6 +177,7 @@ static char const *in_table(char const *s, int n, int want)
         if((best < 0 || lang_last) && i >= lo && i <= hi) best = i;
     }
     if(best < 0) best = first;
+    if(best >= 0 && os_extras && other >= 0 && !text_of(&tr_pack, best)) best = other;       /* ("Distance" is there three times, translated once) */
     return best < 0 ? NULL : shown(best);
 }
 
@@ -191,14 +199,20 @@ static int put(char *o, int at, char const *s, int n)
 static int chars(char const *s, int n)
 {
     int c = 0;
-    for(int i = 0; i < n; i++, c++) if((uint8_t)s[i] == 0xE5 || (uint8_t)s[i] == 0xE6 || (uint8_t)s[i] == 0xE7 || s[i] == 0x7F) i++;
+    for(int i = 0; i < n; i++, c++) if((uint8_t)s[i] == 0xE5 || (uint8_t)s[i] == 0xE6 || (uint8_t)s[i] == 0xE7 || (uint8_t)s[i] == 0xE9 || s[i] == 0x7F) i++;
     return c;
 }
 
 /* s, n bytes, with its translation's spaces at the end gone; spaces round it kept */
 static char const *part(char const *s, int n, int *len)
 {
-    char const *t = n ? in_table(s, n, 0) : NULL;
+    char const *t = n > 0 ? in_table(s, n, 0) : NULL;
+    if(!t && n > 0 && n < MADE) {           /* (V200LANGTEXT: or ours) */
+        char w[MADE];
+        memcpy(w, s, (size_t)n);
+        w[n] = 0;
+        t = lang_own(w, lang_cur);
+    }
     if(t) *len = trimmed(t);
     return t;
 }
@@ -230,7 +244,9 @@ static char const *composed(char const *s)
     if(!c) return NULL;
     int col = (int)(c - s), lab = col;
     while(lab > 0 && s[lab - 1] == ' ') lab--;
-    char const *v = c + 1, *tl = lab ? part(s, lab, &len) : s;
+    /* (a label and nothing after it: the OS's word only. Ours may be known with its colon, so lang_own has it whole) */
+    char const *v = c + 1, *tl = !lab ? s : !*v ? in_table(s, lab, 0) : part(s, lab, &len);
+    if(lab && !*v && tl) len = trimmed(tl);
     if(!tl) return NULL;
     char const *tv = *v ? in_table(v, trimmed(v), 0) : NULL;
     if(!lab && !tv) return NULL;
@@ -238,12 +254,43 @@ static char const *composed(char const *s)
     if(lab) {
         if(lab == col) len = (int)strlen(tl);           /* (measured: "S\xe6\x0aparateur d\xe6\x0a" "cimal :" keeps its own space) */
         at = put(o, 0, tl, len);
-        for(int k = chars(tl, len); k < chars(s, col) && *v; k++) at = put(o, at, " ", 1);
+        for(int k = chars(tl, len); k < chars(s, col) && *v && (*v != ' ' || lab < col); k++) at = put(o, at, " ", 1);     /* ("Number of divisions: n=..." is a sentence, no column) */
     }
     at = put(o, at, ":", 1);
     if(!tv) tv = v;
     put(o, at, tv, (int)strlen(tv));
     return o;
+}
+
+char const *lang_words(char const *s)
+{
+    int run = 0, most = 0, words = 0;
+    bool command = false;
+    for(char const *p = s; *p; p++) {
+        uint8_t c = (uint8_t)*p;
+        if((c == 0xE5 || c == 0xE6 || c == 0xE7 || c == 0xE8 || c == 0xE9 || c == 0x7F) && p[1]) { p++; run = 0; continue; }
+        run = c >= 'a' && c <= 'z' ? run + 1 : 0;
+        if(run > most) most = run;
+        if(run > 3 && (p[1] == ' ' || p[1] == ':' || p[1] == ',' || !p[1]) && (p - s < run || p[-run] == ' ' || p[-run] == '(')) words++;
+        if(c == '(' && p > s && p[-1] >= 'a' && p[-1] <= 'z') command = true;
+    }
+    if(command && !words) return s;             /* (solve(...); not "mean np = 1.2, variance np(1-p) = 0.72") */
+    return (most < 3 || (most == 3 && strlen(s) < 5)) && !(lang_cur && lang_joins(s)) ? s : TR(s);
+}
+
+char const *lang_os_word(char const *s) { int n = trimmed(s); return n ? in_table(s, n, 0) : NULL; }
+
+static char const *our_sense(char const *s)
+{
+    static char const *const words[] = { "Weight", "Period", "Frequency", "Range", "Side", "Perimeter", "Broken", "High", "Order", "Argument", "Equation", "Input" };
+    for(unsigned i = 0; i < sizeof words / sizeof *words; i++) if(*s == *words[i] && !strcmp(s, words[i])) {
+        char k[24];
+        char const *t = lang_sense(s);
+        if(t) return t;
+        snprintf(k, sizeof k, "%s (ours)", s);
+        return lang_own(k, lang_cur);
+    }
+    return NULL;
 }
 
 char const *lang_find(char const *s)
@@ -260,8 +307,10 @@ char const *lang_find(char const *s)
     /* a digit or a sign on its own, x, y: most of what is drawn */
     if(!lang_cur || !s[0] || (!s[1] && !want)) return s;
     int n = trimmed(s);
-    char const *t = in_table(s, n, want);
-    if(t) return t;
+    char const *t = lang_ours && lang_page == LANG_APP ? our_sense(s) : NULL;
+    if(t || (t = in_table(s, n, want))) return t;
+    char const *c = strchr(s, ':');
+    if(c && !c[1] && (t = composed(s))) return t;       /* the OS's word before CG100+'s own: "Donn\xe6\x0a" "es:", as it writes it */
     if((t = lang_own(s, lang_cur)) || (t = composed(s))) return t;
 #ifdef M2_HOST
     sim_lang_miss(s);
@@ -304,15 +353,76 @@ char const *lang_decimal(void)
     return o;
 }
 
+char const *lang_fit(char const *s, osfont_t font, int w)
+{
+    if(!lang_cur || os_text_width(font, s) <= w) return s;
+    char const *t = lang_own(s, lang_cur);
+    return t && os_text_width(font, t) < os_text_width(font, s) ? t : s;
+}
+
 /* The end of s's first line, NULL: it has one. (Never strchr: e acute's second byte is a line feed's) */
 char const *lang_break(char const *s)
 {
     for(; *s; s++) {
         uint8_t c = (uint8_t)*s;
         if(c == '\n') return s;
-        if((c == 0xE5 || c == 0xE6 || c == 0xE7 || c == 0x7F) && s[1]) s++;
+        if((c == 0xE5 || c == 0xE6 || c == 0xE7 || c == 0xE8 || c == 0xE9 || c == 0x7F) && s[1]) s++;
     }
     return NULL;
+}
+
+char *lang_list(char const *s)
+{
+    if(!lang_cur || !s) return NULL;
+    char *out = NULL, *part = malloc(strlen(s) + 1);
+    size_t len = 0;
+    for(bool last = !part; !last; ) {
+        size_t n = strcspn(s, "|");
+        memcpy(part, s, n);
+        part[n] = 0;
+        last = !s[n];
+        s += n + !last;
+        char const *t = TR(part);
+        size_t k = strlen(t);
+        char *more = realloc(out, len + k + 2);
+        if(!more) { free(out); out = NULL; break; }
+        out = more;
+        memcpy(out + len, t, k);
+        len += k;
+        out[len++] = last ? 0 : '|';
+    }
+    free(part);
+    return out;
+}
+
+void lang_nth(char *out, int size, char const *words, int n)
+{
+    char const *s = TR(words);
+    while(n-- > 0 && *s) {
+        s += strcspn(s, " ");
+        s += *s == ' ';
+    }
+    int l = (int)strcspn(s, " ");
+    if(l > size - 1) l = size - 1;
+    memcpy(out, s, (size_t)l);
+    out[l] = 0;
+}
+
+int lang_line(char const *s, osfont_t font, int w, char const **next)
+{
+    int n = 0, sp = 0;
+    char t[200];
+    for(; s[n] && s[n] != '\n' && n < (int)sizeof t - 3; ) {
+        uint8_t c = (uint8_t)s[n];
+        int l = (c == 0xE5 || c == 0xE6 || c == 0xE7 || c == 0xE8 || c == 0xE9 || c == 0x7F) && s[n + 1] ? 2 : 1;
+        if(c == ' ') sp = n;
+        memcpy(t + n, s + n, (size_t)l);
+        t[n + l] = 0;
+        if(lang_cur && c != ' ' && sp && os_text_raw_width(font, t) > w) { n = sp; break; }
+        n += l;
+    }
+    *next = s + n + (s[n] == ' ' || s[n] == '\n');
+    return n;
 }
 
 //--- The setting ------------------------------------------------------------------------
@@ -331,7 +441,7 @@ int lang_os(void)
 {
     if(!lang_known()) return -1;
     uint32_t l = *OS_LANG;
-    return l < LANG_COUNT && (*OS_TABLE & 0x1fffffff) == place_of(l) ? (int)l : -1;
+    return l < LANG_OS_COUNT && (*OS_TABLE & 0x1fffffff) == place_of(l) ? (int)l : -1;
 }
 static bool os_lang_set(int l)
 {
@@ -346,7 +456,8 @@ void lang_choose(int l)
 {
     if(!lang_load(l)) return;
     int before = lang_os();
-    set_v[SI_LANG] = os_lang_set(l) ? 1 : 2 + l;
+    /* (a language the OS has not is kept here alone, and the OS's stays as it was) */
+    set_v[SI_LANG] = l < LANG_OS_COUNT && os_lang_set(l) ? 1 : 2 + l;
     calc_save_settings();
     if(lang_os() != before) os_save_due();      /* V200COUNTRY */
 }
@@ -504,7 +615,7 @@ void lang_picture(int x, int y, bopti_image_t const *img, int left, int top, int
     if(img == &img_dist_status_full || img == &img_dist_status_res)
         lang_word(x + 39, y + BAR_Y + 1, -1, OSF_MENU, "[TOOLS][OK]: Edit/View Value", OS_BLACK, OS_WHITE);
     else if(img == &img_gt_status_trace) lang_word(x + 40, y + BAR_Y, -1, OSF_MENU, "[OK]: Show coordinates", OS_BLACK, OS_WHITE);
-    else if(img == &img_gt_status_select)
+    else if(img == &img_gt_status_select && w > 300)       /* (its first columns alone: another text follows, gt_status_prompt) */
         lang_word(x + 40, y + BAR_Y, -1, OSF_MENU, "[\xe6\x92]/[\xe6\x93]: Select graph", OS_BLACK, OS_WHITE);
     else if(img == &img_sheet_status && top == 46) lang_word(x + 39, y + BAR_Y + 1, -1, OSF_MENU, "[OK]: Paste", OS_BLACK, OS_WHITE);
     else if(lang_cur == LANG_FR && (img == &img_calc_status || img == &img_calc_status_deg || img == &img_calc_status_gra
@@ -532,6 +643,9 @@ void lang_fold(char *out, int size, char const *s)
         if((c == 0xE5 || c == 0xE6) && *s) {
             uint8_t d = (uint8_t)*s++;
             c = d >= 1 && d <= 0x1C ? (uint8_t)plain[d] : d == 0x1F ? 's' : d == 0x20 ? 'y' : d == 0x25 ? 'o' : ' ';
+        } else if(c == VI_LEAD && *s) {
+            unsigned d = (uint8_t)*s++ - (unsigned)VI_FIRST;
+            c = d < VI_ALL ? (uint8_t)vi_letter[d].base : ' ';
         }
         out[n++] = c >= 'A' && c <= 'Z' ? (char)(c + 32) : (char)c;
     }

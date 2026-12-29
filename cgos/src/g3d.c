@@ -111,7 +111,7 @@ static void icon(int n, int x, int y, bool lit)
         theme_raw_rect(FR_X + x, FR_Y + y, FR_X + x + 69, FR_Y + y + 39);
     }
     else memcpy(c, pal, sizeof c);
-    for(int r = 0; r < 40; r++) for(int i = 0; i < 70; i++) gint_vram[DWIDTH * (FR_Y + y + r) + FR_X + x + i] = c[p[70 * r + i] ^ lit];
+    for(int r = 0; r < 40 && FR_Y + y + r < DHEIGHT; r++) for(int i = 0; i < 70; i++) gint_vram[DWIDTH * (FR_Y + y + r) + FR_X + x + i] = c[p[70 * r + i] ^ lit];
 }
 
 /* a formula the fonts do not have (a fraction, arrows), at the row's y */
@@ -432,6 +432,8 @@ void g3_row_name(int i, char *out, int size, int line)
     if(!np || (rot && !line)) { snprintf(out, size, "%d: %s", i + 1, type_name[f->type]); return; }
     int p = rot ? 0 : line;
     if(f->e[p]) (os_extras ? m2_to_label : m2_to_os)(f->e[p], e, sizeof e);
+    /* CRITGRAPHFIX (+ on): x as y beside it, small and slanted: Z=X^2-y^2 */
+    for(char *q = e; os_extras && *q; q++) if((uint8_t)*q >= 0xE5 && (uint8_t)*q <= 0xE7 && q[1]) q++; else if(*q == 'X') *q = '\x90';
     if(np == 3) { if(line) snprintf(out, size, "%c=%s", "XYZ"[p], e); else snprintf(out, size, "%d: X=%s", i + 1, e); }
     else if(rot) snprintf(out, size, "Y=%s", e);
     else snprintf(out, size, "%d:Z=%s", i + 1, e);
@@ -525,7 +527,7 @@ static void type_line(int first)
     if(k >= 0) { m2_clear(e); c = (cursor_t){ e, 0 }; }
     while(1) {
         if(k >= 0) {
-            if(k == K_XTT && !keypad_mod()) m2_insert_string(&c, var);
+            if(k == K_XTT && !keypad_mod()) { m2_insert_string(&c, var); os_typed(); }
             else if(k == K_VARIABLE) row_variable(&c);
             else if(k == K_CATALOG && !keypad_mod()) row_catalog(&c);
             /* (V110AUDITGRAPH, measured) LEFT at the start goes to the end, RIGHT at the end to the start */
@@ -570,11 +572,10 @@ static void draw_templates(void)
         { { "aX+bY+cZ+d=0" }, { 0 }, { "Plane through 3 points" } },
         { { "(X-a)\xE5\xC2+(Y-b)\xE5\xC2+(Z-c)\xE5\xC2=r\xE5\xC2" }, { "X\xE5\xC2+Y\xE5\xC2+Z\xE5\xC2", "+aX+bY+cZ+d=0" } } };
     static uint8_t const count[4] = { 5, 4, 3, 2 };
-    int n = count[l_which], w = l_which, vis = n < 3 ? n : 3;
+    int n = count[l_which], w = l_which;
     os_clear();
     put(0, 24, OSF_MATH, BLUE, title[w]);
-    for(int k = 0; k < vis; k++) {
-        int i = l_top + k, y = 48 + 48 * k;
+    for(int i = l_top, y = 48; i < n && page_row(y, 48, 48, TO_TABS); i++, y += 48, page_row_end()) {
         bool s = i == l_sel;
         uint16_t c = s ? OS_WHITE : OS_BLACK;
         list_row(y, s, n > 3);
@@ -605,8 +606,8 @@ static int pick_template(int which, int *sel, int *top)
         draw_templates();
         dupdate();
         int k = key_wait();
-        if(k == K_UP) *sel = (*sel + n - 1) % n;
-        if(k == K_DOWN) *sel = (*sel + 1) % n;
+        if(k == K_UP) *sel = list_step(k, *sel, n);
+        if(k == K_DOWN) *sel = list_step(k, *sel, n);
         if(k == K_OK || k == K_EXE || k == K_RIGHT) return *sel;       /* (V110AUDITGRAPH, measured: RIGHT and LEFT too) */
         if(k == K_HOME) { g3_go_home = true; return -1; }
         if(k == K_BACK || (k == K_LEFT && which)) return -1;
@@ -859,10 +860,9 @@ static void draw_rows(void)
     icon(form.type == G3_CYL ? GI_CYL : GI_CONE, at_right(300), 28, false);
     if(f_sel < f_top) f_top = f_sel;
     if(f_sel > f_top + 4) f_top = f_sel - 4;
-    for(int k = 0; k < 5 && f_top + k < 7; k++) {
-        int i = f_top + k, y = 72 + 24 * k;
+    for(int i = f_top, y = 72; i < 7 && page_row(y, 24, 72, TO_TABS); i++, y += 24, page_row_end()) {
         bool lit = i == f_sel && !f_typing;
-        if(i == 6) { conic_pill(at_right(290), y, 89, "Execute", lit); break; }
+        if(i == 6) { conic_pill(at_right(290), y, 89, "Execute", lit); page_row_end(); break; }
         uint16_t c = lit ? OS_WHITE : OS_BLACK;
         if(lit) {
             int x1 = bar_end(true);
@@ -1124,44 +1124,107 @@ bool g3_view_window(void (*under)(void), bool with_draw, bool angles_now)
 
 //--- to the graph --------------------------------------------------------------------------------------
 
-extern uint32_t const psa_busy[4][22];
+/* "One Moment Please" and its bar. The bar is the time: what has gone by and about how much is left (g3_points_left, and the
+   first drawing), so it only grows, gets slower or quicker if the estimate was wrong, and is full as the picture comes.
+   Casio's comes at once, whatever the graph; with CG100+'s extras only if the first picture is over POP_MS away */
+#define POP_MS 500
+#define BAR_MS 40                       /* the bar moves this often, or when it has grown by BAR_GROW millionths */
+#define BAR_GROW 50000
+#define BAR_MOST 95000                  /* ... and by no more than this at a time */
+#define QUICK_MS 90                     /* about what a quick picture takes */
 static void (*made_over)(void);
-static uint32_t last_ms;
-static void progress(int permille)
+static bool popped;
+static uint32_t bar_at;                 /* the time the bar stands for (cg_us) */
+static int bar_is, bar_seen;            /* millionths: now, and on the screen */
+static uint32_t draw_at;                /* the first drawing began */
+static void behind_error(void) { made_over(); if(popped) popup_progress("One Moment Please", 0); }
+static void pop_up(void)
 {
-    static int turn;
-    if(permille && cg_ms() - last_ms < 200) return;
-    last_ms = cg_ms();
-    made_over();
-    popup_progress("One Moment Please", permille);
-    drect(FR_X + 354, FR_Y + 1, FR_X + 383, FR_Y + 22, OS_BLACK);
-    for(int r = 0; r < 22; r++) for(int i = 0; i < 30; i++) if(psa_busy[turn & 3][r] >> (31 - i) & 1) dpixel(FR_X + 354 + i, FR_Y + 1 + r, OS_WHITE);
-    turn++;
+    popped = true;
+    behind_error();
     dupdate();
+    work_icon_now();                    /* (measured: the busy icon is there with the panel) */
+    bar_at = cg_us();
+    bar_is = bar_seen = 0;
 }
-static void behind_error(void) { made_over(); popup_progress("One Moment Please", 0); }
+/* left: ms still to go (0: done) */
+static void bar(int left)
+{
+    int gone = (int)(cg_us() - bar_at) / 1000;
+    if(!popped || work_halted()) return;
+    int is = left ? bar_is + (int)((int64_t)(1000000 - bar_is) * gone / (gone + left)) : 1000000;
+    if(left && gone < BAR_MS && is - bar_seen < BAR_GROW) return;
+    bar_at += gone * 1000;
+    do {
+        bar_is = is - bar_seen > BAR_MOST ? bar_seen + BAR_MOST : is;
+        popup_progress_bar(bar_is / 1000, bar_seen / 1000);
+        bar_seen = bar_is;
+        work_icon_keep();
+        os_update_rows(OS_Y + 126, OS_Y + 146, OS_X + 40, OS_X + 343);
+    } while(!left && bar_is < is);
+}
+/* the first drawing: by the estimate, then by its own pace */
+static bool bar_drawn(int done, int of)
+{
+    int gone = (int)(cg_us() - draw_at) / 1000, all = g3_render_ms();
+    if(6 * done > of) all = (int)((int64_t)gone * of / done);
+    bar((int)((int64_t)all * (of - done) / of) + 1);
+    return !work_stop();
+}
 
 bool g3_is_live(void) { return live; }
-bool g3_make(void (*under)(void))
+bool g3_make(void (*under)(void), int what)
 {
+    bool steps = os_extras && g3_in_steps();
+    uint32_t t0 = cg_us();
     made_over = under;
-    progress(0);
-    live = false;
-    int err = g3_sample(progress);
-    if(err) { popup_message(ev_message(err), NULL, behind_error); return false; }
-    g3_theta = g3_vw[VTH]; g3_phi = g3_vw[VPH];
-    live = true;
-    return true;
+    popped = live = false;
+    work_begin();
+    if(!os_extras) pop_up();
+    int err = g3_points_open(), last = !steps ? G3_EDGES : g3_points_slow() ? G3_ROUGH : G3_POINTS;
+    while(!err && g3_points_stage() <= last) {
+        int left = g3_points_left(last) + (steps ? QUICK_MS : g3_render_ms());
+        if(!popped && steps && (int)(cg_us() - t0) / 1000 + left > POP_MS) pop_up();
+        bar(left);
+        err = g3_points_step();
+    }
+    if(!err) {
+        if(what != G3_AS_IT_WAS) { g3_theta = g3_vw[VTH]; g3_phi = g3_vw[VPH]; }
+        if(what == G3_NEW_GRAPH) g3_new_graph();
+        if(what == G3_NEW_WINDOW) g3_new_window();
+        if(popped) { draw_at = cg_us(); if(!g3_plot(steps, bar_drawn) && g3_no_room) err = EV_MEMORY; else bar(0); }
+    }
+    int how = work_end();
+    if(how) {                           /* V200STOP (measured): Break over the View Window, then the Function tab */
+        if(!err) g3_free();
+        work_break(how, behind_error);
+        return false;
+    }
+    if(err) { g3_free(); popup_message(ev_message(err), NULL, behind_error); return false; }
+    return live = true;
+}
+/* the graph as it was left (measured). Its points went when the app was left: worked out again, with the view as it was */
+static bool back_to_it(void)
+{
+    if(g3_points_stage() != G3_NONE_YET) return true;
+    double t = g3_theta, p = g3_phi;
+    bool ok = g3_make(draw_function, G3_AS_IT_WAS);
+    g3_theta = t; g3_phi = p;
+    return ok;
 }
 static bool go_graph(void)
 {
     bool any = false;
     for(int i = 0; i < G3_N; i++) any |= g3_drawn(i);
     if(!any) { popup_message("No item is selected", NULL, draw_function); return false; }
-    if(live) { tab = 1; return true; }
+    if(live) {                  /* (V200G3DHW: after BACK, HOME and the app again this went to the tab without points: an empty box) */
+        if(!back_to_it()) return false;
+        g3_show_tabs();
+        tab = 1;
+        return true;
+    }
     if(set_v[SI_VWIN] && !g3_view_window(draw_function, true, false)) return false;
-    if(!g3_make(set_v[SI_VWIN] ? gt_behind_form : draw_function)) return false;
-    g3_new_graph();
+    if(!g3_make(set_v[SI_VWIN] ? gt_behind_form : draw_function, G3_NEW_GRAPH)) return false;
     tab = 1;
     return true;
 }
@@ -1318,15 +1381,16 @@ os_next_t g3d_run(void)
     if(!conic_open() || !art_open()) { conic_close(); popup_message("Memory ERROR", NULL, NULL); popup_whole_frame = whole; return GO_HOME; }
     g3_load();
     vars_app_hook(g3_pack);
+    if(!os_extras && os_last_app != os_cur_app) { fsel = fpart = tab = 0; live = false; }       /* V200G3DHW (measured): after another app its first row, and a new graph */
     run_preset();
-    if(tab && live) {           /* the graph as it was left (measured): its points are worked out again */
-        double t = g3_theta, p = g3_phi;
-        if(!g3_make(draw_function)) tab = 0;
-        g3_theta = t; g3_phi = p;
-    }
+    if(tab && live && !back_to_it()) tab = 0;
     while(!g3_go_home) {
         if(!tab) function_tab();
-        else { g3_graph_tab(); if(!g3_go_home) tab = 0; }
+        else {
+            bool drawn = g3_graph_tab();
+            if(!g3_go_home) tab = 0;
+            if(!drawn) { live = false; g3_free(); popup_message(ev_message(EV_MEMORY), NULL, draw_function); }
+        }
     }
     g3_free();
     free(tabs_work);

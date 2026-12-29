@@ -16,6 +16,7 @@
 /* Casio's heap is 1 MB; on the calculator the largest piece there is, up to that */
 #define HEAP_MAX (1024 * 1024 * (sizeof(void *) / 4))
 #define HEAP_MIN (64 * 1024)
+#define HEAP_REST (128 * 1024)
 /* Casio's scripts can call 98 deep (cgemu: def g(n): g(n+1)) */
 int mpy_pystack = 4096;
 #define PYSTACK (mpy_pystack * (int)(sizeof(void *) / 4))
@@ -39,7 +40,15 @@ bool mpy_start(void)
     pystack = malloc(PYSTACK);
     if(!pystack) return false;
     for(heap_n = HEAP_MAX; heap_n >= HEAP_MIN; heap_n -= 32 * 1024)
-        if((heap = malloc(heap_n))) break;
+        if((heap = malloc(heap_n))) {
+            /* the app needs some too: the list of the storage's files (31 KB), a file's text. With none left an import said
+               "no module named" of a file that is there */
+            void *rest = malloc(HEAP_REST);
+            free(rest);
+            if(rest) break;
+            free(heap);
+            heap = NULL;
+        }
     if(!heap) { free(pystack); pystack = NULL; return false; }
     char here;
     stack_top = &here;

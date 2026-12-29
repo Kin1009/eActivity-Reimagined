@@ -56,7 +56,7 @@ static bool ascii_of(cx v, char *out, int size)
 /* a Working or answer row: text, a value, text... %k marks, as cas_work_text's */
 static void work1(char const *txt, cx const *ref, int n) { cas_work_text("", txt, ref, n); }
 #define WK(txt, ...) work1(txt, (cx[]){ __VA_ARGS__ }, sizeof((cx[]){ __VA_ARGS__ }) / sizeof(cx))
-static double ev1(cx f, int v, double x) { return (ev_at)(f, v, x, -1, 0); }
+double ev1(cx f, int v, double x) { return (ev_at)(f, v, x, -1, 0); }
 #define at(f, v, x) ev1(f, v, x)
 static cx eq0(cx f) { return c_rel(R_EQ, f, c_int(0)); }
 static bool zero(cx f) { cx s = cas_simplify(cas_expand(f)); return !cas_error && c_is(s, 0); }
@@ -300,6 +300,8 @@ no:
 static bool e_stat(A, uint8_t const *ch)
 {
     if(!a[2][0] != !a[3][0]) return fail("Missing Value", "Fill in both From and To, or neither", a[2][0] ? 3 : 2);
+    cx miss = 0;
+    bool fits = false;
     double lo = 1, hi = 0;
     if(a[2][0] && (!value_of(a[2], &lo, 2, "A number") || !value_of(a[3], &hi, 3, "A number"))) return false;
     if(a[2][0] && !(lo < hi)) return fail("Range ERROR", "From must be less than To", 2);
@@ -413,7 +415,7 @@ static bool e_stat(A, uint8_t const *ch)
             goto shown;
         }
         head(hd);
-        if(!rearrange_to(N, v, T)) return fail("Math ERROR", "It does not rearrange to this", 5);
+        if(!rearrange_to(N, v, T)) { cas_error = 0; miss = T; goto shown; }      /* never "it is not so": the roots say, below */
         take();
         expr_t *e = text_row(lab(""));
         if(e) { cursor_t c = { e, e->n }; m2_insert_string(&c, "Shown: "); m2_insert_string(&c, vn); m2_insert_string(&c, " as asked"); S->shown(NULL, e); }
@@ -443,14 +445,21 @@ shown:
     cx r[8];
     bool dec, turn;
     int n = e_roots(N, v, lo, hi, r, 8, &dec, &turn), m = 0;
-    for(int i = 0; i < n; i++) if(!F || isfinite(at(F, v, cas_eval(r[i], NULL)))) r[m++] = r[i];
+    for(int i = 0; i < n; i++) {
+        double x = cas_eval(r[i], NULL), h = 1e-4 * (1 + fabs(x));
+        if(F && !isfinite(at(F, v, x))) continue;
+        if(!isfinite(at(D, v, x)) && at(D, v, x - h) * at(D, v, x + h) > 0) continue;      /* |x-1|+2x at 1: goes up both sides */
+        r[m++] = r[i];
+        if(miss) fits |= near(at(miss, v, x), x);
+    }
+    if(miss) return fail("Math ERROR", fits ? "Not shown: it fits the turning\npoint, but no steps were found" : "Not shown: check what is typed,\nit does not fit the turning point", 5);
     n = m;
     for(int i = 0; i < n; i++) if(odd_roots(r[i]) > 1) r[i] = short_of(r[i]);
     if(a[5][0]) snprintf(hd, sizeof hd, "Its value: %s=0", d1);
     head(hd);
     cx Nf = cas_factor(N);
     if(cas_error || !Nf) { cas_error = 0; Nf = N; }
-    if(F) xa_clear(D0, v);
+    if(F) xa_calls.clear(D0, v);
     WK("\x06" "0 = 0", Nf);
     if(turn) { snprintf(t, sizeof t, "From 0 to 2" PI " (fill in From, To for more)"); }
     if(!n) {
@@ -478,6 +487,7 @@ shown:
     }
     cx D2 = cas_quot_tidy(cas_simplify(cas_diff(D, v)), v);
     if(cas_error || !D2) { cas_error = 0; D2 = cas_diff(D, v); }
+    if(fabs(at(D2, v, 0.37)) + fabs(at(D2, v, -7.1)) + fabs(at(D2, v, 5.3)) < 1e-9) D2 = c_int(0);      /* 2(x+4)/|x+4| differentiated */
     for(int i = 0; i < n; i++) {
         double x = cas_eval(r[i], NULL), y = F ? at(F, v, x) : 0;
         cx yv = F ? simp_sub(F, v, r[i]) : 0;
@@ -506,6 +516,10 @@ shown:
             what = l > 0 && g < 0 ? ": + then -, a maximum" : l < 0 && g > 0 ? ": - then +, a minimum" : ": same sign each side, an inflection";
             kind = l > 0 && g < 0 ? "Max" : l < 0 && g > 0 ? "Min" : "Inflection";
             snprintf(kz, sizeof kz, "0, %s", d1);
+            if(!isfinite(at(D, v, x))) {            /* |x+4| at -4 */
+                if(kind[0] == 'I') continue;
+                snprintf(kz, sizeof kz, "none (a corner), %s", d1);
+            }
         }
         int64_t p, q;
         if(c_rational(r[i], &p, &q)) snprintf(t, sizeof t, "%s = \x06" "0: %s = %s %s", vn, d2n, kz, what);
@@ -534,7 +548,7 @@ shown:
         cas_error = 0;
         for(int i = 0, one = 0; i < n; i++) {
             double x = cas_eval(r[i], NULL), h = 1e-3 * (1 + fabs(x)), a1 = at(D2, v, x - h), b1 = at(D2, v, x + h);
-            if(!(a1 * b1 < 0)) continue;
+            if(!(a1 * b1 < 0) || !(fmin(fabs(a1), fabs(b1)) > 1e-9) || !isfinite(at(D2, v, x))) continue;     /* (|x+4|: 0 all along but for rounding) */
             if(!one++) head("Points of inflection");
             snprintf(t, sizeof t, "%s = 0: %s = \x06" "0. It is %s before and %s after", d2n, vn, a1 < 0 ? "<0" : ">0", b1 < 0 ? "<0" : ">0");
             WK(t, r[i]);
@@ -942,11 +956,11 @@ static bool e_pfrac(A, uint8_t const *ch)
         double n = 3;
         if(a[4][0] && !value_of(a[4], &n, 4, "Terms: a whole number")) return false;
         if(!(n >= 1 && n <= 8 && n == floor(n))) return fail("Range ERROR", "Terms: a whole number 1 to 8", 4);
-        snprintf(c, sizeof c, "binomial(%s,x,%d)", p, (int)n);
+        snprintf(c, sizeof c, "binomial(%s,x,%d)", p, (int)n - 1);
         if(!cmd(c, -1)) return false;
         head("Binomial expansion");
         put_rows(0, cmd_n);
-        if(!put_expansion(lab(""))) put_answer(lab(""), NULL, 0);
+        if(!put_expansion(lab(""), false)) put_answer(lab(""), NULL, 0);
         cmd_free();
     }
     return true;
@@ -1598,7 +1612,7 @@ static bool e_rates(A, uint8_t const *ch)
             Y = c_arg(Y, 1);
         }
         int v = e_var(Y);
-        if(dep < 0 && v == S_X && !whole_times(R, v, &(cx){ 0 })) return t_rates(a, ch);
+        if(dep < 0 && v == S_X && (!board()->edx || !whole_times(R, v, &(cx){ 0 }))) return t_rates(a, ch);
         if(dep >= 0 && !c_free_of(R, dep)) return fail("Math ERROR", "Write the rate with the other letter", 2);
         cas_show_posfirst = cas_rows_posfirst = true;       /* (24-5h, as printed) */
         ok = e_linked(Y, R, X0, dep, v, ch[1] == 0);
@@ -2222,7 +2236,9 @@ static bool t_wave(A, uint8_t const *ch)
 {
     enum { WA = 1, WB, WK_, WP, WG, WL, WS, WU, WT, WY };
     int m = ch[0] < 3 ? ch[0] : 0;
-    bool deg = ev_angle == ANGLE_DEG, mod = m == 2;
+    /* EDXFIX9: k=π/6 on Degree gave 8.18 for 10: a k or an angle with π in it is in radians */
+    bool turned = ev_angle != ANGLE_RAD && (strstr(a[WK_], "pi") || strstr(a[WP], "pi"));
+    bool deg = ev_angle == ANGLE_DEG && !turned, mod = m == 2;
     double v[11], turn = deg ? 360 : 2 * DM_PI, rad = deg ? DM_PI / 180 : 1;
     for(int i = 1; i <= WY; i++) {
         v[i] = NAN;
@@ -2332,6 +2348,11 @@ static bool t_wave(A, uint8_t const *ch)
     }
     else line("(a quadratic goes up and down once only)", false);
     line("Limits: every turn is the same height and takes the same time, which a real one may not", false);
+    if(turned) {
+        line("Worked in radians, not degrees", true);
+        line("There is a " PI " in k or " AL ", so the angle is in radians", false);
+        answer_text("Worked in radians");
+    }
     #undef HAS
     #undef N1
     return true;
@@ -2883,6 +2904,7 @@ static bool two_circles_round(cx const *v)
     ans_num("Overlap=", in, "");
     return true;
 }
+static bool p3_sector(A);           /* x_paper3.h: an angle with pi stays exact */
 static bool e_sector(A)
 {
     bool letters = a[7][0], ok = cas_ready();
@@ -2895,7 +2917,7 @@ static bool e_sector(A)
     if(!ok) return false;
     if(v[8] || v[9]) return v[9] ? two_circles_round(v) : fail("Missing Value", "How far apart the centres are", 9);
     if(letters) return done;
-    if(!t_mech(a, 16, map_arc, 7)) return false;
+    if(!p3_sector(a) && !t_mech(a, 16, map_arc, 7)) return false;      /* (exact with pi in the angle) */
     double th, s, r;
     char n1[40], n2[40], n3[40];
     bool gt = a[1][0] && lt_value(a[1], &th) == LT_OK, gs = a[2][0] && lt_value(a[2], &s) == LT_OK, gr = a[0][0] && lt_value(a[0], &r) == LT_OK;

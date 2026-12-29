@@ -7,6 +7,7 @@
 
 void db_blit(int id, int x, int y, int sy, int h);
 void db_panel(int id, int x, int y);    /* V103THEME: a dialog's picture, a popup's panel in a theme */
+void db_over(int id, int x, int y);     /* V200DIM: a picture over it, inside the panel's round corners */
 void db_blit_rect(int id, int x, int y, int sx, int sy, int w, int h);
 void db_status(char const *text);
 /* V110LEARN (dbconst.c): the title in blue under the status bar, a 24 px row's lit bar, the row's chevron */
@@ -18,6 +19,11 @@ void db_chevron(int y, uint16_t fg);
 bool learn_run(void);
 extern bool db_resume;          /* V110AUDITMATHS: the part left by HOME opens where it was (measured) */
 bool learn_open(int i);
+/* V200SUBJSEARCH: for the searches: row i's name (7, 8: the pages under Statistics Help), NULL if this board has it not; its page from a row
+   of its text on; the text of all the sheets (free it) */
+char const *learn_name(int i);
+bool learn_open_at(int i, int row);
+char *sheets_text(int *len);
 /* the Periodic Table and Physical Constants: true if HOME was pressed */
 bool db_table_run(void);
 bool db_const_run(void);

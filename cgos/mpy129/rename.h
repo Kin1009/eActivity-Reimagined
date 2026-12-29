@@ -37,7 +37,11 @@
 #define m_malloc_maybe p29_m_malloc_maybe
 #define m_realloc p29_m_realloc
 #define m_realloc_maybe p29_m_realloc_maybe
+#define match_end_obj p29_match_end_obj
 #define match_group_obj p29_match_group_obj
+#define match_groups_obj p29_match_groups_obj
+#define match_span_obj p29_match_span_obj
+#define match_start_obj p29_match_start_obj
 #define mod_re_compile_obj p29_mod_re_compile_obj
 #define mp_arg_check_num_sig p29_mp_arg_check_num_sig
 #define mp_arg_error_terse_mismatch p29_mp_arg_error_terse_mismatch
@@ -123,7 +127,6 @@
 #define mp_cstack_check p29_mp_cstack_check
 #define mp_cstack_init_with_sp_here p29_mp_cstack_init_with_sp_here
 #define mp_cstack_usage p29_mp_cstack_usage
-#define mp_decimal_exp p29_mp_decimal_exp
 #define mp_decode_uint p29_mp_decode_uint
 #define mp_decode_uint_skip p29_mp_decode_uint_skip
 #define mp_decode_uint_value p29_mp_decode_uint_value
@@ -189,6 +192,7 @@
 #define mp_emit_common_get_id_for_modification p29_mp_emit_common_get_id_for_modification
 #define mp_emit_common_id_op p29_mp_emit_common_id_op
 #define mp_emit_common_use_const_obj p29_mp_emit_common_use_const_obj
+#define mp_emit_common_use_qstr p29_mp_emit_common_use_qstr
 #define mp_emit_glue_assign_bytecode p29_mp_emit_glue_assign_bytecode
 #define mp_emit_glue_new_raw_code p29_mp_emit_glue_new_raw_code
 #define mp_encode_uint p29_mp_encode_uint
@@ -197,7 +201,6 @@
 #define mp_event_wait_indefinite p29_mp_event_wait_indefinite
 #define mp_event_wait_ms p29_mp_event_wait_ms
 #define mp_execute_bytecode p29_mp_execute_bytecode
-#define mp_format_float p29_mp_format_float
 #define mp_get_buffer p29_mp_get_buffer
 #define mp_get_index p29_mp_get_index
 #define mp_get_stream_raise p29_mp_get_stream_raise
@@ -237,6 +240,7 @@
 #define mp_map_lookup p29_mp_map_lookup
 #define mp_math_isclose_obj p29_mp_math_isclose_obj
 #define mp_module___main__ p29_mp_module___main__
+#define mp_module__json p29_mp_module__json
 #define mp_module_array p29_mp_module_array
 #define mp_module_binascii p29_mp_module_binascii
 #define mp_module_builtins p29_mp_module_builtins
@@ -249,7 +253,6 @@
 #define mp_module_get_builtin p29_mp_module_get_builtin
 #define mp_module_heapq p29_mp_module_heapq
 #define mp_module_io p29_mp_module_io
-#define mp_module_json p29_mp_module_json
 #define mp_module_math p29_mp_module_math
 #define mp_module_random p29_mp_module_random
 #define mp_module_re p29_mp_module_re
@@ -257,8 +260,6 @@
 #define mp_module_sys p29_mp_module_sys
 #define mp_module_sys_attr p29_mp_module_sys_attr
 #define mp_module_time p29_mp_module_time
-#define mp_mul_ll_overflow p29_mp_mul_ll_overflow
-#define mp_mul_mp_int_t_overflow p29_mp_mul_mp_int_t_overflow
 #define mp_namedtuple_obj p29_mp_namedtuple_obj
 #define mp_native_base_init_wrapper_obj p29_mp_native_base_init_wrapper_obj
 #define mp_obj_array_append_obj p29_mp_obj_array_append_obj
@@ -400,6 +401,7 @@
 #define mp_obj_str_intern_checked p29_mp_obj_str_intern_checked
 #define mp_obj_str_locals_dict p29_mp_obj_str_locals_dict
 #define mp_obj_str_make_new p29_mp_obj_str_make_new
+#define mp_obj_str_no_conversion p29_mp_obj_str_no_conversion
 #define mp_obj_str_set_data p29_mp_obj_str_set_data
 #define mp_obj_str_split p29_mp_obj_str_split
 #define mp_obj_subscr p29_mp_obj_subscr
@@ -447,6 +449,7 @@
 #define mp_raise_msg_varg p29_mp_raise_msg_varg
 #define mp_raise_recursion_depth p29_mp_raise_recursion_depth
 #define mp_raise_type_arg p29_mp_raise_type_arg
+#define mp_raw_code_load_file p29_mp_raw_code_load_file
 #define mp_reader_new_mem p29_mp_reader_new_mem
 #define mp_reader_try_read_rom p29_mp_reader_try_read_rom
 #define mp_resume p29_mp_resume
@@ -475,7 +478,6 @@
 #define mp_store_attr p29_mp_store_attr
 #define mp_store_global p29_mp_store_global
 #define mp_store_name p29_mp_store_name
-#define mp_str_print_json p29_mp_str_print_json
 #define mp_str_print_quoted p29_mp_str_print_quoted
 #define mp_stream___exit___obj p29_mp_stream___exit___obj
 #define mp_stream_close p29_mp_stream_close
@@ -549,6 +551,7 @@
 #define mp_type_bytearray p29_mp_type_bytearray
 #define mp_type_bytes p29_mp_type_bytes
 #define mp_type_bytesio p29_mp_type_bytesio
+#define mp_type_cell p29_mp_type_cell
 #define mp_type_classmethod p29_mp_type_classmethod
 #define mp_type_closure p29_mp_type_closure
 #define mp_type_code p29_mp_type_code

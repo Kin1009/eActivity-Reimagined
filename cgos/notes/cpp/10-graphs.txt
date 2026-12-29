@@ -1,0 +1,419 @@
+# Graphs | Đồ thị
+== Store a graph | Biểu diễn đồ thị
+k: graph adjacency list matrix vertex edge do thi danh sach ke dinh canh
+@en
+A graph is vertices joined by edges. Adjacency list: for each vertex, its neighbours. Memory O(n + m).
+> A matrix g[u][v] only when n is at most a few thousand.
+@vi
+Đồ thị gồm đỉnh nối bằng cạnh. Danh sách kề: mỗi đỉnh lưu các đỉnh kề. Bộ nhớ O(n + m).
+> Chỉ dùng ma trận g[u][v] khi n không quá vài nghìn.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int n, m;
+  cin >> n >> m;
+  vector<vector<int>> g(n + 1);
+  while (m--) {
+    int u, v;
+    cin >> u >> v;
+    g[u].push_back(v);
+    g[v].push_back(u);
+  }
+  cout << g[1].size();
+}
+@in
+4 3
+1 2
+1 3
+3 4
+@out
+2
+== DFS | DFS theo chiều sâu
+k: dfs depth first connected components duyet chieu sau thanh phan lien thong
+@en
+Go as deep as possible, then step back. Mark vertices so each is visited once. O(n + m).
+> Counting connected parts, finding cycles, trees.
+@vi
+Đi sâu hết mức rồi lùi lại. Đánh dấu để mỗi đỉnh chỉ thăm một lần. O(n + m).
+> Đếm thành phần liên thông, tìm chu trình, xử lí cây.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+vector<int> g[10];
+bool seen[10];
+void dfs(int u) {
+  seen[u] = true;
+  for (int v : g[u])
+    if (!seen[v]) dfs(v);
+}
+int main() {
+  g[1] = {2}; g[2] = {1};
+  g[3] = {4}; g[4] = {3};
+  int parts = 0;
+  for (int u = 1; u <= 5; u++)
+    if (!seen[u]) parts++, dfs(u);
+  cout << parts;
+}
+@out
+3
+== BFS | BFS chiều rộng
+k: bfs breadth first shortest path unweighted duyet chieu rong duong di ngan nhat
+@en
+Visit vertices in order of distance with a queue. Gives shortest paths when every edge counts 1.
+> Fewest moves in a maze or puzzle.
+@vi
+Dùng hàng đợi thăm đỉnh theo khoảng cách tăng dần. Cho đường đi ngắn nhất khi mọi cạnh bằng 1.
+> Số bước ít nhất trong mê cung, câu đố.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  vector<vector<int>> g = {
+    {1, 2}, {0, 3}, {0, 3}, {1,2,4},
+    {3}};
+  vector<int> d(5, -1);
+  queue<int> q;
+  d[0] = 0;
+  q.push(0);
+  while (q.size()) {
+    int u = q.front(); q.pop();
+    for (int v : g[u])
+      if (d[v] < 0)
+        d[v] = d[u] + 1, q.push(v);
+  }
+  cout << d[4];
+}
+@out
+3
+== Flood fill | Loang trên lưới
+k: flood fill grid regions loang vet dau loang mien
+@en
+BFS or DFS over the cells of a grid, spreading to neighbours of the same kind.
+> Counting islands or regions, the biggest area. HCMC grade 9: 2017.
+@vi
+BFS hoặc DFS trên các ô của lưới, lan sang ô kề cùng loại.
+> Đếm đảo, đếm miền, miền lớn nhất. HSG 9 TP.HCM: 2017.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+vector<string> a = {"##.", ".#.",
+                    "..#"};
+int fill(int i, int j) {
+  if (i < 0 || j < 0 || i > 2
+      || j > 2
+      || a[i][j] != '#') return 0;
+  a[i][j] = '.';
+  return 1 + fill(i+1,j)
+    + fill(i-1,j)
+    + fill(i,j+1) + fill(i,j-1);
+}
+int main() {
+  int n = 0, big = 0;
+  for (int i = 0; i < 3; i++)
+    for (int j = 0; j < 3; j++)
+      if (int s = fill(i, j))
+        n++, big = max(big, s);
+  cout << n << ' ' << big;
+}
+@out
+2 3
+== Dijkstra in C++ | Dijkstra
+k: dijkstra shortest path weights duong di ngan nhat trong so
+@en
+Always settle the closest unfinished vertex, using a min priority_queue. O(m log n). No negative edges.
+> Shortest road, cheapest route.
+@vi
+Luôn chốt đỉnh gần nhất chưa xong, dùng priority_queue lấy nhỏ nhất. O(m log n). Không có cạnh âm.
+> Đường ngắn nhất, chi phí rẻ nhất.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+typedef pair<long long,int> P;
+int main() {
+  vector<P> g[4];    // {weight,to}
+  g[0] = {{4,1}, {1,2}};
+  g[2] = {{2,1}, {7,3}};
+  g[1] = {{1,3}};
+  vector<long long> d(4, 1e18);
+  priority_queue<P, vector<P>,
+                 greater<P>> q;
+  q.push({d[0] = 0, 0});
+  while (q.size()) {
+    auto [du, u] = q.top(); q.pop();
+    if (du > d[u]) continue;
+    for (auto [w, v] : g[u])
+      if (du + w < d[v])
+        q.push({d[v] = du + w, v});
+  }
+  cout << d[3];
+}
+@out
+4
+== Floyd, Bellman | Floyd, Bellman
+k: floyd warshall bellman ford negative cycle all pairs chu trinh am
+@en
+Floyd: try every middle vertex k, all pairs in O(n^3). Bellman-Ford: relax all edges n-1 times, allows negative ones.
+> Floyd for n up to 500. A further improvement in Bellman-Ford means a negative cycle.
+@vi
+Floyd: thử mọi đỉnh trung gian k, mọi cặp trong O(n^3). Bellman-Ford: duyệt mọi cạnh n-1 lần, cho phép cạnh âm.
+> Floyd với n đến 500. Bellman-Ford còn cải thiện được là có chu trình âm.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int n = 4, d[4][4];
+  for (auto &r : d)
+    for (int &x : r) x = 1e9;
+  for (int i = 0; i < n; i++)
+    d[i][i] = 0;
+  d[0][1] = 5; d[1][2] = -2;
+  d[2][3] = 1; d[0][3] = 9;
+  for (int k = 0; k < n; k++)
+    for (int i = 0; i < n; i++)
+      for (int j = 0; j < n; j++)
+        if (d[i][k] < 1e9 &&
+            d[k][j] < 1e9)
+          d[i][j] = min(d[i][j],
+                  d[i][k] + d[k][j]);
+  cout << d[0][3];
+}
+@out
+4
+== Union-find | Hợp nhóm DSU
+k: union find disjoint set dsu hop nhom tap khong giao nhau
+@en
+Each group has a leader. find follows parents (shortening the path); union links two leaders. Nearly O(1).
+> "Are u and v connected?" while edges are added.
+@vi
+Mỗi nhóm có đại diện. find đi theo cha (nén đường đi); hợp nhất nối hai đại diện. Gần O(1).
+> "u và v đã liên thông chưa?" khi cạnh được thêm dần.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int p[10];
+int find(int x) {
+  return p[x] == x ? x
+       : p[x] = find(p[x]);
+}
+int main() {
+  iota(p, p + 10, 0);
+  p[find(1)] = find(2);
+  p[find(3)] = find(2);
+  cout << (find(1) == find(3))
+       << (find(1) == find(4));
+}
+@out
+10
+== Spanning tree | Cây khung nhỏ
+k: kruskal prim minimum spanning tree cay khung nho nhat
+@en
+Kruskal: sort edges by weight, take each one that joins two different groups (union-find).
+> Cheapest way to connect every point with cables or roads.
+@vi
+Kruskal: sắp cạnh theo trọng số, lấy cạnh nối hai nhóm khác nhau (dùng DSU).
+> Nối mọi điểm bằng dây, đường với chi phí ít nhất.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int p[10];
+int f(int x) {
+  return p[x] == x
+    ? x : p[x] = f(p[x]);
+}
+int main() {
+  iota(p, p + 10, 0);
+  vector<array<int,3>> e = { // wuv
+    {4,1,2}, {1,1,3}, {2,3,2},
+    {5,2,4}, {8,3,4}};
+  sort(e.begin(), e.end());
+  int total = 0;
+  for (auto [w, u, v] : e)
+    if (f(u) != f(v))
+      p[f(u)] = f(v), total += w;
+  cout << total;
+}
+@out
+8
+== Topological sort | Sắp xếp tô pô
+k: topological order dag prerequisites sap xep to po
+@en
+In a graph with no cycles, list vertices so every edge points forward: repeatedly take one with no incoming edge.
+> Tasks with prerequisites, longest path in a DAG.
+@vi
+Với đồ thị không chu trình, xếp đỉnh sao cho mọi cạnh hướng về sau: lần lượt lấy đỉnh không còn cạnh vào.
+> Công việc có điều kiện trước, đường dài nhất trên DAG.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  vector<int> g[5], in(5);
+  int e[][2] = {{0,2},{1,2},{2,3},
+                {3,4},{1,4}};
+  for (auto &x : e)
+    g[x[0]].push_back(x[1]),
+    in[x[1]]++;
+  queue<int> q;
+  for (int i = 0; i < 5; i++)
+    if (!in[i]) q.push(i);
+  while (q.size()) {
+    int u = q.front(); q.pop();
+    cout << u;
+    for (int v : g[u])
+      if (--in[v] == 0) q.push(v);
+  }
+}
+@out
+01234
+== Bridges, cuts | Cầu và khớp
+k: tarjan bridges articulation points cau khop
+@en
+DFS numbers each vertex; low is the earliest reachable. Edge u-v is a bridge if low[v] > num[u].
+> Roads or computers whose loss splits the network.
+@vi
+DFS đánh số từng đỉnh; low là đỉnh sớm nhất với tới được. Cạnh u-v là cầu nếu low[v] > num[u].
+> Con đường, máy tính mà hỏng thì mạng bị chia cắt.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+vector<int> g[8];
+int num[8], low[8], t, bridges;
+void dfs(int u, int p) {
+  num[u] = low[u] = ++t;
+  for (int v : g[u]) {
+    if (v == p) continue;
+    if (num[v])
+      low[u] = min(low[u], num[v]);
+    else {
+      dfs(v, u);
+      low[u] = min(low[u], low[v]);
+      bridges += low[v] > num[u];
+    }
+  }
+}
+int main() {
+  int e[][2] = {{1,2},{2,3},{3,1},
+                {3,4},{4,5}};
+  for (auto &x : e)
+    g[x[0]].push_back(x[1]),
+    g[x[1]].push_back(x[0]);
+  dfs(1, 0);
+  cout << bridges;
+}
+@out
+2
+== Strong parts, SCC | Liên thông mạnh
+k: scc strongly connected tarjan lien thong manh
+@en
+Tarjan: keep a stack of open vertices; when low[u] = num[u], pop one strongly connected group.
+> In a directed graph, vertices that can all reach each other; then work on the DAG of groups.
+@vi
+Tarjan: giữ ngăn xếp các đỉnh đang mở; khi low[u] = num[u] thì lấy ra một thành phần liên thông mạnh.
+> Trên đồ thị có hướng, nhóm đỉnh đi đến được lẫn nhau; sau đó xử lí trên DAG các nhóm.
+@code
+#include <bits/stdc++.h>
+using namespace std;
+vector<int> g[8], st;
+int num[8], low[8], t, parts, out[8];
+void dfs(int u) {
+  num[u] = low[u] = ++t;
+  st.push_back(u);
+  for (int v : g[u]) {
+    if (!num[v])
+      dfs(v),
+      low[u] = min(low[u],low[v]);
+    else if (!out[v])
+      low[u] = min(low[u], num[v]);
+  }
+  if (low[u] == num[u]) {
+    int v;
+    parts++;
+    do {
+      v = st.back(); st.pop_back();
+      out[v] = 1;
+    } while (v != u);
+  }
+}
+int main() {
+  g[1] = {2}; g[2] = {3};
+  g[3] = {1, 4}; g[4] = {5};
+  for (int u = 1; u <= 5; u++)
+    if (!num[u]) dfs(u);
+  cout << parts;
+}
+@out
+3
+== LCA in a tree | Tổ tiên chung LCA
+k: lca lowest common ancestor binary lifting to tien chung gan nhat
+@en
+up[k][v] is the 2^k-th ancestor. Lift the deeper node, then lift both while their ancestors differ. O(log n).
+> Distance in a tree: d[u] + d[v] - 2*d[lca].
+@vi
+up[k][v] là tổ tiên thứ 2^k. Nâng đỉnh sâu hơn, rồi nâng cả hai khi tổ tiên còn khác nhau. O(log n).
+> Khoảng cách trên cây: d[u] + d[v] - 2*d[lca].
+@code
+#include <bits/stdc++.h>
+using namespace std;
+int up[4][10], d[10];
+int lca(int u, int v) {
+  if (d[u] < d[v]) swap(u, v);
+  for (int k = 3; k >= 0; k--)
+    if (d[u] - (1 << k) >= d[v])
+      u = up[k][u];
+  if (u == v) return u;
+  for (int k = 3; k >= 0; k--)
+    if (up[k][u] != up[k][v])
+      u = up[k][u], v = up[k][v];
+  return up[0][u];
+}
+int main() {
+  // parents of 2..6
+  int par[] = {0, 1, 1, 1, 2, 2, 3};
+  for (int v = 2; v <= 6; v++)
+    up[0][v] = par[v],
+    d[v] = d[par[v]] + 1;
+  up[0][1] = 1;
+  for (int k = 1; k < 4; k++)
+    for (int v = 1; v <= 6; v++)
+      up[k][v] = up[k-1][up[k-1][v]];
+  cout << lca(4, 5) << lca(4, 6);
+}
+@out
+21
+== Max flow | Luồng cực đại
+k: max flow ford fulkerson matching bipartite luong cuc dai cap ghep
+@en
+Push flow along a path from source to sink while one has spare room; allow flow to be undone.
+> Network capacity, matching people to jobs (every edge of capacity 1).
+@vi
+Đẩy luồng theo đường từ nguồn đến đích khi còn dư; cho phép hoàn lại luồng.
+> Sức chứa mạng, ghép cặp người - việc (mọi cạnh sức chứa 1).
+@code
+#include <bits/stdc++.h>
+using namespace std;
+// bipartite matching
+vector<int> g[4] =
+  {{0,1}, {0}, {1,2},
+                    {2}};
+int who[4], vis[4];
+bool go(int u) {
+  for (int v : g[u]) {
+    if (vis[v]++) continue;
+    if (who[v] < 0 || go(who[v])) {
+      who[v] = u;
+      return true;
+    }
+  }
+  return false;
+}
+int main() {
+  memset(who, -1, sizeof who);
+  int n = 0;
+  for (int u = 0; u < 4; u++) {
+    memset(vis, 0, sizeof vis);
+    n += go(u);
+  }
+  cout << n;
+}
+@out
+3

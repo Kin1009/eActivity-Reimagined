@@ -33,8 +33,16 @@ static bool g_scanned;
    as before EZ2; with them off, DEL is the OS's single press) */
 bool key_del_repeats;
 bool key_accel;                 /* V110DAILY (cg.h: key_repeat_gap) */
+/* V200HOLD (cg.h: key_hold_on): the key last handed out, and when its next repeat is due if it is asked for again */
+static int g_given = -1;
+static uint32_t g_hold_at;
+/* V200CATBACK (cg.h: key_type_on): a key that typed goes on typing: DEL's delay and pace */
+bool key_type_repeats;
+static uint32_t g_type_at;
+static enum { HELD_NOT, HELD_STEP, HELD_TYPE } g_held_on;      /* the repeating key was asked for, and how */
 static int rep_gap(uint32_t now)
 {
+    if(g_held_on) return g_held_on == HELD_TYPE ? KEY_REPEAT_NEXT_MS : KEY_HOLD_NEXT_MS;
     return key_repeat_gap((int)(now - g_rep_down), key_accel && g_rep_code != K_DEL);
 }
 
@@ -48,8 +56,16 @@ bool key_repeats(int code)
 extern uint8_t cg_remote_rows[12];
 void cg_remote_poll(void);
 
+/* V200REAL: every look at the keys counts: a program that has not looked for long hangs (CG100+: stall.c) */
+volatile uint32_t cg_key_looks;
+
+/* V200SELFTEST (cg.h): nobody's keys count */
+bool cg_keys_off;
+
 static void scan(uint8_t rows[12])
 {
+    cg_key_looks++;
+    if(cg_keys_off) { memset(rows, 0, 12); return; }
     cg_remote_poll();
     for(int i = 0; i < 6; i++) {
         uint16_t w = KEYSC[i];
@@ -83,6 +99,10 @@ void keys_update(void)
         g_rep_at = now + KEY_REPEAT_FIRST_MS;
         g_rep_started = false;
         g_rep_down = now;
+        g_given = -1;
+        g_held_on = HELD_NOT;
+        g_hold_at = now + KEY_HOLD_FIRST_MS;
+        g_type_at = now + KEY_REPEAT_FIRST_MS;
     }
     else if(g_rep_code >= 0) {
         if(!in(g_now, g_rep_code))
@@ -120,6 +140,9 @@ void keys_known(uint8_t const rows[12])
     g_rep_code = -1;
     g_last_scan = cg_ms();
 }
+
+/* V200CATBACK: what the last scan found (the remote keys too) */
+void keys_seen(uint8_t rows[12]) { memcpy(rows, g_now, sizeof g_now); }
 
 bool key_in(uint8_t const rows[12], int code) { return in(rows, code); }
 
@@ -182,6 +205,56 @@ bool key_fresh_down(void)
     return fresh;
 }
 
+/* V200HOLD: the key is handed out: one that key_hold_on() asked for repeats again only if it is asked for again */
+static int give(int code, bool repeat)
+{
+    g_last_rep = repeat;
+    g_given = code;
+    /* V200CATBACK: another key that went down in the same scan: not seen yet, the next scan finds it */
+    if(!repeat)
+        for(int i = 0; i < 12; i++) {
+            uint8_t other = g_now[i] & ~g_prev[i];
+            if(i == code >> 4) other &= ~(1 << (7 - (code & 15)));
+            g_now[i] &= ~other;
+        }
+    if(g_held_on) {
+        g_held_on = HELD_NOT;
+        g_hold_at = g_type_at = g_rep_at;
+        g_rep_code = -1;
+    }
+    return code;
+}
+void key_hold_on(void)
+{
+    if(!key_accel || g_given < 0 || g_rep_code >= 0 || key_repeats(g_given) || !in(g_now, g_given)) return;
+    g_rep_code = g_given;
+    g_rep_at = g_hold_at;
+    g_rep_started = g_last_rep;
+    g_held_on = HELD_STEP;
+}
+void key_type_on(int code)
+{
+    if(!key_type_repeats || code < 0 || g_given != code || g_rep_code >= 0 || key_repeats(code) || !in(g_now, code)) return;
+    g_rep_code = code;
+    g_rep_at = g_type_at;
+    g_rep_started = g_last_rep;
+    g_held_on = HELD_TYPE;
+}
+void key_type_off(void)
+{
+    if(g_held_on != HELD_TYPE) return;
+    g_held_on = HELD_NOT;
+    g_rep_code = -1;
+}
+
+/* V200GLIDE (cg.h) */
+int key_repeat_left(void)
+{
+    if(g_rep_code < 0 || !in(g_now, g_rep_code)) return -1;
+    int left = (int)(g_rep_at - cg_ms());
+    return left > 0 ? left : 0;
+}
+
 uint32_t key_last_at;
 int key_held_ms(void)
 {
@@ -193,6 +266,7 @@ int key_held_ms(void)
    neither, until a key (cg_idle_for() polls while a key is held). Elsewhere
    one tick at a time, as before. */
 #if defined(GINT_CU) || defined(KEYS_TICKLESS)
+bool key_all_up;                /* cg_idle_for() (sys.c): no key was down as it began */
 static int key_sleep_ms(int left)
 {
     if(g_rep_code >= 0) {
@@ -202,7 +276,15 @@ static int key_sleep_ms(int left)
     }
     return left;
 }
-#define KEY_IDLE(left) cg_idle_for(key_sleep_ms(left))
+/* V200TEAR: a key let go between the scan and the sleep was seen by neither: the same key pressed again looked held on, and nothing
+   came of it. No key down as the sleep began: one that is down after it is a new press */
+static void key_idle(int ms)
+{
+    key_all_up = false;
+    cg_idle_for(ms);
+    if(key_all_up) memset(g_now, 0, sizeof g_now);
+}
+#define KEY_IDLE(left) key_idle(key_sleep_ms(left))
 #else
 #define KEY_IDLE(left) cg_idle()
 #endif
@@ -215,11 +297,9 @@ int key_wait_timeout(int ms)
         int code = key_any_pressed();
         g_last_rep = false;
         if(code >= 0)
-            return code;
-        if(g_rep_fire) {
-            g_last_rep = true;
-            return g_rep_code;
-        }
+            return give(code, false);
+        if(g_rep_fire)
+            return give(g_rep_code, true);
         int gone = (int)(cg_ms() - t0);
         if(gone >= ms)
             return -1;
@@ -234,11 +314,9 @@ int key_wait(void)
         int code = key_any_pressed();
         g_last_rep = false;
         if(code >= 0)
-            return code;
-        if(g_rep_fire) {
-            g_last_rep = true;
-            return g_rep_code;
-        }
+            return give(code, false);
+        if(g_rep_fire)
+            return give(g_rep_code, true);
         KEY_IDLE(-1);
     }
 }

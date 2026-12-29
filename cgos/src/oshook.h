@@ -14,8 +14,8 @@ extern uint32_t const offhook_len, offhook_need, offhook_entry, offhook_zlen, of
    SIM_OSHOOK (1 power-off only, as the v1pwr image; 3 both) */
 int oshook_present(void);
 
-/* \\fls0\CUHOOKS.BIN as Power-off Effect wants it: CG100+ or Off (with the
-   extras) the payload with that mode; Casio (or the extras off) no file.
+/* \\fls0\CUHOOKS.BIN as Display Settings > Power-off wants it: the payload with the style's
+   mode; Casio (or the extras off) no file.
    V1HOOKS: and as Start in CG100+ wants it: On (with the extras) an entry with
    id 2, so the image's start hook opens CG100+ at a cold start.
    Written or deleted only when it differs (the header and its sum), and only
@@ -31,8 +31,9 @@ bool oshook_busy(void);
    instead of a switch that does nothing; it stays Off. */
 int oshook_start_no(void);
 
-/* the file's bytes for a mode (1 the picture, 0 black, 2 nothing drawn: the OS's own off message,
+/* the file's bytes for a mode (1 the picture, 0 black, 2 nothing drawn: the OS's own off message, V200ANIM: 3 the packed
+   picture still (still_n bytes) and 4 Your Screen, | the effect << 16;
    -1 no power-off entry; V101FIX: | 0x100: ON restarts the OS, into CG100+)
    and the start entry into buf (oshook_size() bytes, 0: no file); for the tests too */
-int oshook_size(int mode, bool start);
-bool oshook_build(uint8_t *buf, int mode, bool start, boot_owner_t const *own);
+int oshook_size(int mode, bool start, int still_n);
+bool oshook_build(uint8_t *buf, int mode, bool start, boot_owner_t const *own, uint8_t const *still, int still_n);

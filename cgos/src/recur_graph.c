@@ -12,6 +12,7 @@
    rows. */
 #include "recur_graph.h"
 #include "theme.h"
+#include "lines.h"
 #include "settings.h"
 #include <gint/display.h>
 
@@ -110,14 +111,17 @@ static void dot(int x, int y, uint16_t c)
 
 static void points(int a, int b, bool sums, bool joined)
 {
+    bool smooth = joined && gt_ln_begin(popup_colours[rc_seq[a].colour], GT_NORMAL);       /* V200SMOOTH */
     /* b < 0: the terms of a against n */
     uint16_t c = popup_colours[rc_seq[a].colour];
     int lx = 0, ly = 0;
     bool have = false;
     for(int r = 0; r < rc_rows; r++) {
+        work_done(r, rc_rows);
         rc_cell_t u = rc_term(r, a, b >= 0 && sums);
         rc_cell_t v = b < 0 ? u : rc_term(r, b, sums);
-        if(u.err || v.err) { have = false; continue; }
+        if(u.err || v.err) { have = false; if(smooth) ln_lift(); continue; }
+        if(smooth) { ln_to(gt_px(b < 0 ? rc_n0 + r : u.v), gt_py(v.v)); continue; }
         int x = gt_sx(b < 0 ? rc_n0 + r : u.v), y = gt_sy(v.v);
         if(joined) {
             if(have && abs(x - lx) < 2000 && abs(y - ly) < 2000) gt_curve_line(lx, ly, x, y, c);
@@ -125,10 +129,20 @@ static void points(int a, int b, bool sums, bool joined)
         else dot(x, y, c);
         lx = x; ly = y; have = true;
     }
+    if(smooth) ln_end();
 }
 
+static int fc_s;
+static bool fc_at(double col, double *row)
+{
+    bool ok;
+    *row = gt_py(rc_formula(fc_s, rc_n0, gt_frac_x(col), &ok));
+    return ok && !isnan(*row);
+}
 static void formula_curve(int s)
 {
+    fc_s = s;
+    if(gt_ln_curve(fc_at, false, popup_colours[rc_seq[s].colour], GT_NORMAL)) return;
     int lx = 0, ly = 0;
     bool have = false;
     for(int x = CX0; x <= CX1; x += 3) {
@@ -146,6 +160,11 @@ static void formula_curve(int s)
    gt_curve_line joins them, 1 px thick */
 static void diagonal(void)
 {
+    if(gt_ln_begin(OS_BLACK, GT_THIN)) {
+        ln_move(PX0 - 1, gt_py(gt_frac_x(PX0 - 1))); ln_to(PX1 + 1, gt_py(gt_frac_x(PX1 + 1)));
+        ln_end();
+        return;
+    }
     for(int x0 = CX0; x0 + 3 <= CX1; x0 += 3) {
         int y0 = gt_sy(gt_col_x(x0)), y1 = gt_sy(gt_col_x(x0 + 3));
         int dy = abs(y1 - y0), sy = y1 < y0 ? -1 : 1, n = dy > 3 ? dy : 3, m = dy > 3 ? 3 : dy;
@@ -220,11 +239,19 @@ static void readout(int x, char const *head, double v)
 static void draw_extra(void)
 {
     if(rg_mode == RG_POINTS || rg_mode == RG_JOINED)
-        for(int i = 0; i < rc_ncol; i++) points(rc_cols[i], -1, false, rg_mode == RG_JOINED);
+        for(int i = 0; i < rc_ncol; i++) {
+            work_span_t was = work_part(i, i + 1, rc_ncol);
+            points(rc_cols[i], -1, false, rg_mode == RG_JOINED);
+            work_whole(was);
+        }
     if(rg_mode == RG_PHASE) points(ph_a, ph_b, ph_sums, false);
     if(rg_mode == RG_WEB) {
         double x, y;
-        for(int i = 0; i < rc_ncol; i++) formula_curve(rc_cols[i]);
+        for(int i = 0; i < rc_ncol; i++) {
+            work_span_t was = work_part(i, i + 1, rc_ncol + 1);
+            formula_curve(rc_cols[i]);
+            work_whole(was);
+        }
         diagonal();
         for(int i = 0; i < rc_ncol; i++) web_walk(rc_cols[i], web_lines[rc_cols[i]], 0, &x, &y);
     }
